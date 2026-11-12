@@ -1,7 +1,7 @@
 {
   "name": "desktop",
   "productName": "办事师爷",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "private": true,
   "description": "办事师爷的桌面外壳：托盘常驻、原生提醒、开机自启",
   "author": {
@@ -14,10 +14,10 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "devDependencies": {
-    "electron": "^45.0.0",
-    "electron-builder": "^26.18.0"
+    "electron": "^45.3.0",
+    "electron-builder": "^26.18.1"
   },
   "dependencies": {
-    "electron-updater": "^6.8.11"
+    "electron-updater": "^6.8.12"
   }
 }

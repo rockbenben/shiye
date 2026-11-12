@@ -11,8 +11,8 @@
 #   required reviewers**；没配置时 GitHub 会自动建一个无保护环境，仍然只有单一
 #   publish job 的结构约束。不配置审批就不算真正的人工门禁。
 # - **Electron 二进制**：Electron 42 起没有 postinstall 下载；build job 里显式
-#   `npx install-electron`。electron-builder 仍可使用自己的 Electron 缓存；
-#   `ELECTRON_SKIP_BINARY_DOWNLOAD` 已从 Electron 移除，不要再设置。
+#   跑 `node node_modules/electron/install.js`。electron-builder 仍可使用自己的
+#   Electron 缓存；`ELECTRON_SKIP_BINARY_DOWNLOAD` 已从 Electron 移除，不要再设置。
 # - **产物名必须全 ASCII 且带 `.${ext}`**；原因和命名规则在
 #   desktop/electron-builder.yml 的 artifactName 一节，别在 workflow 里另起一套。
 # - **macOS/Windows 目前未签名**；README 已写 Gatekeeper/SmartScreen 的打开方式。
@@ -88,8 +88,21 @@ jobs:
 
       # Electron 42 起没有 postinstall 下载；显式装一次，让任何读
       # node_modules/electron/dist 的打包/检查步骤都有二进制可用（builder 仍可
-      # 使用自己的 Electron 缓存）。它是 electron 包的 bin，不能写成 npm run。
-      - run: npx install-electron
+      # 使用自己的 Electron 缓存）。
+      #
+      # **写 `node node_modules/electron/install.js`，不用 `npx install-electron`。**
+      # 那条 npx 命令今天能跑通，靠的是 electron 包自己在 `bin` 里映射了同名条目
+      # （`{"electron":"cli.js","install-electron":"install.js"}`）→ npx 优先命中
+      # `node_modules/.bin/install-electron` → 指向 electron 包里那份 install.js。
+      # 但**公开 registry 上另有一个同名的 `install-electron` 包**（v1.0.0），那份
+      # tarball 里只有 package.json，既没有 index.js 也没有 bin 字段——在一个没装
+      # electron 的干净目录里实跑 `npx install-electron` 报的是
+      # `npm error could not determine executable to run`，退出码 1。
+      # 也就是说：本地那个 shim 一旦没被提升出来（npm 布局变化、--no-bin-links 等），
+      # npx 就会回落到那个空壳包，失败信息还完全指不到真正的原因。
+      # 直接调脚本路径，两个依赖（npx 的 bin 解析顺序、同名第三方包）一起去掉了。
+      # electron 42 起没有 postinstall，这个 install.js 就是官方那条下载路径。
+      - run: node node_modules/electron/install.js
 
       # 里面含 npm run build（web + server）和 desktop 的 tsc。
       - run: npm run dist:desktop

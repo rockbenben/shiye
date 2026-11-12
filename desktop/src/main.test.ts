@@ -122,6 +122,8 @@ const state = vi.hoisted(() => {
     wcHandlers: {} as Record<string, (...args: unknown[]) => unknown>,
     /** `setWindowOpenHandler` 收到的那个回调。 */
     windowOpenHandler: null as null | ((d: { url: string }) => unknown),
+    permissionRequest: null as null | ((contents: unknown, permission: string, callback: (allowed: boolean) => void) => void),
+    permissionCheck: null as null | (() => boolean),
     /** `shell.openExternal` 被交出去的地址。 */
     opened: [] as string[],
     /** `setAsDefaultProtocolClient` 注册过的协议名。**记事实，不记 mock 的调用
@@ -225,6 +227,10 @@ vi.mock('electron', () => {
       state.progressBars.push({ progress, mode: options?.mode });
     });
     webContents = {
+      session: {
+        setPermissionRequestHandler: vi.fn((cb: NonNullable<typeof state.permissionRequest>) => { state.permissionRequest = cb; }),
+        setPermissionCheckHandler: vi.fn((cb: NonNullable<typeof state.permissionCheck>) => { state.permissionCheck = cb; }),
+      },
       executeJavaScript: vi.fn(() => Promise.resolve()),
       setWindowOpenHandler: vi.fn((cb: (d: { url: string }) => unknown) => { state.windowOpenHandler = cb; }),
       on: vi.fn((event: string, cb: (...a: unknown[]) => unknown) => { state.wcHandlers[event] = cb; }),
@@ -327,6 +333,20 @@ describe('main.ts 真行为：应用已经在跑时收到的 second-instance', (
     state.opened = [];
     expect(state.windowOpenHandler!({ url: 'https://example.com/a' })).toEqual({ action: 'deny' });
     expect(state.opened).toEqual(['https://example.com/a']);
+  });
+
+  it('页面请求设备、定位、通知或屏幕捕获时拒绝授权，同步权限检查也拒绝', () => {
+    expect(state.permissionRequest).toBeTypeOf('function');
+    expect(state.permissionCheck).toBeTypeOf('function');
+    for (const permission of ['media', 'geolocation', 'notifications', 'display-capture', 'clipboard-read', 'unknown']) {
+      const callback = vi.fn();
+      state.permissionRequest!(null, permission, callback);
+      expect(callback).toHaveBeenCalledExactlyOnceWith(false);
+    }
+    expect(state.permissionCheck!()).toBe(false);
+    expect(state.lastWindowOptions?.webPreferences).toEqual({
+      nodeIntegration: false, contextIsolation: true, sandbox: true,
+    });
   });
 
   it('**`javascript:` 一概不理**：照样 deny，但不递给系统——备注是自由文本，AI 也能往里写', () => {

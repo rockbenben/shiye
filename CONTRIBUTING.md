@@ -6,6 +6,12 @@
 
 `npm test` 跑全量（typecheck + 两档 vitest）。
 
+**审计报告和审阅基线统一放在 `desktop/release/audit-reports/YYYYMMDD/`。**
+这个目录已被 `desktop/release/` 的忽略规则覆盖；原始 `audit-*.json`、
+`.desktop-app-standard-review-*.json` 和审计总结都放进去，不在仓库根目录生成，
+也不提交进版本库。运行审计时把 `--out` 指向该目录，复查时的
+`--since-baseline` 也从该目录读取。
+
 **注释里的 `docs/superpowers/…` 是历史引用，那棵树不在仓库里了**，而且**在这个仓库的
 git 历史里也翻不出来**——公开发布时历史压成了一个初始提交，那些对象连同旧提交一起
 没了（`git log --all -- docs/superpowers/...` 现在返回空，别照着试）。

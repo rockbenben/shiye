@@ -293,6 +293,8 @@ nsis:
   # 个人用的桌面小工具，装哪儿、要不要建桌面快捷方式让用户自己选，不强制一键装。
   oneClick: false
   allowToChangeInstallationDirectory: true
+  installerLanguages: [en_US]
+  displayLanguageSelector: false
 
 # ── 协议注册：mac 和 Linux 靠打包时写进元数据 ──
 #

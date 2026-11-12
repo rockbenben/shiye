@@ -1,7 +1,7 @@
 node_modules/
 dist/
 
-# npm run dist:desktop 的打包产物（exe/安装包，几十上百 MB，不该进仓库）
+# 桌面打包产物，以及 audit-reports/ 下的本地审计报告和审阅基线
 desktop/release/
 
 # 你的数据：收件箱原文、任务、设置。丢了就没有，也绝不该跟着仓库跑。

@@ -309,7 +309,13 @@ function createWindow(healthy: boolean, openHidden: boolean): void {
     name: 'main-window',
     windowStatePersistence: { bounds: true, displayMode: false },
     width: 1200, height: 800, icon: ICON_PATH, show: !openHidden,
+    webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true },
   });
+
+  // 页面不需要设备、定位、屏幕捕获等权限；原生提醒由主进程发送。
+  // 请求和同步检查都必须拒绝，否则部分 Chromium API 仍会得到默认授权。
+  mainWindow.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+  mainWindow.webContents.session.setPermissionCheckHandler(() => false);
 
   // **备注里的链接不许把这个窗口变成浏览器。** 任务备注按 Markdown 渲染，
   // 外链带着 `target="_blank"`——在浏览器里那是新开一个标签页，在 Electron 里

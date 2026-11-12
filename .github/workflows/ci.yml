@@ -9,17 +9,9 @@
 # 还没有远程、workflow 刚接上的那阵子写的，那时候确实一次都还没跑过。别再照着
 # 那句话推「这套测试没被验证过」。）
 #
-# ⚠ **但「只在 windows-latest 上跑过」这条仍然成立**——下面「为什么只有
-# windows-latest」「为什么只钉 node 24」两条决定的前提（这套测试从没在别的环境
-# 跑过）原样成立；变的是上面那句「没被验证过」。
-#
-# ── 为什么只有 windows-latest ──
-#
-# 这套测试从来没有在 Linux 上跑过一次。server 那边好几处测试要绕开
-# 「机器真实的 %APPDATA%\shiye\device.json」，desktop 又有
-# `cpSync(x, x)` 的路径归一化判断（`agentFiles.ts` 里 `resolve()` 那条），
-# 都是平台相关的。加一条 ubuntu 只会得到一个没法在本地复现的红。
-# 要加就等这里绿了之后单独做一次，那时候 ubuntu 报出来的才是真的平台假设。
+# 2026-11-11：测试矩阵扩为 Windows、macOS、Linux。此前只有 Windows 的 runner
+# 证据，新增平台是否通过以首次远程运行结果为准。路径与配置目录的平台假设应由
+# 对应 runner 暴露，不再因为本机没有该平台就跳过。Linux 使用 ubuntu-22.04。
 #
 # ── 为什么只钉 node 26 ──
 #
@@ -27,7 +19,7 @@
 # 改成 `>=26.0.0`（原来是 `>=24.0.0`）。
 #
 # **CI 跑的比应用自己跑的更新，这条要说清楚**：桌面端捆的 Electron 45 自带
-# Node 24.22.0（`ELECTRON_RUN_AS_NODE=1` 跑 `process.versions.node` 核过），
+# Node 24.22.2（`ELECTRON_RUN_AS_NODE=1` 跑 `process.versions.node` 核过），
 # 而 CI 和开发机都跑 26——**测的是更新的那条线，不是应用内嵌的那条**。
 # 这么选的理由是：Node 26 就是当前发布线，开发机装的是它；而应用内嵌的
 # Node 由 Electron 说了算，**钉不了**（Electron 45 是当前最新版，没有更靠
@@ -40,6 +32,20 @@
 # 一条都没用到**（desktop/src 里 grep desktopCapturer / chromeMediaSource /
 # nodeIntegration / fs.open 全是零命中），唯一影响到本仓的是它内置的 Node
 # 从 24.19.0 升到 24.22.0。
+#
+# **升到 45.2.2（2026-11-04）时又核了一遍 45.0.0 → 45.2.2 这四个补丁**：
+# 45.1.0 的 asar 归档路径修复（#55184/#55175）**经实测不适用本仓**——本仓唯一
+# 读 asar 内部文件的地方是 `main.ts` 的图标，而 `electron-builder.yml` 已经把
+# `build/icon.png` 放进了 `asarUnpack`（产物里 `app.asar.unpacked/build/icon.png`
+# 实测在位，asar 索引里那条标着 `unpack`）。`agentFiles.ts` 那次 `cpSync` 的
+# 来源是 `process.resourcesPath`（extraResources），不是 asar——实测产物里
+# `resources/AGENTS.md`、`resources/workflows/expand.md`、`resources/server/dist/index.js`
+# 三样都在 asar 外面，Electron 45.2.2 起这些路径照旧可读。
+# 45.2.0 的 `window.open` 小数透明度修复（#55499）**不适用**：外链走
+# `main.ts` 的 `setWindowOpenHandler` → `shell.openExternal`，从不带 feature
+# string 调 `window.open`。
+# 这次升上去的实际收益是内嵌 Node 24.22.0 → 24.22.2（服务子进程用
+# `ELECTRON_RUN_AS_NODE=1` 跑在它上面）和 Chromium 156.0.8078.48 → 156.0.8078.80。
 #
 # 顺带记一笔：改之前在 node 20.20.2 上实跑过 1852 条，全绿——所以那次收窄
 # 不是因为 20 跑不过，是因为「声明支持而 CI 不跑」和「不声明」之间，
@@ -55,7 +61,7 @@
 # `vi.mock('electron', factory)` 在模块解析阶段就替换掉了，`electron/index.js`
 # 那句 `getElectronPath()`（不存在就现场下载）不会执行。实测把 `node_modules/electron`
 # 的 `dist/` 和 `path.txt` 都挪走再跑 `desktop/src/`，**197 条全绿**。
-# 这里不跑 `npx install-electron`，因为这一 job 不做打包；真正出包的 Release
+# 这里不跑 electron 的 install.js，因为这一 job 不做打包；真正出包的 Release
 # 由 electron-builder 自己下载它需要的 Electron zip（见 release.yml 的注释）。
 #
 # ── 不跑 `dist:desktop` ──
@@ -86,8 +92,12 @@ on:
 
 jobs:
   test:
-    runs-on: windows-latest
-    name: windows · node 26
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    name: ${{ matrix.os }} · node 26
 
     steps:
       - uses: actions/checkout@v7

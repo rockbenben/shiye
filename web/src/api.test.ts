@@ -72,6 +72,18 @@ class FakeEventSource {
 }
 
 describe('subscribe', () => {
+  it('forwards webhook status including delivery id', () => {
+    const real = globalThis.EventSource;
+    globalThis.EventSource = FakeEventSource as unknown as typeof EventSource;
+    try {
+      const onWebhookStatus = vi.fn();
+      const off = subscribe({ onChange: () => {}, onReminder: () => {}, onReminderBatch: () => {}, onAgentStatus: () => {}, onOpen: () => {}, onWebhookStatus });
+      const status = { id: 'delivery-1', state: 'retrying', attempt: 1, label: 'Reminder', message: 'retry pending' };
+      FakeEventSource.instances[0].emit('webhook-status', { data: JSON.stringify(status) });
+      expect(onWebhookStatus).toHaveBeenCalledWith(status);
+      off();
+    } finally { globalThis.EventSource = real; }
+  });
   afterEach(() => {
     FakeEventSource.instances.length = 0;
   });

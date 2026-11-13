@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { deliverWebhook } from './webhookDelivery.js';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Bus } from './events.js';
@@ -204,29 +205,22 @@ async function toast(task: Task): Promise<void> {
  * webhook 那一路的发送体。三处（单条提醒、成批提醒、每日概览）共用这一份，
  * 差别只在 payload 和日志前缀。
  *
- * **发失败只落一行 warn，不往上抛**：提醒的主路径是横幅和系统通知，一条连不上
+ * **独立有限重试，最终失败广播状态并记 warn，不往上抛**：提醒的主路径是横幅和系统通知，一条连不上
  * 的 webhook 不该让另外两路跟着失败——`fireReminders` 里「发失败也要盖章」是
  * 同一个立场。
  */
-async function postJson(url: string, payload: unknown, label: string): Promise<void> {
-  if (!url) return;
-  try {
-    await fetch(url, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(5000),
-    });
-  } catch (e) {
-    console.warn(`[${label}] webhook 发送失败：`, (e as Error).message);
-  }
+async function postJson(url: string, payload: unknown, label: string, bus: Bus): Promise<void> {
+  await deliverWebhook(url, payload, label, (status) => {
+    bus.emit('webhook-status', status);
+    if (status.state === 'failed') console.warn(status.message);
+  });
 }
 
 /** 单条提醒那一路 webhook。**发的是整个 `Task`**，不是拼好的文案——接收端
  *  多半要拿 id 去回写，文案是给人看的、给它没用。这个形状从第一版起没变过，
  *  成批那条（`reminder-batch`）是另起的一种 payload，别混。 */
-async function webhook(url: string, task: Task): Promise<void> {
-  return postJson(url, task, '提醒');
+async function webhook(url: string, task: Task, bus: Bus): Promise<void> {
+  return postJson(url, task, '提醒', bus);
 }
 
 /** 成批提醒里的一条。**只带 id 和标题**：通知上要念的就是这两样，把整个
@@ -294,7 +288,7 @@ export function batchText(items: ReminderBatchItem[]): { title: string; body: st
  * 而网页横幅那一路本来是成功的——用户看到的是同一条提醒刷屏。
  *
  * **盖章必须在发送之前，不能在之后。** toast 要起一个 PowerShell 进程（几百毫秒到几秒），
- * webhook 最多等 5 秒——发送这几秒是个实打实的窗口，AI agent 可能正在往 tasks.json 里
+ * webhook 单次最多等 5 秒（含两次退避重试最多约 19 秒）——发送这几秒是个实打实的窗口，AI agent 可能正在往 tasks.json 里
  * 追加任务、用户可能正在网页上点掉一张卡。旧写法是发完了才用发送前读到的那份数组整个覆盖回去，
  * 这几秒里落地的任何别的写入都会被这次回写默默吞掉。改成先读、先盖章、先写盘，
  * 再发送、不再写第二次，这一路的读-写就跟其他所有路由一样收窄成同步的一对，
@@ -368,7 +362,7 @@ export async function fireReminders(bus: Bus, now = new Date()): Promise<Task[]>
     const t = fresh[0];
     bus.emit('reminder', t);
     if (settings.toastEnabled && !desktopOnline) await toast(t);
-    await webhook(settings.webhookUrl, t);
+    await webhook(settings.webhookUrl, t, bus);
     return fresh;
   }
 
@@ -380,7 +374,7 @@ export async function fireReminders(bus: Bus, now = new Date()): Promise<Task[]>
   // webhook 也聚合：接收端（自动化、自建脚本）在同一秒收到 N 条 POST，跟人被 N 条
   // 通知糊一脸是同一件事，而且它从那 N 条里看不出「这是一批」。**单条那一路的
   // payload 形状不变**（还是整个 Task），这里多出来的 `kind` 只有成批时才有。
-  await postJson(settings.webhookUrl, { kind: 'reminder-batch', ...text, count: items.length, items }, '提醒');
+  await postJson(settings.webhookUrl, { kind: 'reminder-batch', ...text, count: items.length, items }, '提醒', bus);
   return fresh;
 }
 
@@ -411,13 +405,13 @@ export async function fireDailySummary(bus: Bus, now = new Date()): Promise<{ ti
   // 桌面端在线时它自己会弹（订阅同一个 bus），PowerShell 只在它不在线时兜底
   // ——两条路同时开会让同一条概览弹两次。跟 fireReminders 那行同一条。
   if (settings.toastEnabled && !bus.isDesktopOnline(now)) await toastRaw(text.title, text.body);
-  await summaryWebhook(settings.webhookUrl, text);
+  await summaryWebhook(settings.webhookUrl, text, bus);
   return text;
 }
 
 /** 概览那一路 webhook。**跟单条提醒的 body 分开**：那边发的是一整个 Task 对象，
  *  这边没有「某一条任务」可发，硬塞一个假的 Task 会让接收端的解析当场歪掉。
  *  成批提醒（`reminder-batch`）同理，也是自己一种 payload。 */
-async function summaryWebhook(url: string, text: { title: string; body: string }): Promise<void> {
-  return postJson(url, { kind: 'daily-summary', ...text }, '每日概览');
+async function summaryWebhook(url: string, text: { title: string; body: string }, bus: Bus): Promise<void> {
+  return postJson(url, { kind: 'daily-summary', ...text }, '每日概览', bus);
 }

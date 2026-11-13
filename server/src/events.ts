@@ -1,3 +1,4 @@
+import type { WebhookStatus } from './webhookDelivery.js';
 import { watch } from 'node:fs';
 import { join } from 'node:path';
 import { invalidate, invalidateAll } from './entityStore.js';
@@ -33,6 +34,8 @@ export class Bus {
   // 明明还有一条好好活着。只有减到 0（最后一条也断了）才真的标记离线——
   // 见 connectDesktop/disconnectDesktop。
   private desktopConnCount = 0;
+  // 未成功投递的最近 20 条状态，供刷新/重连后的页面恢复告警；服务重启后清空。
+  private webhookStatuses = new Map<string, WebhookStatus>();
   // 只记 agent-status 这一路的最新一条，不是通用的事件历史——data-changed/
   // reminder 补不回来也无所谓（补一次全量 reload / 到期扫描就找齐了），但
   // agent-status 不一样：服务启动时的补合并跑在第一个浏览器连上之前，一个
@@ -78,11 +81,20 @@ export class Bus {
 
   subscribe(l: Listener): () => void {
     this.listeners.add(l);
+    for (const status of this.webhookStatuses.values()) this.safeCall(l, 'webhook-status', status);
     if (this.lastAgentStatus !== null && this.shouldReplay()) this.safeCall(l, 'agent-status', this.lastAgentStatus);
     return () => { this.listeners.delete(l); };
   }
 
   emit(event: string, data: unknown): void {
+    if (event === 'webhook-status') {
+      const status = data as WebhookStatus;
+      if (status.state === 'ok') this.webhookStatuses.delete(status.id);
+      else {
+        this.webhookStatuses.set(status.id, status);
+        if (this.webhookStatuses.size > 20) this.webhookStatuses.delete(this.webhookStatuses.keys().next().value!);
+      }
+    }
     if (event === 'agent-status') {
       this.lastAgentStatus = data;
       this.lastAgentStatusAt = Date.now();

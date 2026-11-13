@@ -1,4 +1,4 @@
-﻿import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { App as AntApp, ConfigProvider, Modal } from 'antd';
 import { NoMotion, addField, btnIn, confirmDialog, fcDragEvent, fcSlotPoint, fcTimeGridDrag, installFullCalendarFakeLayout, keyboardDrag, mockDndRects, pickCardMenu, pressTab } from './test-utils.js';
@@ -36,7 +36,7 @@ let currentConflicts: ConflictFile[] = [];
 // 路径，不用真的搭一个 EventSource 连接。
 const handlers: { onChange?: ChangeHandler; onReminder?: ReminderHandler; onReminderBatch?: ReminderBatchHandler; onOpen?: () => void;
   // AI 状态那一路以前没人接过——「拆解结果那条提示」那族用例要靠它推状态。
-  onAgentStatus?: (s: unknown) => void } = {};
+  onAgentStatus?: (s: unknown) => void; onWebhookStatus?: (s: import('./api.js').WebhookStatus) => void } = {};
 
 // reload('lists' | 'tasks' | 'trash') 到底有没有真的去拉接口——几条测试要看的
 // 是这个，不是看板上有没有变化（lists 目前还没有对应的可见 UI）。
@@ -146,12 +146,12 @@ vi.mock('./api.js', () => ({
     // 不通过——跟 Attachments.test.tsx/TaskCard.test.tsx 同一份写法。
     attachmentUrl: vi.fn((taskId: string, name: string) => `/api/tasks/${taskId}/attachments/${encodeURIComponent(name)}`),
   },
-  subscribe: (h: { onChange: ChangeHandler; onReminder: ReminderHandler; onReminderBatch: ReminderBatchHandler; onAgentStatus: (s: unknown) => void; onOpen: () => void }) => {
+  subscribe: (h: { onChange: ChangeHandler; onReminder: ReminderHandler; onReminderBatch: ReminderBatchHandler; onAgentStatus: (s: unknown) => void; onWebhookStatus?: (s: import('./api.js').WebhookStatus) => void; onOpen: () => void }) => {
     handlers.onChange = h.onChange;
     handlers.onReminder = h.onReminder;
     handlers.onReminderBatch = h.onReminderBatch;
     handlers.onOpen = h.onOpen;
-    handlers.onAgentStatus = h.onAgentStatus;
+    handlers.onAgentStatus = h.onAgentStatus; handlers.onWebhookStatus = h.onWebhookStatus;
     return () => {};
   },
 }));
@@ -8111,4 +8111,36 @@ describe('App：先手动记', () => {
       expect(document.activeElement).toBe(document.querySelector('.ink-composer textarea'));
     });
   });
+});
+
+it('webhook success clears only its delivery, keeping another failed delivery visible', async () => {
+  render(<NoMotion><AntApp><App /></AntApp></NoMotion>);
+  await waitFor(() => expect(handlers.onWebhookStatus).toBeDefined());
+  act(() => {
+    handlers.onWebhookStatus!({ id: 'a', state: 'failed', attempt: 3, label: 'First reminder', message: 'First failed' });
+    handlers.onWebhookStatus!({ id: 'b', state: 'retrying', attempt: 1, label: 'Second reminder', message: 'Second retry' });
+  });
+  expect(screen.getByText(/First failed/)).toBeDefined();
+  expect(screen.getByText(/Second retry/)).toBeDefined();
+  act(() => handlers.onWebhookStatus!({ id: 'b', state: 'ok', attempt: 2, label: 'Second reminder', message: 'ok' }));
+  expect(screen.queryByText(/Second retry/)).toBeNull();
+  expect(screen.getByText(/First failed/)).toBeDefined();
+  act(() => handlers.onWebhookStatus!({ id: 'a', state: 'ok', attempt: 3, label: 'First reminder', message: 'ok' }));
+  expect(screen.queryByText(/First failed/)).toBeNull();
+});
+
+it('webhook reconnect replaces stale failures with the unresolved replay', async () => {
+  render(<NoMotion><AntApp><App /></AntApp></NoMotion>);
+  await waitFor(() => expect(handlers.onWebhookStatus).toBeDefined());
+  act(() => {
+    handlers.onWebhookStatus!({ id: 'old', state: 'failed', attempt: 3, label: 'Old delivery', message: 'Resolved while disconnected' });
+    handlers.onWebhookStatus!({ id: 'current', state: 'failed', attempt: 3, label: 'Current delivery', message: 'Still unresolved' });
+  });
+  expect(screen.getByText(/Resolved while disconnected/)).toBeDefined();
+  await act(async () => {
+    handlers.onOpen!();
+    handlers.onWebhookStatus!({ id: 'current', state: 'failed', attempt: 3, label: 'Current delivery', message: 'Still unresolved' });
+  });
+  expect(screen.queryByText(/Resolved while disconnected/)).toBeNull();
+  expect(screen.getByText(/Still unresolved/)).toBeDefined();
 });

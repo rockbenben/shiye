@@ -298,6 +298,23 @@ describe('fireReminders：一轮里到点的几条合成一条通知', () => {
     spy.mockRestore();
   });
 
+  it('Webhook 401 可见，但不会重新发送横幅或改写 firedAt', async () => {
+    writeSettings({ ...DEFAULT_SETTINGS, webhookUrl: 'https://example.test/hook', toastEnabled: false });
+    writeTasks([at(JUST_NOW)]);
+    const bus = new Bus();
+    const events: Array<[string, unknown]> = [];
+    bus.subscribe((event, data) => events.push([event, data]));
+    const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('', { status: 401 }));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      await fireReminders(bus, NOW);
+      await fireReminders(bus, NOW);
+      expect(events.filter(([event]) => event === 'reminder')).toHaveLength(1);
+      expect(events.find(([event]) => event === 'webhook-status')?.[1]).toMatchObject({ state: 'failed', attempt: 1 });
+      expect(readTasks()[0].reminders[0].firedAt).toBe(NOW.toISOString());
+      expect(spy).toHaveBeenCalledTimes(1);
+    } finally { spy.mockRestore(); warn.mockRestore(); }
+  });
   it('**只有一条时走的还是老那条路**：reminder 事件 + 整个 Task 当 webhook 载荷', async () => {
     writeSettings({ ...DEFAULT_SETTINGS, webhookUrl: 'https://example.com/hook', toastEnabled: false });
     writeTasks([at(JUST_NOW)]);

@@ -1,4 +1,4 @@
-﻿import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Alert, App as AntApp, Button, Col, ConfigProvider, Dropdown, Input, Modal, Row, Space } from 'antd';
 import { api, subscribe, type AgentStatus, type DataFile } from './api.js';
 import { BatchBar } from './components/BatchBar.js';
@@ -78,7 +78,7 @@ import {
 } from './lib/quadrantRule.js';
 import { isOnline, OfflineUnsupportedError } from './lib/dataSource.js';
 import { onLocalWrite, takeDirtyReadFailure } from './lib/localStore.js';
-import { rescheduleLocalNotifications } from './lib/notifyNative.js';
+import { useNotificationSchedule } from './lib/useNotificationSchedule.js';
 import { pushBackIfDirty, type PushSummary } from './lib/pushBack.js';
 import { nativeSharePort, subscribeShare } from './lib/shareNative.js';
 import { boardLocalTheme } from './theme.js';
@@ -380,11 +380,8 @@ export function App() {
   const aiMissing = settings ? apiMissingFields(settings) : [];
   const aiSetupReason = aiMissing.length > 0 ? `接口配置还差：${aiMissing.join('、')}` : aiStatus?.reason;
   const aiSetupNeeded = !!aiStatus && (!aiStatus.ready || aiMissing.length > 0);
-  // 手机通知权限被拒的记号（本地通知那一批）。**只有 'denied' 挂横幅**：
-  // 'not-native'（桌面/浏览器，压根没排过本地通知）和 'ok' 都沉默——桌面有
-  // 自己的提醒路（fireReminders → Electron 原生通知 / PowerShell 兜底），
-  // 那边没什么可说的，说了反而是在替一个不存在的问题报警。
-  const [notifDenied, setNotifDenied] = useState(false);
+  // 按投递 id 保留未成功状态，避免一次成功抹掉另一次失败。
+  const [webhookStatuses, setWebhookStatuses] = useState<Record<string, import('./api.js').WebhookStatus>>({});
   // 只留最新一条：跑起来时置灰按钮、失败时弹红色横幅，都只看「最后一次」，
   // 不需要一份历史记录。
   const [agent, setAgent] = useState<AgentStatus | null>(null);
@@ -808,6 +805,12 @@ export function App() {
     refreshOffline();
     const off = subscribe({
       onChange: (file) => void reload(file),
+      onWebhookStatus: (status) => setWebhookStatuses((previous) => {
+        const next = { ...previous };
+        if (status.state === 'ok') delete next[status.id];
+        else { delete next[status.id]; next[status.id] = status; }
+        return Object.fromEntries(Object.entries(next).slice(-20));
+      }),
       onReminder: (t) => setDue((prev) => (prev.includes(t.id) ? prev : [...prev, t.id])),
       // 一轮里同时到点的那一批：整批一次灌进去，**不是逐条走 onReminder**——
       // 服务端本来就把它们当一批发出来（`reminder.ts` 的 `fireReminders`），
@@ -834,7 +837,12 @@ export function App() {
       },
       // SSE 连上了本身就是「联网了」的信号，顺手刷新一次离线记号——不用等
       // 到下面 60 秒的 tick 才翻回「在线」。
-      onOpen: () => { void reload(); refreshOffline(); },
+      onOpen: () => {
+        // 服务端随后 replay 当前未解决项；丢弃断线期间已成功的旧状态。
+        setWebhookStatuses({});
+        void reload();
+        refreshOffline();
+      },
     });
     // 60 秒的心跳：`now` 本来就要定时推进（过期判断要跟当下比），离线记号
     // 顺手搭这班车一起刷，不单开一个 interval。真的离线时 SSE 连不上、也
@@ -856,62 +864,11 @@ export function App() {
     };
   }, [reload, refreshOffline]);
 
-  // 手机本地通知的整体重排——**单一接线点**。设计正本第十一节要的两个触发点
-  // （`reload()` 之后、`onLocalWrite` 之后）在这个组件里本来就是同一件事：界面
-  // 只从 `reload()` 拿数据，而 `onLocalWrite` 的唯一订阅者就是 `reload()`（上面
-  // 那个挂载 effect 最后一行），两条路最后都落在 `setTasks` 上。挂在 `tasks`
-  // 这一处等于两条都覆盖到，**不在各个触发点上各接一次**——「N 个接线点，漏掉
-  // 一处不报错、只是静默失灵」是这个仓库栽过 28 次的形状。
-  // 依据是数组 identity：`api.tasks()` 每次都是新解析出来的（在线是 JSON 响应，
-  // 离线是 localStore 里 JSON.parse 出来的），所以 reload 一次就重排一次，哪怕
-  // 内容没变——整体重排本来就是幂等的（全取消再排一遍），多排一轮没有代价。
-  //
-  // 非原生壳里 `rescheduleLocalNotifications` 第一行就返回 'not-native'，一个
-  // 插件方法都不碰：桌面那条提醒路已经存在（fireReminders → Electron 原生通知 /
-  // PowerShell 兜底），这里再排一份就是同一台机器响两次。
-  //
-  // **两件用户可见的事没有显示，理由记在这儿**（都不是漏了）：
-  // - **精确闹钟没给时，提醒可能晚几分钟**：不显示。**严重性差一个量级**——下面
-  //   那条横幅说的是「一条都不会响」（功能没有），这条是「还是会响，可能晚几
-  //   分钟」（精度降级）；两条并排常驻会让真正致命的那条贬值，而新装的机器上
-  //   两种权限往往一起缺，他该先看见的是「根本不会响」。收益也接近零：知道了
-  //   也不改变他此刻的下一步动作。落点是冒烟清单（Task 5）。
-  //   ⚠️ 代价要说清：Task 3 改成显式排不精确之后，插件那条「把用户送进系统
-  //   『闹钟和提醒』设置页」的分支和 `ScheduleResult.warning` 都**到不了**，
-  //   但两格走的是两条分支（LocalNotificationsPlugin.kt 120-133 / 180-182）：
-  //   权限给了 ⇒ `honorExact` 为真、而 `canScheduleExactAlarms()` 也真，跳过；
-  //   没给 ⇒ 我们写死 `isExactNotification: false`，`any{}` 恒假，也跳过。
-  //   置位要的是「想要精确 + 没有权限」这个**组合**，而它被我们拆散了
-  //   （notifyNative.ts 里那段说得准，这里别抄漏）。结论：降级现在是静默的，
-  //   **冒烟清单是唯一的告知路径，不是补充说明**。
-  // - **`planNotifications` 的 `missed`（到点了而 `firedAt` 还空着）**：这一批
-  //   之后它不再等于「谁都没提醒过你」。手机自己排的通知响过**不会回写
-  //   `firedAt`**（本地通知根本不联网），所以每一条手机真的响过的提醒，下一次
-  //   重排都会落进 `missed`；而它们在桌面那半也不会丢——服务下次起来时
-  //   `fireReminders` 会把到期还没盖章的补发一遍（server/src/reminder.ts）。
-  //   在最该显示它的那台设备上，「你错过了 N 条」恰恰是假的。这个字段留着是
-  //   因为它是 notifyPlan.ts 里那道 NaN 守卫唯一守得住的地方，不是为了上界面。
-  useEffect(() => {
-    // 还没成功读到过任务就什么都别做——**空数组在这里是「不知道」不是「没有」**，
-    // 拿它去重排等于把手机清空。理由和窗口有多长写在 `tasksLoaded` 定义处。
-    if (!tasksLoaded) return;
-    void rescheduleLocalNotifications(tasks, new Date())
-      .then((r) => setNotifDenied(r === 'denied'))
-      // 抛出来的不是「一次失败」，是**「此刻这台手机上可能一条提醒都没有」**：
-      // 排程本身（`schedule()`）reject 的时候，前面那句 `cancel()` **上一轮真排
-      // 过东西的话**（`ids.length > 0`，notifyNative.ts 里 `port.cancel(ids)` 那一步）已经跑过了——旧的
-      // 全取消了、新的一条没排上，要等下一次重排才恢复。文案说「最坏的情况是」
-      // 就是因为这个「可能」，但那件最坏的事必须说出来，一句轻描淡写的「排程
-      // 失败」会让人以为提醒还在。
-      // （`exactPermission()` 那条已经靠挪到 `cancel` 之前解决了，见
-      // notifyNative.ts；剩下这条挪不掉，它就是排程本身。）
-      // **固定 key**：`tasks` 每变一次这里就跑一次，不给 key 的话同一个毛病会
-      // 在屏幕上叠一摞，跟 push-back-failed 同一条理由。
-      .catch((e) => void message.error({
-        key: 'notif-reschedule-failed',
-        content: `重排本地通知失败：${(e as Error).message}。这一轮排到一半断了——最坏的情况是旧提醒已经取消、新的一条都没排上，也就是这台手机到点不会响；改一条任务、或者重开应用，会自动再排一次。`,
-      }));
-  }, [tasks, tasksLoaded, message]);
+  const notificationError = useCallback((e: unknown) => {
+    void message.error({ key: 'notif-reschedule-failed', content: `重排本地通知失败：${(e as Error).message}。最坏的情况是旧提醒已经取消、新的一条都没排上，这台手机到点不会响；改一条任务、或者重开应用，会自动再排一次。` });
+  }, [message]);
+  // 只有权限被拒才显示权限横幅；浏览器/桌面不展示手机排程。
+  const { denied: notifDenied, coverage: notifCoverage } = useNotificationSchedule(tasks, tasksLoaded, notificationError);
 
   // 分享接入（设计正本第十一节「分享接入」小节）：别的 App 里选中文字 →
   // 分享到「办事师爷」→ 直接进收件箱。**这一层只剩两件事**：存哪儿、屏幕上说什么。
@@ -3785,23 +3742,17 @@ export function App() {
             />
           )}
 
-          {/* 通知权限记号（本地通知那一批）：跟上面离线记号同族——常驻不是
-              toast（「权限没给」是持续状态，不是刚发生的一件事），石墨不是
-              群青（说的是这台手机的系统权限，不是 AI 产出的内容）。
-              只在原生壳里、且权限真的没拿到时出现：没拿到权限就是**一条提醒
-              都不会响**，而这正是这个仓库反复在防的静默失败，设计正本第十一节
-              写死了「要么明确说出来，要么就别装作提醒功能存在」。
-              纯文字指路、不做成按钮：`role="status"` 是 live region，往里塞
-              交互元素不干净（跟离线横幅同一条理由）。
-              **最后一句只承诺做得到的事**（复审 Important）：这条记号是重排的
-              返回值翻出来的，而重排只挂在 `tasks` 上——从系统设置页切回来不会
-              让 `tasks` 变，也就不会重排：`web/src` 里零 `visibilitychange` /
-              `appStateChange`（`@capacitor/app` 也没装），Capacitor 的
-              `Bridge.onResume()` 只通知插件、不重载 WebView，而**授予**权限也
-              不杀进程（撤销才会）。所以「回到这里记号自己就消失」是句做不到的
-              话，改成说真话——跟上面 `.catch` 那条文案同一个说法。
-              不为它加一个 resume 监听：要装新依赖、多一个接线点（28 次那个
-              形状每多一处就多一分），换来的只是横幅早几秒消失。 */}
+          {Object.values(webhookStatuses).map((status) => (
+            <Alert key={status.id} type={status.state === 'failed' ? 'error' : 'warning'} showIcon
+              message={status.state === 'failed' ? 'Webhook 通知发送失败' : 'Webhook 通知正在重试'}
+              description={`${status.label}：${status.message}（第 ${status.attempt} 次）`} />
+          ))}
+          {notifCoverage && (
+            <div className="ink-notif-banner" role="status" aria-label="手机提醒覆盖">
+              <strong>{notifCoverage.count > 0 ? `已排 ${notifCoverage.count} 组手机提醒，覆盖到 ${new Date(notifCoverage.through!).toLocaleString()}` : '当前没有待排的手机提醒'}</strong>
+              <span>{notifCoverage.overflow > 0 ? `还有 ${notifCoverage.overflow} 组未排入。` : '当前未来提醒已全部排入。'}应用运行时通知到达、回到前台或任务变化会补排；应用被系统结束后不能自动补排，请在覆盖时间前打开应用。</span>
+            </div>
+          )}
           {notifDenied && (
             <div className="ink-notif-banner" role="status" aria-label="通知权限">
               <strong>通知权限没开，到点手机不会响</strong>

@@ -417,7 +417,16 @@ export interface ReminderBatch {
   items: Array<{ id: string; title: string }>;
 }
 
+export interface WebhookStatus {
+  id: string;
+  state: 'retrying' | 'failed' | 'ok';
+  attempt: number;
+  label: string;
+  message: string;
+}
+
 export interface SseHandlers {
+  onWebhookStatus?: (status: WebhookStatus) => void;
   // 收 DataFile | string 而不是只收 DataFile：事件里的 file 是 JSON.parse 出来的，
   // 运行时可以是任何字符串。把这个事实写进类型，逼调用方处理未知值，而不是
   // 以为编译器替它挡住了——这条洞正是因为原来的类型只标四种、看着像能拦住。
@@ -437,9 +446,10 @@ export interface SseHandlers {
  * 写明的正常流程，不是边缘情况，所以每次连上（含首次连接）都触发一次全量 reload，
  * 补齐这段空窗。首次挂载因此会多一次重复请求，无害。
  */
-export function subscribe({ onChange, onReminder, onReminderBatch, onAgentStatus, onOpen }: SseHandlers): () => void {
+export function subscribe({ onChange, onReminder, onReminderBatch, onAgentStatus, onOpen, onWebhookStatus }: SseHandlers): () => void {
   const es = new EventSource(`${getApiBase()}/api/events`);
   es.addEventListener('open', onOpen);
+  es.addEventListener('webhook-status', (e) => onWebhookStatus?.(JSON.parse((e as MessageEvent<string>).data) as WebhookStatus));
   es.addEventListener('data-changed', (e) => onChange(JSON.parse((e as MessageEvent<string>).data).file));
   es.addEventListener('reminder', (e) => onReminder(JSON.parse((e as MessageEvent<string>).data) as Task));
   es.addEventListener('reminder-batch', (e) => onReminderBatch(JSON.parse((e as MessageEvent<string>).data) as ReminderBatch));

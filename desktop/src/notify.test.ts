@@ -74,7 +74,7 @@ describe('toNotification：reminder 和 daily-summary 弹', () => {
   });
 
   // 上限方向：只有正向断言的话，「什么事件都弹」照样能过上面那几条。
-  it.each(['data-changed', 'agent-status', 'ping', '未来某个新事件'])('%s 不弹', (e) => {
+  it.each(['data-changed', 'agent-status', 'webhook-status', 'ping', '未来某个新事件'])('%s 不弹', (e) => {
     expect(toNotification(e, task())).toBeNull();
   });
 });
@@ -96,7 +96,7 @@ describe('总线事件全表：每一种桌面端都表过态', () => {
   // `stream.writeSSE({ event: 'ping' })`），扫不到，手工补进来。
   const EXTRA = ['ping'];
   const HANDLED = ['reminder', 'reminder-batch', 'daily-summary'];  // 弹原生通知
-  const IGNORED = ['data-changed', 'agent-status', 'ping']; // 明确不弹，理由见 notify.ts 顶部
+  const IGNORED = ['data-changed', 'agent-status', 'webhook-status', 'ping']; // 明确不弹，理由见 notify.ts 顶部
 
   function busEvents(dir = 'server/src', out = new Set(EXTRA)): Set<string> {
     for (const e of readdirSync(dir, { withFileTypes: true })) {

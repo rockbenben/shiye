@@ -9,11 +9,11 @@
 export interface NotifyContent { id: string | null; title: string; body: string }
 
 /**
- * 服务端总线上有六种事件（server/src/events.ts）：`reminder`（载荷是整个
+ * 服务端总线上有七种事件（server/src/events.ts）：`reminder`（载荷是整个
  * `Task`）、**`reminder-batch`**（一轮扫描里同时到点的几条，载荷是
  * `{ count, title, body, items }`）、**`daily-summary`**（每日概览，载荷是
  * `{ title, body }`）、`data-changed`（每次改动都发，弹通知等于刷屏）、
- * `agent-status`（拆解进度，网页上已经有）、`ping`（心跳）。前三种该弹原生通知。
+ * `agent-status`（拆解进度，网页上已经有）、`webhook-status`（投递状态，界面显示，不重复弹任务通知）、`ping`（心跳）。前三种该弹原生通知。
  *
  * **`daily-summary` 是后加的，这儿漏了整整一档。** 这一行原来写死
  * `if (event !== 'reminder') return null`，而服务端那侧的兜底是

@@ -4373,7 +4373,8 @@ describe('App：全局快捷键——N / / / 1..9 / Esc（task-2-brief）', () =
     expect(notCancelled).toBe(false);
 
     const searchInput = (await screen.findByLabelText('搜索任务')) as HTMLInputElement;
-    expect(document.activeElement).toBe(searchInput);
+    // SearchModal 通过 requestAnimationFrame 聚焦；DOM 出现不代表下一帧已执行。
+    await waitFor(() => expect(document.activeElement).toBe(searchInput));
     expect(searchInput.value).toBe('');
   });
 

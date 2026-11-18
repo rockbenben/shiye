@@ -1,12 +1,12 @@
 {
   "schemaVersion": 2,
   "status": "project-deviations",
-  "verifiedOn": "2026-10-25",
+  "verifiedOn": "2026-11-19",
   "framework": "electron",
   "channel": "stable",
   "platforms": ["windows-x64", "macos-arm64", "macos-x64", "linux-x64"],
   "packageManager": "npm (npm ci in CI; package-lock.json is the source of truth)",
-  "node": "26 (Node 26 becomes Active LTS on 2026-10-28; engines and CI already use 26)",
+  "node": "26 (Active LTS since 2026-10-28; engines and CI use 26; Electron 45.3.4 bundles Node 24.22.3 for the app runtime)",
   "distribution": {
     "primary": "github-releases",
     "windows": "nsis (official, updatable) + zip (portable convenience; does not self-update)",
@@ -55,7 +55,22 @@
       "rule": "linux-no-updater",
       "reason": "The updater is currently gated to Windows; Linux AppImage users stay on manual updates until the Linux updater path is verified.",
       "revisitWhen": "Linux AppImage auto-update is implemented and tested on a real Linux machine"
+    },
+    {
+      "rule": "electron-fuses",
+      "reason": "Electron fuses are left at defaults: the embedded server is spawned with ELECTRON_RUN_AS_NODE=1, so RunAsNode cannot be disabled without moving the server out of the Electron binary. Hardening the remaining fuses (asar integrity / OnlyLoadAppFromAsar / NodeCliInspect) needs a packaged-build pass over tray, protocol buttons, notifications and the auto-updater before enabling.",
+      "revisitWhen": "a real installed build verifies server child, protocol actions, notifications and updater with hardened fuses"
+    },
+    {
+      "rule": "renderer-credential-storage",
+      "reason": "The web UI stores the server address, pairing credential and instance id through @capacitor/preferences (localStorage on desktop) so the same code works on web/Android/desktop. Moving the credential to Electron safeStorage needs a main-process IPC boundary plus Android parity, which is a cross-shell change; the token only grants LAN access to this user's own tasks on the same machine profile today.",
+      "revisitWhen": "before wider/public distribution, or when a rotation flow for device tokens is added"
+    },
+    {
+      "rule": "strict-csp",
+      "reason": "No Content-Security-Policy is served yet. The renderer needs inline styles from antd, blob/data attachment previews and arbitrary remote images from Markdown notes; a strict policy must be measured against those real paths (and the SSE/API origins) instead of copied from a template.",
+      "revisitWhen": "Markdown images, attachment previews and style injection paths are audited and a CSP is verified on the packaged app"
     }
   ],
-  "notes": "audit.mjs reads `platforms` and `deviations[]`. A deviation with reason + revisitWhen is treated as accepted; unknown rule names are documentation only. Keep this file in sync with desktop/electron-builder.yml and .github/workflows/release.yml."
+  "notes": "audit.mjs reads `platforms` and `deviations[]`. A deviation with reason + revisitWhen is treated as accepted; unknown rule names are documentation only. Keep this file in sync with desktop/electron-builder.yml and .github/workflows/release.yml. The release validate job runs `.github/scripts/delivery-checks.mjs` so the NSIS English-only installer config is checked in the build environment."
 }

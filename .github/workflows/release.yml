@@ -13,6 +13,13 @@
 # - **Electron 二进制**：Electron 42 起没有 postinstall 下载；build job 里显式
 #   跑 `node node_modules/electron/install.js`。electron-builder 仍可使用自己的
 #   Electron 缓存；`ELECTRON_SKIP_BINARY_DOWNLOAD` 已从 Electron 移除，不要再设置。
+# - **打包步骤在 workflow 里显式写 `npx electron-builder … --publish never`**（不调
+#   根目录的 `dist:desktop` 壳）：audit 的 CI 启发式只读 workflow 文本，藏在 npm
+#   script 里的 electron-builder 会让「未签名 / 未公证 / 打包」这类检查整个失明。
+#   本机仍可用 `npm run dist:desktop`，两边命令等价。
+# - **安装器语言**：tag 校验里跑 `.github/scripts/delivery-checks.mjs --installer
+#   desktop/electron-builder.yml`，把「静态审计只能提示未验证」的那一项变成门禁
+#   （来自 desktop-app-standard，只读脚本；换 builder 配置路径时同步改这一步）。
 # - **产物名必须全 ASCII 且带 `.${ext}`**；原因和命名规则在
 #   desktop/electron-builder.yml 的 artifactName 一节，别在 workflow 里另起一套。
 # - **macOS/Windows 目前未签名**；README 已写 Gatekeeper/SmartScreen 的打开方式。
@@ -49,6 +56,13 @@ jobs:
 
       - run: npm ci
 
+      # NSIS 安装/卸载向导必须固定英文（house style）。静态审计只能报「未验证」，
+      # 这一步在装好依赖的环境里解析 electron-builder.yml，核对
+      # nsis.installerLanguages == [en_US] 且 displayLanguageSelector == false。
+      # 脚本只读、无第三方依赖，复用 electron-builder 自带的 js-yaml。
+      - name: 校验 NSIS 安装界面语言
+        run: npm run check:installer
+
       # 手动演练没有 tag，这一步跳过；tag 发布必须过版本对账。
       - name: tag 与 desktop/package.json 的版本对账
         if: github.ref_type == 'tag'
@@ -71,8 +85,10 @@ jobs:
     strategy:
       # 一个平台挂了，另外两个照打；但 publish 有 needs: build，任何一个失败都不会发。
       fail-fast: false
+      # Linux 固定 ubuntu-22.04（较旧 glibc，AppImage 兼容面更广）；跟 ci.yml 的
+      # 测试矩阵同一档，别用 ubuntu-latest 漂到更新 glibc 上。
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
+        os: [windows-latest, macos-latest, ubuntu-22.04]
     runs-on: ${{ matrix.os }}
     name: ${{ matrix.os }}
 
@@ -104,8 +120,14 @@ jobs:
       # electron 42 起没有 postinstall，这个 install.js 就是官方那条下载路径。
       - run: node node_modules/electron/install.js
 
-      # 里面含 npm run build（web + server）和 desktop 的 tsc。
-      - run: npm run dist:desktop
+      # 跟根 package.json 的 dist:desktop 同一串步骤：web+server 构建 → desktop tsc
+      # → electron-builder。分三步写而不是调 dist:desktop，是为了让「打包」和
+      # `--publish never` 在 workflow 里直接看得见（审计与人工核对都靠这一眼；
+      # dist:desktop 仍留给本机用，两边的 --publish never 由 identity-literals
+      # 守卫钉着）。
+      - run: npm run build
+      - run: npm run build -w desktop
+      - run: npx electron-builder --config desktop/electron-builder.yml --publish never
 
       # 只捞最终产物，不要 win-unpacked / mac 的 .app 目录。
       # latest.yml 和 .exe.blockmap 只有 Windows NSIS 那趟产出；mac/ubuntu 的空匹配

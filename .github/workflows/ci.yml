@@ -18,9 +18,10 @@
 # Node 26 是当前这一条发布线（2026-10 从 24 手上接过来），`engines.node` 同步
 # 改成 `>=26.0.0`（原来是 `>=24.0.0`）。
 #
-# **CI 跑的比应用自己跑的更新，这条要说清楚**：桌面端捆的 Electron 45 自带
-# Node 24.22.2（`ELECTRON_RUN_AS_NODE=1` 跑 `process.versions.node` 核过），
-# 而 CI 和开发机都跑 26——**测的是更新的那条线，不是应用内嵌的那条**。
+# **CI 跑的比应用自己跑的更新，这条要说清楚**：桌面端捆的 Electron 45.3.4
+# 自带 Node 24.22.3（`ELECTRON_RUN_AS_NODE=1` 跑 `process.versions.node` 核过，
+# 2026-11-19），而 CI 和开发机都跑 26——**测的是更新的那条线，不是应用内嵌的
+# 那条**。
 # 这么选的理由是：Node 26 就是当前发布线，开发机装的是它；而应用内嵌的
 # Node 由 Electron 说了算，**钉不了**（Electron 45 是当前最新版，没有更靠
 # 后的版本能带上 Node 26）。等 Electron 46 出来、它捆的是 Node 26，两边
@@ -46,6 +47,16 @@
 # string 调 `window.open`。
 # 这次升上去的实际收益是内嵌 Node 24.22.0 → 24.22.2（服务子进程用
 # `ELECTRON_RUN_AS_NODE=1` 跑在它上面）和 Chromium 156.0.8078.48 → 156.0.8078.80。
+#
+# **升到 45.3.4（2026-11-19）**：45.3.1–45.3.4 四个补丁逐个对了采用清单，
+# 结论是四个都只有修复、没有本仓用到的 API/行为变化——45.3.1 macOS 通知观察者
+# 泄漏 + 吊销 eMudhra 已吊销 RSA 中间证书的信任；45.3.2 DevTools Fetch 拦截
+# 崩溃、canvas `font` / `document.fonts.check()` 前导空白、退出前 cookie 落盘、
+# Chromium 156.0.8078.100 回补；45.3.3 DevTools 扩展 `devtools_page` 时序、
+# Node 24.22.3；45.3.4 右键元素移除后泄漏。本仓没有 DevTools 扩展/Fetch 拦截、
+# 不调 `document.fonts.check`、cookie 不参与业务（Chromium profile 只用
+# localStorage），通知观察者与元素泄漏是纯修复。实际变化：内嵌 Node
+# 24.22.2 → 24.22.3、Chromium 156.0.8078.80 → 156.0.8078.100。
 #
 # 顺带记一笔：改之前在 node 20.20.2 上实跑过 1852 条，全绿——所以那次收窄
 # 不是因为 20 跑不过，是因为「声明支持而 CI 不跑」和「不声明」之间，

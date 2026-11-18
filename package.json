@@ -25,6 +25,7 @@
     "build": "npm run build -w web && npm run build -w server",
     "start": "node server/dist/index.js",
     "test": "npm run typecheck && vitest run",
+    "check:installer": "node .github/scripts/delivery-checks.mjs --installer desktop/electron-builder.yml",
     "typecheck": "tsc -p web/tsconfig.json --noEmit && tsc -p server/tsconfig.typecheck.json && tsc -p desktop/tsconfig.typecheck.json",
     "desktop": "npm run build && npm run build -w desktop && electron desktop/dist/main.js",
     "dist:desktop": "npm run build && npm run build -w desktop && electron-builder --config desktop/electron-builder.yml --publish never"

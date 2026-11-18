@@ -14,7 +14,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "devDependencies": {
-    "electron": "^45.3.0",
+    "electron": "^45.3.4",
     "electron-builder": "^26.18.1"
   },
   "dependencies": {

@@ -146,9 +146,9 @@ extraResources:
   # @hono/node-server 和（当时还在用的）dotenv，漏了它。CI 三个平台全绿，因为
   # 「包打得出来」和「打完的包里服务起得来」是两件事——后者没有任何一步在跑。
   # 本地守卫：把 extraResources 的布局在仓库外原样摆好真起一次服务——建临时
-  # <r>/server/dist、<r>/server/node_modules、<r>/web/dist，照下面三份拷过去，
-  # DATA_DIR=<tmp> node <r>/server/dist/index.js，再探 /api/health。以后 server
-  # 每加一条运行时依赖，先扫编译产物里的裸包清单，照这张清单过：
+  # <r>/server/dist、<r>/server/node_modules、<r>/web/dist，照下面每一条 from/to
+  # 都拷过去，DATA_DIR=<tmp> node <r>/server/dist/index.js，再探 /api/health。
+  # 以后 server 每加一条运行时依赖，先扫编译产物里的裸包清单，照这张清单过：
   #   grep -rhoE "(from |import\()['\"][^.'\"][^'\"]*['\"]" server/dist --include=*.js
   #
   # dotenv 已经不在这份清单里：.env 改用 Node 自带的 process.loadEnvFile 读取
@@ -180,6 +180,8 @@ extraResources:
     to: server/node_modules/path-key
   - from: web/dist
     to: web/dist
+  - from: scripts/toast.ps1
+    to: scripts/toast.ps1
   - from: AGENTS.md
     to: AGENTS.md
   - from: workflows

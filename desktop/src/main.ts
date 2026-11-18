@@ -223,8 +223,8 @@ function openTask(id: string): void {
 // 意义就是不用打开应用。解析失败（parseProtocolUri 返回 null，理论上不该
 // 发生）什么都不做。
 //
-// **这条路径没法在这个沙盒里实测**（起不了真的 Electron GUI，也没有真的
-// Windows toast 会被点）——没法验证的只剩「Windows 点了 toast 按钮之后
+// **这条路径没法自动实测**（GUI 现在起得来，见 sse.ts 顶部；但没有真的
+// Windows toast 会被点）——没法自动验证的只剩「Windows 点了 toast 按钮之后
 // 真的会走到这里」这件事本身，见 desktop/冒烟清单.md，只能靠拥有者在真机
 // 上点一次确认。
 async function applyProtocolAction(uri: string): Promise<void> {
@@ -447,7 +447,7 @@ function loginItemAt(): MenuItemConstructorOptions | null {
 // 静默失败不会比"完全不上报"更差。
 //
 // ⚠️ 已知覆盖不到的情况：用户手动把「办事师爷」的系统通知整体关掉时，Electron 不一定
-// 会触发 'failed'（这条本身就没法在这个沙盒里实测，起不了真的 Electron GUI）——
+// 会触发 'failed'（这条 GUI 起得来也没法自动点：得真的去系统设置里关一次通知）——
 // 那种情况下这里也收不到任何信号，见 desktop/冒烟清单.md 里补的那条，只能靠人
 // 在真机上验证。
 function reportNotificationFailed(n: NotifyContent): void {
@@ -464,8 +464,9 @@ function subscribeReminders(): void {
   // buildToastXml() 顶部注释）；点通知本体 = 打开窗口并定位到那条任务
   // （openTask，不是笼统 openWindow）；弹失败就上报（见 reportNotificationFailed）。
   // subscribeSse 自己会在断线时重连，这里不用管重试——见 sse.ts 顶部注释，
-  // 手写而不是用 EventSource 是因为 Node 的 EventSource 还锁在实验性标志后面，
-  // 这个沙盒起不了真的 Electron GUI，没法实测那条路在打包后的主进程里到底通不通。
+  // 手写而不是用 EventSource 是因为 Node 的 EventSource 还锁在实验性标志后面；
+  // GUI 后来能起了（见 sse.ts 顶部：2026-09-04 实跑过一次），但打包后的主进程里
+  // 这条路仍然没有人量过。
   // `?client=desktop`：让服务端知道桌面端在线（server/src/events.ts 的
   // Bus#isDesktopOnline），这样它到点提醒时不会再另起一个 PowerShell 弹窗——
   // 那条路是没有桌面端时的兜底，桌面端在线时这里的 Electron Notification 才是主路径。

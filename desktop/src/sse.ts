@@ -28,6 +28,13 @@ export function parseSseChunk(buffer: string): { events: SseEvent[]; rest: strin
 }
 
 export interface SubscribeOptions {
+  /**
+   * 每次真的接上事件流（2xx 且 `content-type` 是 `text/event-stream`）时调
+   * 一次。网页端靠它在重连之后补读连接空窗期的数据（`web/src/api.ts` 的
+   * `subscribe()`），所以 401/403 那种非事件流响应**不能**触发它——见
+   * readOnce() 开头那段。
+   */
+  onOpen?: () => void;
   /** 注入用；默认全局 fetch。 */
   fetchFn?: typeof fetch;
   /** 断线后等多久重连；注入是为了测试不用真的等。 */
@@ -49,8 +56,10 @@ export interface SubscribeOptions {
  * 现在只是「测得了而没测」，不再是「测不了」。）与其赌一个没量过的全局对象，
  * 不如用已经验证过在这个
  * 运行时里可用的 `fetch`（Task 2 的 `serverChild.ts` 靠它探活，这里靠它读
- * 流式响应体）。行为上尽量对齐 `EventSource`：断线（无论是流正常结束还是
- * fetch 直接失败）都自动重连，不需要调用方处理。
+ * 流式响应体）。网页端也复用它（`web/src/api.ts` 的 `subscribe()`）——配对
+ * 凭据要经 `Authorization` 头带出去，而 `EventSource` 没有加自定义请求头的
+ * 口子，那是手写的第二个理由。行为上尽量对齐 `EventSource`：断线（无论是流
+ * 正常结束还是 fetch 直接失败）都自动重连，不需要调用方处理。
  */
 export async function subscribeSse(
   url: string,
@@ -64,7 +73,7 @@ export async function subscribeSse(
 
   while (!signal?.aborted) {
     try {
-      await readOnce(url, fetchFn, signal, onEvent);
+      await readOnce(url, fetchFn, signal, onEvent, opts.onOpen);
     } catch {
       // fetch 被拒绝（服务还没起来）、流中途出错，都在这儿收——EventSource
       // 原生遇到这些也是直接重连，不会把异常甩给调用方。
@@ -79,10 +88,21 @@ async function readOnce(
   fetchFn: typeof fetch,
   signal: AbortSignal | undefined,
   onEvent: (event: string, data: unknown) => void,
+  onOpen?: () => void,
 ): Promise<void> {
   const res = await fetchFn(url, { signal });
+  // **不是事件流的响应按「这次没接上」处理**：服务端拒绝访问时回的是 JSON
+  // 401/403（配对凭据没配、填错，或者来源不受信任），地址指错时可能回网页外壳
+  // 的 HTML。两种都只有一次性的 body、没有半帧要留：扔掉，跟断线一样等下一轮
+  // 重试——绝不能交给下面的解析器逐块吃，那会把一段 JSON/HTML 当成帧；onOpen
+  // 也不该在这种响应上触发（网页端拿它补读空窗数据，401 时补读只会再撞一次 401）。
+  if (!res.ok || !res.headers.get('content-type')?.startsWith('text/event-stream')) {
+    await res.body?.cancel();
+    return;
+  }
   const reader = res.body?.getReader();
   if (!reader) throw new Error('/api/events 响应没有可读的 body');
+  onOpen?.();
 
   const decoder = new TextDecoder();
   let buffer = '';

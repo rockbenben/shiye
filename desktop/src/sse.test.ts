@@ -65,7 +65,7 @@ function fakeStreamResponse(chunks: string[]): Response {
       else controller.close();
     },
   });
-  return new Response(body, { status: 200 });
+  return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } });
 }
 
 const noSleep = vi.fn(async () => {});

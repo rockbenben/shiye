@@ -273,6 +273,7 @@ const BANNER_CLOSE = (
 export function App() {
   const { message, modal } = AntApp.useApp();
   const [inbox, setInbox] = useState<InboxItem[]>([]);
+  const [inboxLoaded, setInboxLoaded] = useState(false);
   const [tasks, setTasks] = useState<Task[]>([]);
   // **`tasks` 的初值 `[]` 的含义是「还不知道」，不是「一条都没有」**——而下面
   // 那个重排 effect 分不出这两者：`[]` 进去，`planned` 为空，于是「先取消后排」
@@ -300,7 +301,7 @@ export function App() {
    * 「这一行试过、抛了」。跟上面那道闸门配成三档，是为了文案那一路：
    * `tasksLoaded` 为假有两种完全不同的原因——**还在飞**和**已经失败**——
    * 只用它一个布尔分不出「正在读」跟「读不到」，于是那句「还没有任务」还是
-   * 会在失败的那一段说出口（见 `EMPTY_NOT_READ` 上面那段）。
+   * 会在失败的那一段说出口（那三档文案在 `lib/firstRun.ts` 的 `readHint()`）。
    * 只在 `all`/`'tasks'` 那一次跑成功时清回假：局部刷新（SSE 报来的单个文件）
    * 不该把上一次的成功洗成失败，也不该把上一次的失败洗成成功。
    */
@@ -615,86 +616,63 @@ export function App() {
     setNavModesState(m);
   };
 
+  type RefreshRead = DataFile | 'conflicts' | 'broken';
+  const refreshOrder = useRef({ next: 0, settled: new Map<RefreshRead, number>() });
+
   const reload = useCallback(async (what?: string) => {
-    // 认不出来的一律当全量刷。文件监听器改成递归之后，服务端现在也会为
-    // lists/folders/insights/trash 发 data-changed；服务端加一种新表而前端
-    // 还没跟上时，宁可多拉一次也不能静默不刷新——「写成功了但界面看上去
-    // 什么也没发生」是这个仓库栽过五次的坑，而这条路径上编译器帮不了忙：
-    // 事件里的 file 是 JSON.parse 出来的 any，onChange 的类型标着联合类型也
-    // 拦不住运行时传进来的别的字符串。
-    // 类型标成 DataFile[]：数组里任何一个元素拼错都会在编译期报出来，不用等
-    // 运行时漏刷新才发现——这是 known 存在的全部意义，写成 string[] 的话
-    // 这条约束就只是注释里的一句话，没人拦得住手滑。
-    const known: DataFile[] = ['inbox', 'tasks', 'settings', 'proposals', 'lists', 'folders', 'insights', 'countdowns', 'trash'];
-    // what 是运行时传进来的 string | undefined（见上面注释），跟 DataFile[]
-    // 比较不能用 .includes()——它要求参数本身就是 DataFile，what 做不到这个
-    // 保证。用 .some() 逐个比较，两边只要字面值相等就行，不用收窄 what 的类型。
-    const all = !what || !known.some((k) => k === what);
-    try {
-      // GET /api/tasks 和 /api/inbox 不校验文件里写的是什么——一个把顶层写成
-      // `{"tasks":[...]}` 而不是数组的 AI 手滑，产出的仍是合法 JSON，直到传进
-      // board() / InboxSidebar 里 .map 才会炸。这里兜一道，非数组一律当空数组。
-      if (all || what === 'inbox') setInbox(asArray<InboxItem>(await api.inbox()));
-      // 这两句一起写：`tasksLoaded` 的含义就是「这一行成功跑过了」，`api.tasks()`
-      // 抛出去的话下面一行不会执行，闸门保持关着（见 tasksLoaded 定义处）。
-      // 抛的那一支另外记一笔 `tasksFailed` 再**原样抛出去**：外层那个 catch 负责
-      // 那条响亮的 toast，这儿不吞；记这一笔只为了给文案那一路分清「还在飞」和
-      // 「已经失败」（见 tasksFailed 定义处）。
-      if (all || what === 'tasks') {
-        try {
-          setTasks(asArray<Task>(await api.tasks()));
-          setTasksLoaded(true);
-          if (all) setTasksFailed(false);
-        } catch (e) {
-          setTasksFailed(true);
-          throw e;
-        }
+    const read = async <T,>(key: RefreshRead, label: string, load: () => Promise<T>, apply: (value: T) => void) => {
+      const order = refreshOrder.current;
+      const id = ++order.next;
+      const isLatestResult = () => {
+        // 较新的按表刷新已返回时，不能再用较旧的全量结果覆盖它。
+        if ((order.settled.get(key) ?? 0) > id) return false;
+        order.settled.set(key, id);
+        return true;
+      };
+      try {
+        const value = await load();
+        if (isLatestResult()) apply(value);
+      } catch (error) {
+        if (!isLatestResult()) return;
+        if (key === 'tasks') setTasksFailed(true);
+        // 离线时没有服务端设置可读，这是正常状态。
+        if (key === 'settings' && error instanceof OfflineUnsupportedError) return;
+        const detail = error instanceof Error ? error.message : String(error);
+        void message.error('读取' + label + '失败：' + detail);
       }
-      if (all || what === 'proposals') setProposals(asArray<Proposal>(await api.proposals()));
-      if (all || what === 'lists') setLists(asArray<List>(await api.lists()));
-      if (all || what === 'folders') setFolders(asArray<Folder>(await api.folders()));
-      if (all || what === 'insights') setInsights(asArray<Insight>(await api.insights()));
-      if (all || what === 'countdowns') setCountdowns(asArray<Countdown>(await api.countdowns()));
-      // settings 单独 catch，不跟上面几行共用外层的 try：离线时 api.settings()
-      // 必然抛（task-2-report 修复轮 2 C2——离线没有「这台设备的设置」可读，
-      // GET /api/settings 读到的其实是桌面机器的 device.json）。不单独 catch
-      // 的话，这一行抛出会连累外层 catch 直接跳过下面 trash/conflicts 的
-      // 更新——settings 读不到是离线时的正常状态，不该拖累别的字段没能刷新，
-      // 也不需要弹一条错误提示（真正的「离线」记号是 Task 3 的界面层要做的
-      // 事，不是每次 reload 都弹一条不能操作的提示）。
-      //
-      // **只吞 OfflineUnsupportedError 这一种**（整分支审查 I1「门二」）：
-      // 这里曾经是个光秃秃的 `catch {}`，注释论证的是离线场景，实际连**在线**
-      // 时 `/api/settings` 单独 500（device.json 手改坏了之类）也一起吞了——
-      // 用户看不到任何错误、tasks/inbox 都正常，`settings` state 却停在
-      // 「从没读到过」，正是上面那条数据丢失链的起点。改这一批之前这行是
-      // 裸的 `setSettings(await api.settings())`，抛出去会走外层 catch 弹
-      // message.error（`git show c4c154a:web/src/App.tsx` 可证），那个响亮
-      // 的失败不该在做离线的路上被顺手弄没。
-      //
-      // 失败时保留当前 state：要么是 `null`（从没读到过，抽屉不给草稿），
-      // 要么是上一次真正成功读到的值，绝不会是一份编出来的默认设置。
-      if (all || what === 'settings') {
-        try {
-          setSettings(await api.settings());
-        } catch (e) {
-          if (!(e instanceof OfflineUnsupportedError)) void message.error((e as Error).message);
-        }
-      }
-      if (all || what === 'trash') setTrash(asArray<TrashItem>(await api.trash()));
-      // folders 列进 known 但这里没有对应分支：它的视图在下一批，
-      // 现在还没有 state 可刷。列进去表示「认得，只是现在没有要刷的东西」——
-      // 不列的话会掉进上面的 all 分支，每次都白拉一轮全量。
-      // conflicts 不挂在 all/what 判断上：冲突副本落在 `paths()` 那几个实体目录里的哪一个都
-      // 可能，watcher 报的 file 是那个目录名本身（比如 'tasks'），不会是专门的
-      // 'conflicts'——只在 all 分支拉的话，真实发生的「某个目录里多了一份冲突
-      // 副本」（file==='tasks' 这类已知值，all 判定为 false）反而会被漏掉。
-      // 每次 reload 都问一遍，成本是一次目录扫描，不值得为它专门抠 what。
-      setConflicts(asArray<ConflictFile>(await api.conflicts()));
-      setBroken(asArray<ConflictFile>(await api.broken()));
-    } catch (e) {
-      void message.error((e as Error).message);
-    }
+    };
+
+    // 列表接口偶尔会从手改的数据收到非数组，沿用空数组兜底。
+    const entities = {
+      inbox: () => read('inbox', '收件箱', api.inbox, (v) => {
+        setInbox(asArray<InboxItem>(v));
+        setInboxLoaded(true);
+      }),
+      tasks: () => read('tasks', '任务', api.tasks, (v) => {
+        setTasks(asArray<Task>(v));
+        setTasksLoaded(true);
+        if (all) setTasksFailed(false);
+      }),
+      proposals: () => read('proposals', '修改建议', api.proposals, (v) => setProposals(asArray<Proposal>(v))),
+      lists: () => read('lists', '清单', api.lists, (v) => setLists(asArray<List>(v))),
+      folders: () => read('folders', '文件夹', api.folders, (v) => setFolders(asArray<Folder>(v))),
+      insights: () => read('insights', '观察', api.insights, (v) => setInsights(asArray<Insight>(v))),
+      countdowns: () => read('countdowns', '倒数纪念日', api.countdowns, (v) => setCountdowns(asArray<Countdown>(v))),
+      trash: () => read('trash', '垃圾箱', api.trash, (v) => setTrash(asArray<TrashItem>(v))),
+    } satisfies Record<Exclude<DataFile, 'settings'>, () => Promise<void>>;
+
+    // 未知的 SSE 表名按全量处理，已知表只刷新它自己和诊断信息。
+    const all = !what || (what !== 'settings' && !Object.hasOwn(entities, what));
+    const entityReads = Object.entries(entities)
+      .filter(([key]) => all || key === what)
+      .map(([, refresh]) => refresh());
+    await Promise.all([
+      // 坏文件列表来自服务端读实体时的记录，等本轮实体读取完成再取。
+      Promise.all(entityReads).then(() => read('broken', '坏文件列表', api.broken, (v) => setBroken(asArray<ConflictFile>(v)))),
+      // 冲突副本可能在任何实体目录出现，每次按表刷新也要查。
+      read('conflicts', '同步冲突', api.conflicts, (v) => setConflicts(asArray<ConflictFile>(v))),
+      all || what === 'settings' ? read('settings', '设置', api.settings, setSettings) : undefined,
+    ]);
   }, [message]);
 
   // 离线记号的刷新——`isOnline()` 是 lib/dataSource.ts 那份路由判据的唯一
@@ -801,8 +779,12 @@ export function App() {
   }, [reload, message]);
 
   useEffect(() => {
-    void reload();
-    refreshOffline();
+    const refreshSnapshot = () => {
+      void reload();
+      refreshOffline();
+    };
+    // 让及时到达的首次建连承担首屏加载。SSE 不可用时，150 ms 后照常读取。
+    const initialRefresh = setTimeout(refreshSnapshot, 150);
     const off = subscribe({
       onChange: (file) => void reload(file),
       onWebhookStatus: (status) => setWebhookStatuses((previous) => {
@@ -840,8 +822,9 @@ export function App() {
       onOpen: () => {
         // 服务端随后 replay 当前未解决项；丢弃断线期间已成功的旧状态。
         setWebhookStatuses({});
-        void reload();
-        refreshOffline();
+        clearTimeout(initialRefresh);
+        // 兜底已经启动或断线重连时，这一轮补读连接空窗期的数据。
+        refreshSnapshot();
       },
     });
     // 60 秒的心跳：`now` 本来就要定时推进（过期判断要跟当下比），离线记号
@@ -858,6 +841,7 @@ export function App() {
     // 跟经 guard() 的一视同仁，不用在每个调用点各补一次刷新。
     const offLocalWrite = onLocalWrite(() => void reload());
     return () => {
+      clearTimeout(initialRefresh);
       off();
       clearInterval(tick);
       offLocalWrite();
@@ -885,7 +869,7 @@ export function App() {
   // watcher → SSE data-changed → `reload()`，离线靠 `onLocalWrite` → `reload()`
   // （上面那个挂载 effect 最后一行）。这里再调一次 `reload()` 就是第二条刷新
   // 路径。冷启动分享时 POST 可能早于 SSE 连上——那一格由上面 `subscribe` 的
-  // `onOpen: () => { void reload(); … }` 兜住，不用在这儿补第三条。
+  // `onOpen` 里那次 `refreshSnapshot()`（`reload()` + `refreshOffline()`）兜住，不用在这儿补第三条。
   // **切去处也不做**：他分享完多半直接切回原来那个 App，把他的看板从「今天」
   // 掀到「收件箱」是他没要过的副作用，连分享三条还会被掀三次。
   //
@@ -3717,13 +3701,12 @@ export function App() {
 
           {/* 首屏先说清楚 AI 是不是已经接上，不等用户写完一段话、等一分钟
               再报错。只在真的空着的新机器上出现：已经有任务/收件箱条目时，
-              用户已经在流程里，失败横幅会负责说明；任务还在读或者读取失败时
-              也不来判断（`tasksLoaded` / `tasksFailed`），那边自己的红字在说
-              发生了什么事。判据是服务端只读检查 + 客户端「缺哪几格」
+              用户已经在流程里，失败横幅会负责说明。先读到任务和收件箱，
+              再用这两份数据判断是不是空看板。判据是服务端只读检查 + 客户端「缺哪几格」
               （`aiSetupNeeded`），跟收件箱那颗「立即拆解」共用同一套，不会出现
               「首屏说没事、按钮却灰着」。两个出口都是现成的：去设置，或者先去
               随手记写一条（收件箱里可以手动拆成多条）。 */}
-          {!offline && settings && aiStatus && aiSetupNeeded && tasksLoaded && !tasksFailed && tasks.length === 0 && inbox.length === 0 && (
+          {!offline && settings && aiStatus && aiSetupNeeded && tasksLoaded && !tasksFailed && inboxLoaded && tasks.length === 0 && inbox.length === 0 && (
             <Alert
               type="info"
               showIcon

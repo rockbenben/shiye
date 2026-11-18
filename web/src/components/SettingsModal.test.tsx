@@ -1,8 +1,9 @@
+import { Preferences } from '@capacitor/preferences';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { App as AntApp } from 'antd';
 import { SETTING_SECTIONS, SettingsModal } from './SettingsModal.js';
-import { getApiBase, setApiBase } from '../lib/apiBase.js';
+import { setApiBase } from '../lib/apiBase.js';
 import type { InboxItem, Proposal, Settings, Task } from '../types.js';
 
 const settings: Settings = { webhookUrl: 'https://x', toastEnabled: true, autoExpand: true, autoExpandDelaySec: 60, focusMinutes: 25, breakMinutes: 5, dailySummaryAt: null, dailySummaryOn: null, defaultListId: null, defaultPriority: 0 as const, defaultDue: 'none' as const, defaultRemindMinutes: null, defaultTags: [], weekStart: 1 as const, smartDate: true, smartStripDate: true, smartTag: true, smartStripTag: true, showLunar: true, showHolidays: true, aiMode: 'cli' as const, aiCli: 'claude' as const, aiCliPath: '', aiCliCustomArgs: '', aiEndpointId: '', aiEndpoints: {} };
@@ -44,17 +45,26 @@ vi.mock('../api.js', () => ({
     inbox: vi.fn(async () => inbox),
     tasks: vi.fn(async () => tasks),
     settings: vi.fn(async () => settings),
-    // 导出走的是这条掀开**每条记录明文 `key`** 的专用路径——桩故意给一把「真」密钥，
-    // 下面的用例断言导出文件里躺的就是它（普通 `settings` 桩保持打码形状，
-    // 两份不一样才测得出导出用的是哪条）。
+    exportData: vi.fn(async () => ({
+      inbox, tasks, proposals, lists: [], folders: [], countdowns: [], insights: [], trash: [],
+      settings: { ...settings, aiEndpoints: { x: { baseUrl: 'https://x.test/v1', key: 'sk-plain-roundtrip', model: 'm' } } },
+    })),
+    // 导出走的是 `api.exportData()` 那条快照路径（服务端 `GET /api/export` →
+    // `readBackupSnapshot()`，里面的 settings 是 `readSettings()` 原文、每条记录
+    // 的 `key` 都是明文）——上面那个 `exportData` 桩就是照这个形状造的，桩里故意
+    // 给一把「真」密钥，下面的用例断言导出文件里躺的就是它（普通 `settings` 桩
+    // 保持打码形状，两份不一样才测得出导出用的是哪条）。`settingsExport` 桩
+    // 跟着 api.ts 的同名旧接口留着，组件已经不再调它。
     settingsExport: vi.fn(async () => ({
       ...settings,
       aiEndpoints: { x: { baseUrl: 'https://x.test/v1', key: 'sk-plain-roundtrip', model: 'm' } },
     })),
     proposals: vi.fn(async () => proposals),
-    // **`data/` 下的其余四张表也要有桩。** 这份桩原来只有四个方法，跟当时
+    // **`data/` 下的其余四张表也留着桩。** 这份桩原来只有四个方法，跟当时
     // 「导出只导四样」的实现是对称的——补齐实现之后，缺桩会让 `Promise.all`
     // 抛在 `api.lists is not a function` 上，导出静默失败、`capturedBlob` 是 null。
+    // 现在导出改走 `api.exportData()` 一条快照，那个陷阱已经不存在；这几条桩
+    // 跟着 `api.ts` 的方法面留着，不再被导出那条路调到。
     lists: vi.fn(async () => []),
     folders: vi.fn(async () => []),
     countdowns: vi.fn(async () => []),
@@ -167,8 +177,10 @@ describe('SettingsModal：导出数据', () => {
 
     expect(parsed.inbox).toEqual(inbox);
     expect(parsed.tasks).toEqual(tasks);
-    // 设置取自 /api/settings/export（每条记录明文那条），不是打码的普通 GET——
-    // 换机场景里打码串在新机上是**一把废钥匙**（只有末四位），等于密钥没搬家。
+    // 设置取自 `api.exportData()` 的整份快照（服务端 `GET /api/export` →
+    // `readBackupSnapshot()`，settings 是 `readSettings()` 原文、每条记录的 key 都
+    // 是明文），不是打码的普通 GET——换机场景里打码串在新机上是**一把废钥匙**
+    // （只有末四位），等于密钥没搬家。
     expect(parsed.settings).toEqual({
       ...settings,
       aiEndpoints: { x: { baseUrl: 'https://x.test/v1', key: 'sk-plain-roundtrip', model: 'm' } },
@@ -243,8 +255,9 @@ describe('SettingsModal：专注时长', () => {
  * task-3-brief「地址填错要能改」：只在第一次启动出现的话，填错了这个 App
  * 就废了，得卸载重装——这条要有断言。这里证明设置弹层里**始终**渲染着
  * 那个地址输入框（不用先具备什么条件、不判断当前是不是手机），并且改了
- * 之后真的调用了 setApiBase——跟 ServerSetup.test.tsx 里测的是同一个组件，
- * 这里额外证明的是「它确实被接到了设置弹层里，不是写完了没接线」。
+ * 之后真的把值存进了 `Preferences`（走 ServerSetup 自己那条 `saveConnection`）
+ * ——跟 ServerSetup.test.tsx 里测的是同一个组件，这里额外证明的是「它确实被
+ * 接到了设置弹层里，不是写完了没接线」。
  */
 describe('SettingsModal：服务地址——重填的入口不能只在第一次启动出现', () => {
   afterEach(() => {
@@ -263,7 +276,7 @@ describe('SettingsModal：服务地址——重填的入口不能只在第一次
     expect(input.value).toBe('http://192.168.1.5:30035');
   });
 
-  it('改了地址、点 ServerSetup 自己的「保存」，真的调用了 setApiBase 存下新值', () => {
+  it('改了地址、点 ServerSetup 自己的「保存」，真的调用了 setApiBase 存下新值', async () => {
     setApiBase('http://填错了:30035');
     render(
       <AntApp>
@@ -282,7 +295,7 @@ describe('SettingsModal：服务地址——重填的入口不能只在第一次
     expect(saveButtons.length).toBe(1);
     fireEvent.click(saveButtons[0]!);
 
-    expect(getApiBase()).toBe('http://192.168.1.5:30035');
+    await vi.waitFor(async () => expect((await Preferences.get({ key: 'apiBase' })).value).toBe('http://192.168.1.5:30035'));
   });
 });
 

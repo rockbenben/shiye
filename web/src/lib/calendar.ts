@@ -35,8 +35,9 @@ export interface CalDay {
  * 标记的四种。**提成一份运行时的值，不只是类型**：`CalendarFull` 的
  * `eventClick` 要在运行时分辨「这个事件 id 是任务还是标记」，而类型在那儿
  * 是不存在的。以前它用的是反向判据（`id.includes(':')`），有两个毛病——
- * 任务 id 里出现冒号就点不开（`isSafeId` 只拦 `..` 和斜杠，冒号是放行的，
- * 而 `POST /api/push` 收的是别的设备给的 id），而且改了标记 id 的拼法之后
+ * 任务 id 里出现冒号就点不开（当时 `isSafeId` 只拦 `..` 和斜杠，冒号是放行
+ * 的，而 `POST /api/push` 收的是别的设备给的 id；它现在连冒号这类 Windows 不认的
+ * 字符也拦，见 `entityStore.ts`），而且改了标记 id 的拼法之后
  * 每个标记都会被当成任务、带着一个假 id 去开卡片。
  */
 export const MARK_KINDS = ['repeat', 'countdown', 'focus', 'checkin'] as const;

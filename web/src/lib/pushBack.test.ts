@@ -20,7 +20,7 @@ import { decidePush, type PushKindResult, type PushResponse } from '../../../ser
 import type { InboxItem, Task } from '../types.js';
 import { setApiBase } from './apiBase.js';
 import { resetOnlineCache, setOnlineForTest } from './dataSource.js';
-import { dirtyInbox, dirtyTasks, localInbox, localTasks } from './localStore.js';
+import { claimUnboundChanges, dirtyInbox, dirtyTasks, localInbox, localTasks, unboundOfflineChanges } from './localStore.js';
 import { pushBackIfDirty, resetPushInflightForTest } from './pushBack.js';
 
 const task = (p: Partial<Task> = {}): Task => ({
@@ -434,21 +434,25 @@ describe('并发去重和汇总数', () => {
  * `api.pushBack` 换成了替身，证明不了「这一层跟真的 `api.pushBack` 接得上」。
  */
 describe('接到真的 api.pushBack 上（不打替身）', () => {
+  const INSTANCE = 'de8049f0-77a5-40eb-9ba7-aa90bc77de5e';
+  const health = (instanceId = INSTANCE) => Response.json({ ok: true, version: 1, instanceId });
+
   it('在线：真的发一次 POST /api/push，请求体是组装出来的条目，回执回来清记号', async () => {
-    setOnlineForTest(true);
+    await setApiBase('', '', INSTANCE);
     await localTasks.write([task({ id: 't1', title: '手机改的' })]);
     await dirtyTasks.mark([['t1', task({ id: 't1', title: '原文' })]]);
 
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify(okResponse(['t1'], [], [])), { status: 200 }));
+    const fetchMock = vi.fn(async (url: string, _init?: RequestInit) =>
+      url === '/api/health' ? health() : Response.json(okResponse(['t1'], [], [])));
     vi.stubGlobal('fetch', fetchMock);
 
     expect(await pushBackIfDirty()).toEqual({ pushed: 1, conflicted: 0, revived: 0 });
 
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    const [url, init] = fetchMock.mock.calls[0]! as unknown as [string, RequestInit];
-    expect(url).toBe('/api/push');
-    expect(init.method).toBe('POST');
-    expect(JSON.parse(init.body as string)).toEqual({
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const [url, init] = fetchMock.mock.calls[1]!;
+    expect(url).toBe(`/api/push/${INSTANCE}`);
+    expect(init?.method).toBe('POST');
+    expect(JSON.parse(init?.body as string)).toEqual({
       tasks: [{ id: 't1', op: 'upsert', base: task({ id: 't1', title: '原文' }), value: task({ id: 't1', title: '手机改的' }) }],
       inbox: [],
     });
@@ -456,10 +460,11 @@ describe('接到真的 api.pushBack 上（不打替身）', () => {
   });
 
   it('服务端 500：错误原样抛出来，记号一个都不清', async () => {
-    setOnlineForTest(true);
+    await setApiBase('', '', INSTANCE);
     await localTasks.write([task({ id: 't1' })]);
     await dirtyTasks.mark([['t1', null]]);
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: '写盘失败' }), { status: 500 })));
+    vi.stubGlobal('fetch', vi.fn(async (url: string) =>
+      url === '/api/health' ? health() : Response.json({ error: '写盘失败' }, { status: 500 })));
 
     await expect(pushBackIfDirty()).rejects.toThrow('写盘失败');
 
@@ -473,9 +478,101 @@ describe('接到真的 api.pushBack 上（不打替身）', () => {
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
 
-    await expect(pushBackIfDirty()).rejects.toThrow('离线时无法把离线改动推回桌面，连接服务器之后再试');
+    await expect(pushBackIfDirty()).rejects.toThrow('无法确认离线改动所属的服务');
 
     expect(fetchMock).not.toHaveBeenCalled();
     expect(await dirtyTasks.ids()).toEqual(new Set(['t1']));
+  });
+
+  it('切换到另一台实例不会发送旧队列，原地址被替换时也不发', async () => {
+    const replacement = '5db3a3a3-3c17-4f6b-962b-e710740fb5fc';
+    await setApiBase('http://a.test', '', INSTANCE);
+    await localInbox.write([inboxItem({ id: 'a1', text: '只属于 A' })]);
+    await dirtyInbox.mark([['a1', null]]);
+    const fetchMock = vi.fn(async () => health(replacement));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await setApiBase('http://b.test', '', replacement);
+    expect(await pushBackIfDirty()).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+    await setApiBase('http://a.test', '', INSTANCE);
+    await expect(pushBackIfDirty()).rejects.toThrow('无法确认离线改动所属的服务');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(await dirtyInbox.ids()).toEqual(new Set(['a1']));
+  });
+
+  it('收到 A 的回执后重读任务时切到 B，保留两边同 ID 的脏记号', async () => {
+    const otherId = '5db3a3a3-3c17-4f6b-962b-e710740fb5fc';
+    const bBase = task({ title: 'B 的原始任务' });
+    const aBase = task({ title: 'A 的原始任务' });
+    await setApiBase('http://b.test', '', otherId);
+    await localTasks.write([task({ title: 'B 的离线改动' })]);
+    await dirtyTasks.mark([['t1', bBase]]);
+    await setApiBase('http://a.test', '', INSTANCE);
+    await localTasks.write([task({ title: 'A 的离线改动' })]);
+    await dirtyTasks.mark([['t1', aBase]]);
+
+    const read = localTasks.read;
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === 'http://a.test/api/health') return health();
+      expect(url).toBe(`http://a.test/api/push/${INSTANCE}`);
+      vi.spyOn(localTasks, 'read').mockImplementationOnce(async () => {
+        const rows = await read();
+        await setApiBase('http://b.test', '', otherId);
+        return rows;
+      });
+      return Response.json(okResponse(['t1'], [], []));
+    }));
+
+    const summary = await pushBackIfDirty();
+    expect(await dirtyTasks.all()).toEqual({ t1: bBase });
+    expect(summary).toBeNull();
+    await setApiBase('http://a.test', '', INSTANCE);
+    expect(await dirtyTasks.all()).toEqual({ t1: aBase });
+  });
+
+  it('清理 A 的收件箱回执期间切到 B，后续换基准也只写 A', async () => {
+    const otherId = '5db3a3a3-3c17-4f6b-962b-e710740fb5fc';
+    const bBase = inboxItem({ text: 'B 的原文' });
+    const sent = inboxItem({ text: 'A 本轮提交的原文' });
+    const settled = inboxItem({ id: 'done', text: 'A 本轮已结清的随手记' });
+    await setApiBase('http://b.test', '', otherId);
+    await localInbox.write([inboxItem({ text: 'B 的离线改动' })]);
+    await dirtyInbox.mark([[bBase.id, bBase]]);
+    await setApiBase('http://a.test', '', INSTANCE);
+    await localInbox.write([sent, settled]);
+    await dirtyInbox.mark([[sent.id, null], [settled.id, null]]);
+
+    const unmark = dirtyInbox.unmark;
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === 'http://a.test/api/health') return health();
+      expect(url).toBe(`http://a.test/api/push/${INSTANCE}`);
+      await localInbox.write([{ ...sent, text: '回推在途时 A 又改了一次' }, settled]);
+      vi.spyOn(dirtyInbox, 'unmark').mockImplementationOnce(async (...args) => {
+        const write = unmark(...args);
+        await setApiBase('http://b.test', '', otherId);
+        await write;
+      });
+      return Response.json(okInboxResponse([sent.id, settled.id], [], []));
+    }));
+
+    const summary = await pushBackIfDirty();
+    expect(await dirtyInbox.all()).toEqual({ [bBase.id]: bBase });
+    expect(summary).toBeNull();
+    await setApiBase('http://a.test', '', INSTANCE);
+    expect(await dirtyInbox.all()).toEqual({ [sent.id]: sent });
+  });
+
+  it('未绑定的草稿在确认认领后才进入当前服务的待推队列', async () => {
+    const draft = inboxItem({ id: 'draft', text: '先离线记录的文字' });
+    await localInbox.write([draft]);
+    await dirtyInbox.mark([[draft.id, null]]);
+    await setApiBase('http://a.test', '', INSTANCE);
+    expect(await dirtyInbox.ids()).toEqual(new Set());
+    expect((await unboundOfflineChanges()).inbox).toEqual([draft]);
+    expect(await claimUnboundChanges()).toBe(1);
+    expect(await localInbox.read()).toEqual([draft]);
+    expect(await dirtyInbox.ids()).toEqual(new Set([draft.id]));
+    expect((await unboundOfflineChanges()).inbox).toEqual([]);
   });
 });

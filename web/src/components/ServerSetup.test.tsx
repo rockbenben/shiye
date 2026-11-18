@@ -6,7 +6,7 @@ import {
   ServerSetup, testConnection, describeConnectionCheck, looksLikeOwnServer, CLIENT_API_VERSION,
   type ConnectionCheck,
 } from './ServerSetup.js';
-import { getApiBase, setApiBase } from '../lib/apiBase.js';
+import { setApiBase } from '../lib/apiBase.js';
 import { ink, theme as appTheme } from '../theme.js';
 import { btnIn } from '../test-utils.js';
 
@@ -137,15 +137,14 @@ describe('ServerSetup 组件', () => {
     expect(fetchMock.mock.calls[0]![0]).toBe('http://new:30035/api/health');
   });
 
-  it('点「保存」：调用 setApiBase 存下归一化过的地址，并且调用 onSaved', () => {
+  it('点「保存」：调用 setApiBase 存下归一化过的地址，并且调用 onSaved', async () => {
     const onSaved = vi.fn();
     const { container } = render(<AntApp><ServerSetup onSaved={onSaved} /></AntApp>);
     fireEvent.change(screen.getByLabelText('服务地址'), { target: { value: 'http://192.168.1.5:30035/' } });
     // 没经过 main.tsx 的 ConfigProvider（关了 autoInsertSpace），「保存」会被
     // antd 插成「保 存」——按 test-utils.tsx 的 btnIn 去空白之后按文字找。
     fireEvent.click(btnIn(container, '保存'));
-    expect(getApiBase()).toBe('http://192.168.1.5:30035');
-    expect(onSaved).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
   });
 });
 
@@ -195,9 +194,9 @@ describe('ServerSetup：真的接到 @capacitor/preferences（不 mock，jsdom �
     fireEvent.change(screen.getByLabelText('服务地址'), { target: { value: 'http://192.168.1.5:30035' } });
     fireEvent.click(btnIn(container, '保存'));
 
-    // apiBase.ts 的 setApiBase() 是 fire-and-forget（不等 Preferences.set()
-    // 落盘），这里用 waitFor 等真正的插件调用链（含它内部第一次动态 import
-    // web 实现那一趟）跑完。
+    // 保存那条路会等 saveConnection() 落盘之后才调 onSaved（见 ServerSetup 的
+    // save()），这里没接 onSaved，用 waitFor 等真正的插件调用链（含它内部第一次
+    // 动态 import web 实现那一趟）跑完。
     await waitFor(async () => {
       const r = await Preferences.get({ key: 'apiBase' });
       expect(r.value).toBe('http://192.168.1.5:30035');

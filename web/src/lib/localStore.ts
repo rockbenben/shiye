@@ -1,4 +1,5 @@
 import { Preferences } from '@capacitor/preferences';
+import { getInstanceId } from './apiBase.js';
 import type { Countdown, Folder, InboxItem, Insight, List, Proposal, Task, TrashItem } from '../types.js';
 
 /**
@@ -14,8 +15,8 @@ import type { Countdown, Folder, InboxItem, Insight, List, Proposal, Task, Trash
  * 实际判据只管「**答案从哪来**」（在线时答案必须是 `http()` 的返回值，不能拿
  * 本地缓存顶），不管「http() 成功之后要不要顺手把结果写进本地缓存留着离线用」
  * ——那是两件事，见 `dataSource.ts` 的 `route()` 现在的第三个参数 `backfill`。
- * **`tasks`/`inbox`/`lists`/`insights`/`proposals` 五类在线时回填**——
- * `trash` **不在这份名单里**（复审 task-2-report 修复轮 2 I6 指出这里曾经
+ * **`tasks`/`inbox`/`lists`/`folders`/`insights`/`countdowns`/`proposals`
+ * 七类在线时回填**——`trash` **不在这份名单里**（复审 task-2-report 修复轮 2 I6 指出这里曾经
  * 写错成六类、把 trash 也算了进去，`localTrash` 唯一的写入方是离线软删除，
  * 没有 `backfillTrash` 这个函数）；`settings`/`conflicts` 也不回填（各自的
  * 理由见 `dataSource.ts` 模块注释，`settings` 修复轮 2 之后连本地实现都
@@ -36,6 +37,32 @@ const KEY = {
   dirtyInbox: 'local:dirtyInboxIds',
 } as const;
 
+/**
+ * 本地缓存的 key 按**服务实例**分一份：同一台手机上先后连两台服务时，各自的
+ * 离线数据和「还没推回去」的记号不能混在一起（混了就是拿 A 的改动往 B 上推）。
+ * `instanceId` 为空（桌面/本机、或者还没配对过）时仍是裸 key——旧版本存在这些
+ * key 下的数据照旧读得到，把那份「没绑定实例」的离线改动搬进某台实例走
+ * `unboundOfflineChanges()`/`claimUnboundChanges()`。
+ */
+const scopedKey = (key: string, instanceId = getInstanceId()): string =>
+  instanceId ? `instance:${instanceId}:${key}` : key;
+
+/** 「还没绑定实例」那一份里有哪些改动还没推回去：两表里**带脏记号**的那些，
+ *  连同它们的基准。界面上用它决定「认领」有没有东西可搬（见 `SettingsModal` 的
+ *  备份那一节），也可以整份导出去人工看。 */
+export async function unboundOfflineChanges() {
+  const [tasks, inbox, taskBases, inboxBases] = await Promise.all([
+    readArr<Task>(KEY.tasks), readArr<InboxItem>(KEY.inbox),
+    readDirty<Task>(KEY.dirtyTasks), readDirty<InboxItem>(KEY.dirtyInbox),
+  ]);
+  return {
+    tasks: tasks.filter(({ id }) => Object.hasOwn(taskBases, id)),
+    inbox: inbox.filter(({ id }) => Object.hasOwn(inboxBases, id)),
+    taskBases,
+    inboxBases,
+  };
+}
+
 async function readArr<T>(key: string): Promise<T[]> {
   const r = await Preferences.get({ key });
   if (!r.value) return [];
@@ -54,18 +81,18 @@ async function writeArr<T>(key: string, v: T[]): Promise<void> {
 }
 
 export const localTasks = {
-  read: (): Promise<Task[]> => readArr<Task>(KEY.tasks),
-  write: (v: Task[]): Promise<void> => writeArr(KEY.tasks, v),
+  read: (): Promise<Task[]> => readArr<Task>(scopedKey(KEY.tasks)),
+  write: (v: Task[]): Promise<void> => writeArr(scopedKey(KEY.tasks), v),
 };
 
 export const localInbox = {
-  read: (): Promise<InboxItem[]> => readArr<InboxItem>(KEY.inbox),
-  write: (v: InboxItem[]): Promise<void> => writeArr(KEY.inbox, v),
+  read: (): Promise<InboxItem[]> => readArr<InboxItem>(scopedKey(KEY.inbox)),
+  write: (v: InboxItem[]): Promise<void> => writeArr(scopedKey(KEY.inbox), v),
 };
 
 export const localTrash = {
-  read: (): Promise<TrashItem[]> => readArr<TrashItem>(KEY.trash),
-  write: (v: TrashItem[]): Promise<void> => writeArr(KEY.trash, v),
+  read: (): Promise<TrashItem[]> => readArr<TrashItem>(scopedKey(KEY.trash)),
+  write: (v: TrashItem[]): Promise<void> => writeArr(scopedKey(KEY.trash), v),
 };
 
 /**
@@ -75,32 +102,32 @@ export const localTrash = {
  * proposal」之类的写路径用的（这一批没有那种写路径）。
  */
 export const localLists = {
-  read: (): Promise<List[]> => readArr<List>(KEY.lists),
-  write: (v: List[]): Promise<void> => writeArr(KEY.lists, v),
+  read: (): Promise<List[]> => readArr<List>(scopedKey(KEY.lists)),
+  write: (v: List[]): Promise<void> => writeArr(scopedKey(KEY.lists), v),
 };
 
 /** 文件夹（把清单分组，仿滴答清单）。跟 lists 一样：只读缓存 + 在线回填，
  *  没有离线写路径——增删改一律 `offlineUnsupported`。 */
 export const localFolders = {
-  read: (): Promise<Folder[]> => readArr<Folder>(KEY.folders),
-  write: (v: Folder[]): Promise<void> => writeArr(KEY.folders, v),
+  read: (): Promise<Folder[]> => readArr<Folder>(scopedKey(KEY.folders)),
+  write: (v: Folder[]): Promise<void> => writeArr(scopedKey(KEY.folders), v),
 };
 
 export const localInsights = {
-  read: (): Promise<Insight[]> => readArr<Insight>(KEY.insights),
-  write: (v: Insight[]): Promise<void> => writeArr(KEY.insights, v),
+  read: (): Promise<Insight[]> => readArr<Insight>(scopedKey(KEY.insights)),
+  write: (v: Insight[]): Promise<void> => writeArr(scopedKey(KEY.insights), v),
 };
 
 /** 倒数纪念日。跟 lists/insights 一样只读缓存、没有离线写路径——离线时
  *  新建/改/删纪念日走 `offlineUnsupported`，见 `dataSource.ts` 那份名单。 */
 export const localCountdowns = {
-  read: (): Promise<Countdown[]> => readArr<Countdown>(KEY.countdowns),
-  write: (v: Countdown[]): Promise<void> => writeArr(KEY.countdowns, v),
+  read: (): Promise<Countdown[]> => readArr<Countdown>(scopedKey(KEY.countdowns)),
+  write: (v: Countdown[]): Promise<void> => writeArr(scopedKey(KEY.countdowns), v),
 };
 
 export const localProposals = {
-  read: (): Promise<Proposal[]> => readArr<Proposal>(KEY.proposals),
-  write: (v: Proposal[]): Promise<void> => writeArr(KEY.proposals, v),
+  read: (): Promise<Proposal[]> => readArr<Proposal>(scopedKey(KEY.proposals)),
+  write: (v: Proposal[]): Promise<void> => writeArr(scopedKey(KEY.proposals), v),
 };
 
 /**
@@ -180,11 +207,12 @@ export function takeDirtyReadFailure(): string | null {
  * 整分支审查 C1。
  *
  * 补的这一声接在 `addToDirty` 里（也就是 `dirtyTasks.mark`/`dirtyInbox.mark`
- * 唯一的实现），不是接在 `dataSource.ts` 那九个离线写方法上。**`removeFromDirty`
+ * 唯一的实现），不是接在 `dataSource.ts` 那十二个离线写方法上。**`removeFromDirty`
  * （`unmark`）故意不叫**，理由见那个函数末尾。为什么接在这里：
- * - **它是所有离线写的唯一咽喉**。九个写方法（`addInbox`/`patchInbox`/
- *   `deleteInbox`/`addTask`/`patchTask`/`deleteTask`/`reorderTasks`/
- *   `patchTasks`/`deleteTasks`）每一个都在写完之后打这个记号，一个不漏；
+ * - **它是所有离线写的唯一咽喉**。十二个写方法（`addInbox`/`patchInbox`/
+ *   `deleteInbox`/`inboxToTasks`/`addTask`/`patchTask`/`skipTask`/`deleteTask`/
+ *   `reorderTasks`/`patchTasksEach`/`deleteTasks`/`restoreTrash`）每一个都在写完
+ *   之后打这个记号，一个不漏；
  *   逐个方法各叫一声的话，就又是这个仓库栽过好几次的「N 个接线点，漏掉
  *   一处不会报错、只会静默失灵」。
  * - **它天然只在「真的写了东西」时响**。读（`localApi.tasks()` 之类）和
@@ -238,7 +266,7 @@ async function addToDirty<T>(key: string, entries: Iterable<readonly [string, T 
   // 比，第一次的改动会被判成「服务端也改过」而撞车。
   for (const [id, base] of entries) if (!(id in cur)) cur[id] = base;
   await Preferences.set({ key, value: JSON.stringify(cur) });
-  // 放在最后：九个写方法都是「先写数据、再打记号」，叫这一声的时候这次改动
+  // 放在最后：十二个写方法都是「先写数据、再打记号」，叫这一声的时候这次改动
   // 已经落盘了，订阅方（`App.tsx` 的 `reload()`）读到的一定是新的那份。
   for (const fn of localWriteListeners) fn();
 }
@@ -283,18 +311,55 @@ async function removeFromDirty(key: string, ids: Iterable<string>): Promise<void
   // 立刻 reload() 一次，而推送流程自己在回执之后就 reload——那才是该刷的那一次。
 }
 
+// `setBase`/`unmark` 多收一个可选的 `instanceId`：推送回执落地时要用**回执
+// 所属实例**的键——推的途中可能已经切了服务/换了地址，那时按当前实例的键清记号
+// 就清错了地方。见 `pushBack.ts` 的 `unmarkSettled`。
 export const dirtyTasks = {
-  all: (): Promise<DirtyMap<Task>> => readDirty<Task>(KEY.dirtyTasks),
-  ids: async (): Promise<Set<string>> => new Set(Object.keys(await readDirty(KEY.dirtyTasks))),
-  mark: (entries: Iterable<readonly [string, Task | null]>): Promise<void> => addToDirty(KEY.dirtyTasks, entries),
-  setBase: (entries: Iterable<readonly [string, Task | null]>): Promise<void> => setDirtyBase(KEY.dirtyTasks, entries),
-  unmark: (ids: Iterable<string>): Promise<void> => removeFromDirty(KEY.dirtyTasks, ids),
+  all: (): Promise<DirtyMap<Task>> => readDirty<Task>(scopedKey(KEY.dirtyTasks)),
+  ids: async (): Promise<Set<string>> => new Set(Object.keys(await readDirty(scopedKey(KEY.dirtyTasks)))),
+  mark: (entries: Iterable<readonly [string, Task | null]>): Promise<void> => addToDirty(scopedKey(KEY.dirtyTasks), entries),
+  setBase: (entries: Iterable<readonly [string, Task | null]>, instanceId?: string): Promise<void> =>
+    setDirtyBase(scopedKey(KEY.dirtyTasks, instanceId), entries),
+  unmark: (ids: Iterable<string>, instanceId?: string): Promise<void> =>
+    removeFromDirty(scopedKey(KEY.dirtyTasks, instanceId), ids),
 };
 
 export const dirtyInbox = {
-  all: (): Promise<DirtyMap<InboxItem>> => readDirty<InboxItem>(KEY.dirtyInbox),
-  ids: async (): Promise<Set<string>> => new Set(Object.keys(await readDirty(KEY.dirtyInbox))),
-  mark: (entries: Iterable<readonly [string, InboxItem | null]>): Promise<void> => addToDirty(KEY.dirtyInbox, entries),
-  setBase: (entries: Iterable<readonly [string, InboxItem | null]>): Promise<void> => setDirtyBase(KEY.dirtyInbox, entries),
-  unmark: (ids: Iterable<string>): Promise<void> => removeFromDirty(KEY.dirtyInbox, ids),
+  all: (): Promise<DirtyMap<InboxItem>> => readDirty<InboxItem>(scopedKey(KEY.dirtyInbox)),
+  ids: async (): Promise<Set<string>> => new Set(Object.keys(await readDirty(scopedKey(KEY.dirtyInbox)))),
+  mark: (entries: Iterable<readonly [string, InboxItem | null]>): Promise<void> => addToDirty(scopedKey(KEY.dirtyInbox), entries),
+  setBase: (entries: Iterable<readonly [string, InboxItem | null]>, instanceId?: string): Promise<void> =>
+    setDirtyBase(scopedKey(KEY.dirtyInbox, instanceId), entries),
+  unmark: (ids: Iterable<string>, instanceId?: string): Promise<void> =>
+    removeFromDirty(scopedKey(KEY.dirtyInbox, instanceId), ids),
 };
+
+/** 把「还没绑定实例」那一份离线改动整体搬进**当前实例**的 key（所以调用前
+ *  必须先连上一台、拿到 `instanceId`，否则直接抛错）。只搬带脏记号的行——它们
+ *  才是「要推回服务端」的东西；搬完旧 key 里的记号清掉，剩下的裸 key 数据
+ *  （纯缓存、没有改动）不搬，下次回填会覆盖。返回搬了几条。 */
+export const claimUnboundChanges = serialized(async (): Promise<number> => {
+  if (!getInstanceId()) throw new Error('请先连接要接收这些离线改动的服务');
+  async function transfer<T extends { id: string }>(rowsKey: string, dirtyKey: string): Promise<number> {
+    const destination = scopedKey(rowsKey);
+    const destinationDirty = scopedKey(dirtyKey);
+    const [rows, drafts, existing, legacy] = await Promise.all([
+      readArr<T>(destination), readArr<T>(rowsKey), readDirty<T>(destinationDirty), readDirty<T>(dirtyKey),
+    ]);
+    const entries = Object.entries(legacy).filter(([id]) => !Object.hasOwn(existing, id));
+    if (entries.length === 0) return 0;
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    const byDraft = new Map(drafts.map((row) => [row.id, row]));
+    for (const [id] of entries) {
+      const draft = byDraft.get(id);
+      if (draft) byId.set(id, draft);
+      else byId.delete(id);
+    }
+    await writeArr(destination, [...byId.values()]);
+    await addToDirty(destinationDirty, entries);
+    await removeFromDirty(dirtyKey, entries.map(([id]) => id));
+    return entries.length;
+  }
+  return (await transfer<Task>(KEY.tasks, KEY.dirtyTasks))
+    + (await transfer<InboxItem>(KEY.inbox, KEY.dirtyInbox));
+});

@@ -1,3 +1,5 @@
+import { claimUnboundChanges, unboundOfflineChanges } from '../lib/localStore.js';
+import { getApiBase, getInstanceId } from '../lib/apiBase.js';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { App as AntApp, Button, ConfigProvider, Form, Input, Modal, Select, Typography } from 'antd';
 import dayjs from 'dayjs';
@@ -84,9 +86,10 @@ export const SETTING_SECTIONS: Section[] = [
  */
 const NAV_MODE_ORDER: NavMode[] = ['show', 'auto', 'hide'];
 
-// 「调接口」那栏的快捷预置在 lib/aiPresets.ts：云厂商那几条从 web-tools 同步的
-// provider 目录派生（地址 / 默认模型跟着上游更新），Google OpenAI 兼容端点与
-// Ollama / LM Studio 是本地特殊项。那不是白名单——地址框本来就能自己填。
+// 「调接口」那栏的快捷预置在 lib/aiPresets.ts：整份名单从 web-tools 同步的
+// provider 目录派生（地址 / 默认模型跟着上游更新），Google 的 OpenAI 兼容面和
+// Ollama / LM Studio 那一批本机端点也都在这份目录里，没有另抄一份特殊名单。
+// 那不是白名单——地址框本来就能自己填。
 
 /**
  * 每家命令行工具的两句话。**`help` 会原样进 DOM，所以这里不许出现 `<`**——
@@ -110,8 +113,10 @@ const parseTags = (s: string): string[] =>
 /**
  * 「导入数据」认的九个键——跟「导出数据」产出的那份 JSON 一字不差地对。
  * 名单跟服务端 `server/src/import.ts` 的 `IMPORT_KEYS`（八张表）加 `settings`
- * 是同一件事的两半，**两边同步由守卫测试盯**（见 web/src/exportCoverage.guard.test.ts
- * 那一族，Task 10 会补对账）。这里先给用户话看：少了哪个键，报的是中文名，
+ * 是同一件事的两半，**两边同步由守卫测试盯**（web/src/exportCoverage.guard.test.ts：
+ * `IMPORT_KEYS` 对 `store.ts` 的 `paths()`，`readBackupSnapshot()` 的键和这里的
+ * `REQUIRED_KEYS` 再对同一份名单——三处各比一遍）。这里先给用户话看：少了哪个键，
+ * 报的是中文名，
  * 不是 `proposals` 这种他看不懂的内部字段名。
  */
 const IMPORT_LABELS: Record<string, string> = {
@@ -135,8 +140,24 @@ const TABLE_LABELS = Object.entries(IMPORT_LABELS)
   .filter(([k]) => k !== 'settings')
   .map(([, label]) => label);
 
+function downloadJson(payload: unknown, label: string): void {
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${label}-${dayjs().format('YYYYMMDD-HHmmss')}.json`;
+  // 必须先挂到文档里再点——有的浏览器对游离于 DOM 之外的 <a> 不触发下载。
+  // revoke 也不能跟 click() 同一拍：click() 只是把下载排上队，浏览器真正
+  // 读取 blob 内容是异步的，同一 tick 就撤销 URL 会撞上「文件是空的」或者
+  // 下载直接被取消——FileSaver.js 延迟 revoke 就是为了躲开这个坑。
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 export function SettingsModal({ open, value, onClose, onSave, navOptions, navModes, onNavModes, lists, initialSection = null }: Props) {
-  const { message } = AntApp.useApp();
+  const { message, modal } = AntApp.useApp();
   // 草稿跟着 value 可空——**没读到设置就没有草稿**，也就没有任何东西可以被
   // 保存。这不是「渲染出表单再拦住保存」（那样 `draft` 里仍然躺着一份编出来
   // 的值，下一处疏忽就能把它送出去），是这个状态下压根不存在可 PUT 的对象。
@@ -192,44 +213,19 @@ export function SettingsModal({ open, value, onClose, onSave, navOptions, navMod
     }
   };
 
-  // data/ 下三个常驻文件加设备本地的设置，一起现读一遍打包下载——data/ 那
-  // 三份是唯一一份，.bak 只保得住最近一次写入，过几分钟一写就没了；设置
-  // 虽然不在 data/ 里，但这份导出是给人看的「现状快照」，物理上存在哪不
-  // 重要，一起打包才是完整的备份。客户端直接拼：GET /api/inbox、/api/tasks、
-  // /api/proposals 这些原样吐；**设置单独走 /api/settings/export**——普通
-  // GET 的 `aiKey` 是打码串，那玩意儿到新机器上会被存成「真值」，等于密钥
-  // 根本没搬家（换机是导入的主场景，2026-09-26 拍板导出带明文密钥）。
-  // 文件名带时间戳，连着导出几次不会互相覆盖。
+  // data/ 下那八张表加设备本地的设置，一起现读一遍打包下载——服务端
+  // `GET /api/export` 一次吐整份「现状快照」（`readBackupSnapshot()`：八张表 +
+  // `readSettings()` 原值）。data/ 下那些表是唯一一份，entityStore 不再留
+  // `.bak`（历史版本交给同步服务）；设置虽然不在 data/ 里，但这份导出是给人
+  // 看的「现状快照」，物理上存在哪不重要，一起打包才是完整的备份。
+  // 设置走的是 `readSettings()` 的原文，不是普通 GET 的打码串——打码串到新
+  // 机器上还原不出密钥，第一次拆解才以 401 现形（换机是导入的主场景，
+  // 2026-09-26 拍板导出带明文密钥）。文件名带时间戳，连着导出几次不会互相
+  // 覆盖。
   const exportData = async () => {
     setExporting(true);
     try {
-      // **八张表一张不落。** 这里原来只导四样（inbox/tasks/settings/proposals），
-      // 而 `store.ts` 的 `paths()` 有八个目录——清单、文件夹、纪念日、观察、
-      // 垃圾箱全都不在导出里，JSON 里连那几个键都没有。旁边那段文案把这份导出
-      // 说成「自己给自己多买一层」保险，照它当唯一备份的人，丢了 `data/` 之后
-      // 才会发现十几份清单和几十条纪念日一条都没有。
-      //
-      // `conflicts.ts` 遇到同一个问题时是遍历 `Object.entries(paths())` 解决的，
-      // 那边的注释专门讲了「别手抄一份表名单」。这里够不着服务端的 `paths()`
-      // （web 侧只有 HTTP 接口），所以是手写的八条 + 下面那条守卫盯着它别再漏。
-      const [inbox, tasks, settings, proposals, lists, folders, countdowns, insights, trash] = await Promise.all([
-        api.inbox(), api.tasks(), api.settingsExport(), api.proposals(),
-        api.lists(), api.folders(), api.countdowns(), api.insights(), api.trash(),
-      ]);
-      const payload = { inbox, tasks, settings, proposals, lists, folders, countdowns, insights, trash };
-      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `办事师爷数据-${dayjs().format('YYYYMMDD-HHmmss')}.json`;
-      // 必须先挂到文档里再点——有的浏览器对游离于 DOM 之外的 <a> 不触发下载。
-      // revoke 也不能跟 click() 同一拍：click() 只是把下载排上队，浏览器真正
-      // 读取 blob 内容是异步的，同一 tick 就撤销 URL 会撞上「文件是空的」或者
-      // 下载直接被取消——FileSaver.js 延迟 revoke 就是为了躲开这个坑。
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      downloadJson(await api.exportData(), '办事师爷数据');
       // 浏览器接管下载之后就没有下文了；这条回执只确认「数据已经打包、下载已
       // 经发起」，不管浏览器是否真的落盘（拦截下载时那句在浏览器那边）。
       void message.success('已导出数据，浏览器会开始下载');
@@ -355,6 +351,31 @@ export function SettingsModal({ open, value, onClose, onSave, navOptions, navMod
 
           <Typography.Title level={3} style={{ marginTop: 20 }}>备份</Typography.Title>
           <Button loading={exporting} onClick={() => void exportData()}>导出数据</Button>
+          <Button onClick={() => void unboundOfflineChanges().then((changes) => {
+            if (Object.keys(changes.taskBases).length + Object.keys(changes.inboxBases).length === 0) {
+              void message.info('没有待认领的离线改动');
+              return;
+            }
+            downloadJson(changes, '办事师爷未绑定离线改动');
+          }).catch((error: Error) => void message.error(error.message))}>导出未绑定的离线改动</Button>
+          {getInstanceId() && (
+            <Button onClick={() => {
+              modal.confirm({
+                title: '将未绑定的离线改动归到当前服务？',
+                content: `目标是 ${getApiBase() || window.location.origin}。请确认这些改动属于这台服务，认领后会在联网时同步。`,
+                okText: '认领',
+                cancelText: '取消',
+                onOk: async () => {
+                  try {
+                    const count = await claimUnboundChanges();
+                    void message.info(count ? `已认领 ${count} 条离线改动` : '没有可认领的离线改动');
+                  } catch (error) {
+                    void message.error((error as Error).message);
+                  }
+                },
+              });
+            }}>认领未绑定的离线改动</Button>
+          )}
           <Button loading={importing} onClick={() => fileRef.current?.click()} style={{ marginLeft: 8 }}>导入数据</Button>
           {/* 藏在按钮背后：这颗按钮的职责只是「把文件框叫起来」，选完文件
               就交给 readFileAndConfirm。`e.target.value = ''` 是必须的——

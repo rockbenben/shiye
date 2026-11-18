@@ -98,7 +98,7 @@ export function habitDoneDays(all: Task[], title: string): Set<string> {
  * 找齐同一个习惯的所有实例。
  *
  * **找齐靠「标题相同 + habit + 每天重复」这条启发式**，跟服务端判断「下一条
- * 是不是已经生成过」（`server/src/app.ts` 的 `maybeSpawnNextInstance`，同样用
+ * 是不是已经生成过」（`server/src/mutate.ts` 的 `maybeSpawnNextInstance`，同样用
  * 标题相同）走的是同一条线。**这是启发式，不是精确匹配**：改了标题，连续
  * 天数会从头算起。
  *

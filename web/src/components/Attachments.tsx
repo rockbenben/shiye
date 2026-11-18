@@ -2,6 +2,7 @@ import { useState, type DragEvent, type DragEventHandler } from 'react';
 import { App as AntApp } from 'antd';
 import { api } from '../api.js';
 import { isImageName, pastedName } from '../lib/attachName.js';
+import { getDeviceToken } from '../lib/apiBase.js';
 
 export interface AttachmentsProps {
   taskId: string;
@@ -167,6 +168,27 @@ export function useFileDrop(taskId: string) {
  */
 export function Attachments({ taskId, attachments, over, uploading, onUpload, offline = false }: AttachmentsProps) {
   const { modal, message } = AntApp.useApp();
+  // 配对过的服务（`getDeviceToken()` 非空）对 `<a href>` / `<img src>` 这种
+  // 浏览器自己发的子资源请求也要求 `authorization` 头，而那条路带不上 `req()`
+  // 那套头，服务端会回 401。所以这里改走 `api.attachmentBlob()`——它自己带头
+  // 取回字节，再拼一个临时 Blob URL 交给浏览器的下载动作；缩略图同理不画
+  // （画出来也是一张 401）。不配对时（桌面版、本机回环）照旧用裸链接。
+  const paired = Boolean(getDeviceToken());
+
+  async function download(name: string) {
+    try {
+      const url = URL.createObjectURL(await api.attachmentBlob(taskId, name));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = name;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (error) {
+      void message.error((error as Error).message);
+    }
+  }
   // 用 Set 而不是单个 string：两个不同的附件各自点了删除、两次请求同时在飞，
   // 单个 string 状态会被后点的那次覆盖，先点的那个按钮会在自己的请求还没
   // 回来之前提前解禁。
@@ -243,8 +265,10 @@ export function Attachments({ taskId, attachments, over, uploading, onUpload, of
                   而不是只剩一个碎图标。`loading="lazy"` 让一条挂着二十张截图
                   的任务不在渲染那一刻同时发二十个请求。
                   离线时不画：`attachmentUrl` 是服务端的地址，那会儿它是个死
-                  链接——右边那句「要连上服务才能看」已经说了这件事。 */}
-              {!offline && isImageName(name) && (
+                  链接——右边那句「要连上服务才能看」已经说了这件事。
+                  配对之后也不画：`<img src>` 带不上 `authorization` 头（见上面
+                  `paired` 那段），右边那颗「打开」改走 Blob 下载。 */}
+              {!offline && !paired && isImageName(name) && (
                 <a className="ink-attach-thumb" href={api.attachmentUrl(taskId, name)}>
                   <img src={api.attachmentUrl(taskId, name)} alt={name} loading="lazy" />
                 </a>
@@ -252,6 +276,8 @@ export function Attachments({ taskId, attachments, over, uploading, onUpload, of
               <span className="ink-attach-name">{name}</span>
               {offline ? (
                 <span className="ink-attach-offline">要连上服务才能看</span>
+              ) : paired ? (
+                <button type="button" className="ink-attach-open" onClick={() => void download(name)}>打开</button>
               ) : (
                 <a className="ink-attach-open" href={api.attachmentUrl(taskId, name)}>打开</a>
               )}

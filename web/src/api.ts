@@ -5,42 +5,51 @@ import type { AiReadiness, ConflictFile, Countdown, Folder, InboxItem, Insight, 
 // 有理由）。**从这里出发是两层**（`web/src/api.ts` → 仓库根），`lib/dataSource.ts`
 // 那种在 `lib/` 里的文件才是三层。
 import type { PushBody, PushResponse } from '../../server/src/push.js';
-import { getApiBase } from './lib/apiBase.js';
+import { deviceHeaders, getApiBase, getDeviceToken } from './lib/apiBase.js';
+import { subscribeSse } from '../../desktop/src/sse.js';
 import {
   backfillCountdowns, backfillFolders, backfillInbox, backfillInsights, backfillLists, backfillProposals, backfillTasks,
-  localApi, offlineUnsupported, route,
+  confirmedPushTarget, localApi, offlineUnsupported, route,
 } from './lib/dataSource.js';
 
 /**
- * 手机可以不连桌面（task-2-brief）：下面每个方法都经 `route()` 多一层
+ * 手机可以不连桌面（task-2-brief）：下面几乎每个方法都经 `route()` 多一层
  * 选路——连得上服务端就走 `req()`（跟原来一模一样），连不上就走
  * `localApi`（`lib/dataSource.ts`，落在 `@capacitor/preferences` 里）。
  * 判据只有 `dataSource.ts` 的 `isOnline()`/`route()` 这一处实现，这里的
- * 每个方法只是把「HTTP 怎么打」和「本地怎么落」这两份闭包递给它，不自己
- * 判断在不在线——见 `route()` 定义处的注释「这一批同族形状里最高危的
- * 一处」。
+ * 方法只是把「HTTP 怎么打」和「本地怎么落」这两份闭包递给它，不自己判断在
+ * 不在线——见 `route()` 定义处的注释「这一批同族形状里最高危的一处」。
+ * **例外是 `pushBack()`**：它不能「连不上就当本地成功」，得先确认连着的
+ * 是不是改动所属的那台服务，见下面它顶上那段。
  *
- * `tasks`/`inbox`/`lists`/`insights`/`proposals` 这五个读方法多传第三个
- * 参数 `backfill*`——在线读成功之后顺手把这次拿到的数据写一份进本地缓存，
- * 给下次离线时用（回填，不是同步，见 `route()` 定义处修复轮 1 那段注释）。
- * `settings`/`trash`/`conflicts` 不回填，理由见 `lib/dataSource.ts` 模块
- * 顶部注释。
+ * `tasks`/`inbox`/`lists`/`folders`/`insights`/`countdowns`/`proposals`
+ * 这七个读方法多传第三个参数 `backfill*`——在线读成功之后顺手把这次拿到的
+ * 数据写一份进本地缓存，给下次离线时用（回填，不是同步，见 `route()` 定义处
+ * 修复轮 1 那段注释）。`settings`/`trash`/`conflicts` 不回填，理由见
+ * `lib/dataSource.ts` 模块顶部注释。
  *
- * 附件（`uploadAttachment`/`attachmentUrl`/`deleteAttachment`）不做离线：
- * 二进制文件，`data/attachments/` 是服务端文件系统，这一批明确不做
+ * 附件（`uploadAttachment`/`attachmentUrl`/`attachmentBlob`/`deleteAttachment`）
+ * 不做离线：二进制文件，`data/attachments/` 是服务端文件系统，这一批明确不做
  * （task-2-brief）。`attachmentUrl` 本身不发请求（只是拼字符串给 `<a href>`
- * 用），不需要选路；`uploadAttachment`/`deleteAttachment` 离线时走
- * `offlineUnsupported()`，清楚地报错而不是给一个死链接。
+ * 用），不需要选路；`attachmentBlob` 直接 `fetch()` 取 Blob——配了配对凭据时
+ * 裸链接带不了 `Authorization` 头，下载得走它（见 `Attachments.tsx` 里按
+ * `getDeviceToken()` 分的那两支），它也不经 `route()`。`uploadAttachment`/
+ * `deleteAttachment` 离线时走 `offlineUnsupported()`，清楚地报错而不是给一个
+ * 死链接。
  */
 
-async function req<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(getApiBase() + path, {
+async function req<T>(path: string, init?: RequestInit, base = getApiBase()): Promise<T> {
+  const paired = getDeviceToken();
+  const res = await fetch(base + path, {
     ...init,
     // 只有字符串 body（body() 序列化出来的 JSON）才补 json 头。附件上传传的是
     // FormData（见下面 uploadAttachment）——那种 body 必须让浏览器自己按内容
     // 生成带 boundary 的 Content-Type，这里硬塞 'application/json' 会让服务端
     // parseBody() 按错误的类型解析 multipart 表单。
-    headers: typeof init?.body === 'string' ? { 'content-type': 'application/json', ...init.headers } : init?.headers,
+    ...(paired ? { redirect: 'error' } : {}),
+    headers: typeof init?.body === 'string'
+      ? { 'content-type': 'application/json', ...init.headers, ...deviceHeaders() }
+      : paired ? { ...init?.headers, ...deviceHeaders() } : init?.headers,
   });
   if (!res.ok) {
     const detail = await res.json().catch(() => ({}));
@@ -179,9 +188,14 @@ export const api = {
   settings: () => route(() => req<Settings>('/api/settings'), offlineUnsupported('读取设置')),
   /** AI 能不能开工；只读，离线时明确报错，不伪造 ready。 */
   aiStatus: () => route(() => req<AiReadiness>('/api/ai/status'), offlineUnsupported('检查 AI')),
-  /** 导出专用：这条回**每条记录的明文 `key`**（普通 `settings` 永远逐条打码）。
-   * 备份要带得动密钥，换机才不用重填——代价见服务端 `LAN_WARNING`。 */
+  /** 只要 `settings` 那一段的导出：这条回**每条记录的明文 `key`**（普通
+   * `settings` 永远逐条打码）。备份要带得动密钥，换机才不用重填——代价见
+   * 服务端 `LAN_WARNING`。整表导出走下面的 `exportData()`，两条路由都要求
+   * 管理员权限（`access.ts` 的 `adminPaths`）。 */
   settingsExport: () => route(() => req<Settings>('/api/settings/export'), offlineUnsupported('导出数据')),
+  /** 整表导出：`/api/export` 回九键快照（`import.ts` 的 `readBackupSnapshot()`），
+   * 形状跟「导入数据」收的那份、以及导入前的回滚备份一模一样。 */
+  exportData: () => route(() => req<unknown>('/api/export'), offlineUnsupported('导出数据')),
   saveSettings: (s: Settings) => route(
     () => req<Settings>('/api/settings', { method: 'PUT', body: body(s) }),
     offlineUnsupported('保存设置'),
@@ -353,13 +367,18 @@ export const api = {
    *  桌面那份数据的事实，手机上本地缓存里没有这回事。 */
   broken: () => route(() => req<ConflictFile[]>('/api/broken'), () => localApi.conflicts()),
 
-  // 手机把离线期间的改动推回桌面（见 server/src/app.ts 的 POST /api/push）。离线时
-  // 当然做不到——这条路由本身的前提就是「现在连得上了」，`route()` 判离线就直接报错，
-  // 不装作推成功。组装请求体、按回执清记号那一半在 lib/pushBack.ts。
-  pushBack: (payload: PushBody) => route(
-    () => req<PushResponse>('/api/push', { method: 'POST', body: body(payload) }),
-    offlineUnsupported('把离线改动推回桌面'),
-  ),
+  // 手机把离线期间的改动推回桌面（见 server/src/app.ts 的 `POST /api/push` 与
+  // `POST /api/push/:instanceId`）。离线时当然做不到——这条路由本身的前提就是
+  // 「现在连得上了」，所以它不经 `route()`：先由 `confirmedPushTarget()` 探一次
+  // 健康检查，确认连着的正是改动所属的那台服务（`instanceId` 对得上）再点名推
+  // 过去；探不到就报「改动仍保存在本地」，不装作推成功。服务端收到不匹配的
+  // `instanceId` 回 409。组装请求体、按回执清记号那一半在 lib/pushBack.ts。
+  pushBack: async (payload: PushBody): Promise<PushResponse> => {
+    const target = await confirmedPushTarget();
+    if (!target) throw new Error('无法确认离线改动所属的服务，请核对服务地址，改动仍保存在本地');
+    return req<PushResponse>(`/api/push/${encodeURIComponent(target.instanceId)}`,
+      { method: 'POST', body: body(payload) }, target.base);
+  },
 
   // 附件：拖文件到卡片上（Attachments.tsx），三条路由见 server/src/app.ts。
   // taskId/name 都过 encodeURIComponent——name 来自浏览器文件名，可能带空格、
@@ -379,6 +398,11 @@ export const api = {
   // （离线时这里显示的链接要换成「需要联网」提示，不是一个死链接）。
   attachmentUrl: (taskId: string, name: string) =>
     `${getApiBase()}/api/tasks/${encodeURIComponent(taskId)}/attachments/${encodeURIComponent(name)}`,
+  attachmentBlob: async (taskId: string, name: string): Promise<Blob> => {
+    const res = await fetch(api.attachmentUrl(taskId, name), { headers: deviceHeaders(), redirect: 'error' });
+    if (!res.ok) throw new Error(`附件读取失败（${res.status}）`);
+    return res.blob();
+  },
   deleteAttachment: (taskId: string, name: string) => route(
     () => req<{ ok: true }>(`/api/tasks/${encodeURIComponent(taskId)}/attachments/${encodeURIComponent(name)}`, { method: 'DELETE' }),
     offlineUnsupported('删除附件'),
@@ -441,12 +465,32 @@ export interface SseHandlers {
 
 /**
  * 订阅服务端事件。返回断开函数。
- * EventSource 自带断线重连，不用自己写重试——但重连只会带来断线*之后*发生的事件，
- * 断线期间的变化永远补不回来。「关掉窗口、AI 改完 tasks.json、再打开窗口」是文档
- * 写明的正常流程，不是边缘情况，所以每次连上（含首次连接）都触发一次全量 reload，
- * 补齐这段空窗。首次挂载因此会多一次重复请求，无害。
+ * 断线自动重连。每次建连都会调用 onOpen，供调用方补读连接空窗期的数据。
+ *
+ * 没配对凭据时用浏览器原生的 `EventSource`；**配了就用不了它**——它没有地方
+ * 塞 `Authorization` 头，服务端那条路由要认 `Bearer`。那一支改走
+ * `desktop/src/sse.ts` 的 `subscribeSse()`（自己 fetch + 解析 `text/event-stream`），
+ * 同样断线重连、同样每次建连调 onOpen，事件名和载荷跟原生那一支逐字对齐。
  */
 export function subscribe({ onChange, onReminder, onReminderBatch, onAgentStatus, onOpen, onWebhookStatus }: SseHandlers): () => void {
+  const token = getDeviceToken();
+  if (token) {
+    const controller = new AbortController();
+    void subscribeSse(`${getApiBase()}/api/events`, (event, data) => {
+      switch (event) {
+        case 'webhook-status': onWebhookStatus?.(data as WebhookStatus); break;
+        case 'data-changed': onChange((data as { file: string }).file); break;
+        case 'reminder': onReminder(data as Task); break;
+        case 'reminder-batch': onReminderBatch(data as ReminderBatch); break;
+        case 'agent-status': onAgentStatus(data as AgentStatus); break;
+      }
+    }, {
+      signal: controller.signal,
+      onOpen,
+      fetchFn: (url, init) => fetch(url, { ...init, headers: deviceHeaders(token), redirect: 'error' }),
+    });
+    return () => controller.abort();
+  }
   const es = new EventSource(`${getApiBase()}/api/events`);
   es.addEventListener('open', onOpen);
   es.addEventListener('webhook-status', (e) => onWebhookStatus?.(JSON.parse((e as MessageEvent<string>).data) as WebhookStatus));

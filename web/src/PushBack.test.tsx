@@ -55,6 +55,7 @@ import {
 } from '../../server/src/store.js';
 
 const BASE = 'http://desktop.test';
+const INSTANCE = '3a4502d0-4119-4fdf-996c-5967d027805e';
 
 let dir: string;
 let server: ReturnType<typeof createApp>;
@@ -70,7 +71,7 @@ beforeEach(async () => {
   // 让 `new Request('/api/health')` 直接抛（相对地址造不出 Request），那种红一眼
   // 看不出跟 base 有关。
   await apiBaseReady();
-  setApiBase(BASE);
+  await setApiBase(BASE, 'test-device', INSTANCE);
   resetOnlineCache();
   resetPushInflightForTest();
 
@@ -82,7 +83,9 @@ beforeEach(async () => {
   // 上一条测试的临时目录还留在 entityStore 的内存索引里，不许漏过来。
   invalidateAll();
   ensureDataFiles();
-  server = createApp();
+  server = createApp(undefined, undefined, undefined, {
+    remoteAddress: () => '192.0.2.5', deviceToken: 'test-device', instanceId: INSTANCE,
+  });
   reachable = true;
 
   // **唯一被换掉的是传输层。** 请求真的进 Hono、真的落到临时 DATA_DIR 的文件里，

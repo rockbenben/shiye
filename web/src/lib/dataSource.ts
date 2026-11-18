@@ -1,8 +1,8 @@
-import { applyReorder, applyTaskPatch, cascadeAll, maybeSpawnNextInstance, patchMany, restoreFromTrash, softDeleteTasks } from '../../../server/src/mutate.js';
+import { applyReorder, applyTaskPatch, cascadeAll, checkParentPatches, maybeSpawnNextInstance, patchMany, restoreFromTrash, softDeleteTasks } from '../../../server/src/mutate.js';
 import { skipPatch } from '../../../server/src/repeat.js';
 import { looksLikeOwnServer, testConnection } from '../components/ServerSetup.js';
 import type { ConflictFile, Countdown, Folder, InboxItem, Insight, List, Proposal, Task, TrashItem } from '../types.js';
-import { getApiBase } from './apiBase.js';
+import { apiBaseReady, confirmInstance, getApiBase, getDeviceToken, getInstanceId } from './apiBase.js';
 import {
   dirtyInbox, dirtyTasks, localCountdowns, localFolders, localInbox, localInsights, localLists, localProposals, localTasks, localTrash,
   serialized,
@@ -14,22 +14,23 @@ import {
  * 没断言它**。那两次都是「改一头，另一头的测试照样全绿」。
  *
  * 这里的解法是让「连不连得上」这件事只有一处实现：`isOnline()` 是唯一
- * 判断它的函数，`route()` 是唯一读它做分支的地方——`api.ts` 那 50 个走
- * 网络的方法（不含同步的 `attachmentUrl`）**全部**经这一个 `route()`，
- * 没有任何方法另外写一份「是不是在线」的判断。不存在「第二份」，也就不
- * 存在「一头改了另一头没跟着改」的可能——这不是靠两边各自测过一遍来
- * 保证一致，是结构上只有一份。
+ * 判断它的函数，`route()` 是唯一读它做分支的地方——`api.ts` 里 50 个走
+ * `route()` 的方法**全部**经这一个口子，没有任何方法另外写一份「是不是
+ * 在线」的判断（另外三个不经过它，各有各的理由：同步拼串的
+ * `attachmentUrl()`、按实例核对后点名推送的 `pushBack()`、直接取 Blob 的
+ * `attachmentBlob()`）。不存在「第二份」，也就不存在「一头改了另一头没
+ * 跟着改」的可能——这不是靠两边各自测过一遍来保证一致，是结构上只有一份。
  *
  * `server/src/mutate.ts` 的三个纯函数（`applyTaskPatch`/
  * `maybeSpawnNextInstance`/`softDeleteTasks`）从三层相对路径引入——
  * Task 1 已经验过 `web → server` 这个方向干净（`tsc --noEmit` + `vite build`
  * 都过，产物里零 node 内置命中），这是这个仓库第一次真的接上这条路径。
  *
- * **修复轮 1（回填）**：`tasks`/`inbox`/`lists`/`insights`/`proposals` 五类
- * 在线读成功之后，`route()` 的 `backfill` 参数把这次拿到的数据写一份进本地
- * 缓存——这样「一次都没离线过的设备第一次断网」看到的不是空列表，是上一次
- * 在线时看到的那份，这才是「apk 可以不连桌面」这句话的第一用途（不用先离线
- * 编辑过一次才有东西可看）。**不回填的三类**：
+ * **修复轮 1（回填）**：`tasks`/`inbox`/`lists`/`folders`/`insights`/
+ * `countdowns`/`proposals` 七类在线读成功之后，`route()` 的 `backfill` 参数把
+ * 这次拿到的数据写一份进本地缓存——这样「一次都没离线过的设备第一次断网」
+ * 看到的不是空列表，是上一次在线时看到的那份，这才是「apk 可以不连桌面」
+ * 这句话的第一用途（不用先离线编辑过一次才有东西可看）。**不回填的三类**：
  * - `settings`：`GET /api/settings` 读到的是**桌面那台机器**的 `device.json`
  *   （webhook 地址、系统通知开关……跟机器绑定，见 `server/src/store.ts`
  *   `deviceConfigPath` 的注释），不是「这台手机的设置」——缓存它、离线时
@@ -97,22 +98,53 @@ let pending: Promise<boolean> | null = null;
  * 或者 `kind==='version-mismatch'`（同上，只是版本号对不上），两种合起来
  * 恰好就是原来这里 `res.ok && body?.ok===true`（不看版本号）那一句话——
  * 版本号在这里从来就不重要，`isOnline()` 只关心「连不连得上这个服务」，
- * 不是「版本对不对」，语义完全没变，只是不再自己重复一份判断。
+ * 不是「版本对不对」，当时语义完全没变，只是不再自己重复一份判断——
+ * **现在「连得上」多了配对与实例两条**，见下面那段。
  * `HEALTH_TIMEOUT_MS` 这个常量也一并删掉——`testConnection` 内部自己有
  * 一份（`ServerSetup.tsx`），这里不再需要另一份数字。
+ *
+ * **配对与实例那条线接进来之后多了一步**：探测拿到的 `instanceId` 交给
+ * `confirmInstance()` 核对——本地存着的那台跟它对不上（或者探测途中地址被
+ * 改掉）就算「没连上」；没回 `instanceId` 的老服务、以及本地还没绑过实例的
+ * 设备照旧算连上。手机上的离线缓存和脏集按实例分键（`localStore.ts` 的
+ * `scopedKey`），连到另一台服务还判在线的话，两台的本地数据会直接串味。
+ * 凭据不对时服务端在 `/api/health` 里回 `pairingRequired`，`testConnection`
+ * 把它归成 `pairing-required`；`looksLikeOwnServer()` 只认 `ok`/
+ * `version-mismatch` 两种，所以 `pairing-required` 跟 `unreachable` 一样落离线分支，
+ * 而不是「在线但处处 401」。
  */
 async function probeOnline(): Promise<boolean> {
-  return looksLikeOwnServer(await testConnection(getApiBase()));
+  await apiBaseReady();
+  const base = getApiBase();
+  const result = await testConnection(base, getDeviceToken());
+  if (!looksLikeOwnServer(result)) return false;
+  const id = result.kind === 'ok' ? result.instanceId ?? '' : '';
+  try {
+    return await confirmInstance(base, id);
+  } catch {
+    return false;
+  }
+}
+
+/** 推送目标：必须是**离线改动所属的那台实例**。`GET /api/health` 回来的
+ *  `instanceId` 跟本地存的一致、且探测途中地址没被改掉才算数；`null` 时调用方
+ *  报「改动仍保存在本地」，不猜一个地址推过去（服务端收到不匹配的 `instanceId`
+ *  会回 409，那批改动同样一条都不会落盘）。 */
+export async function confirmedPushTarget(): Promise<{ base: string; instanceId: string } | null> {
+  const base = getApiBase();
+  const instanceId = getInstanceId();
+  if (!instanceId) return null;
+  const result = await testConnection(base, getDeviceToken());
+  return result.kind === 'ok' && result.instanceId === instanceId && base === getApiBase()
+    ? { base, instanceId } : null;
 }
 
 /**
  * 是否连得上服务端——路由判据的唯一来源。
  *
- * 探一次缓存 5 秒：`App.tsx` 的 `reload()` 一次会顺序 `await` 七八个
- * `api.*` 方法，不缓存的话离线时每个方法各等一次 1.5 秒的探测超时，一次
- * 刷新要十几秒。**并发调用会去重成一份飞行中的 promise**（见上面 `pending`
- * 的注释）——挂载/每次 SSE 重连时 `reload()` 和 `refreshOffline()` 并排
- * 触发的两次调用，实际只发一次 `/api/health`，不是分别各打一次。
+ * 探一次缓存 5 秒。`reload()` 并行读取各表时，每条 `api.*` 路由和
+ * `refreshOffline()` 共用同一次 `/api/health` 探测。探测未返回时共用
+ * `pending`，返回后短时间内复用缓存。
  *
  * ponytail：5 秒是固定 TTL，不是「联网了立刻感知」——设备真的从离线恢复
  * 到在线，最多要等 5 秒下一次探测才会翻过来。真要即时感知，下一批可以让
@@ -208,17 +240,21 @@ export async function route<T>(http: () => Promise<T>, local: () => Promise<T>, 
 export class OfflineUnsupportedError extends Error {}
 
 /**
- * 这一批没有本地实现的操作：AI 相关（`expand`/`expandSkip`/`review`/`board`/`redoInbox`
- * ——叫 AI 这件事整个发生在服务端，手机上既没有 `claude` 子进程、也没有那份
- * 存着接口地址和密钥的设置，见 已归档的
+ * 这一批没有本地实现的操作：AI 相关（`expand`/`expandSkip`/`review`/`board`/
+ * `breakdown`/`redoInbox`——叫 AI 这件事整个发生在服务端，手机上既没有 `claude`
+ * 子进程、也没有那份存着接口地址和密钥的设置，见 已归档的
  * docs/superpowers/plans/2026-08-21-offline-core.md 开工前①。**`redoInbox` 尤其
  * 不能有本地实现**：它一趟要做四件事（旧任务进垃圾箱、要求追加进原文、条目翻回
  * 未处理、再拆一次），最后那件离线根本做不到，前三件做了等于把数据改成一个
- * 「等着被拆、却永远不会被拆」的中间态）、依赖 AI 产出的（`acceptProposal`/`dismissProposal`/
- * `dismissInsight`——提议和观察本身就是要连上服务端才会有的东西）、次要
- * 管理操作（`saveSettings`/`addList`/`restoreTrash`/`purgeTrash`）、附件
- * （二进制，`data/attachments/` 是服务端文件系统，这一批明确不做，见
- * task-2-brief）。
+ * 「等着被拆、却永远不会被拆」的中间态）、依赖 AI 产出的（`acceptProposal`/
+ * `dismissProposal`/`dismissInsight`——提议和观察本身就是要连上服务端才会有的
+ * 东西）、次要管理操作（清单/文件夹/倒数纪念日的增删改，外加 `purgeTrash`/
+ * `purgeAllTrash`——回到局域网再改就是了）、整机范围的（`saveSettings`/
+ * `importData`/`exportData`/`settingsExport`/`aiStatus`/`testAi`——手机上那份
+ * 只是「上次在线看到的快照」，拿它当整份事实去换桌面那份是拿过期的覆盖新的）、
+ * 附件（二进制，`data/attachments/` 是服务端文件系统，这一批明确不做，见
+ * task-2-brief）。**`restoreTrash` 别漏看：它有离线实现**（离线删得掉却还不了，
+ * 垃圾箱就不再是单向门，见它自己那段注释）——原来这份名单误把它算了进来。
  *
  * 离线时调用这些，**直接抛一个说清楚的错误，不装作成功**——「没做的事
  * 不能在界面上暗示它做了」，见 task-2-brief「别做成一个假的同步」。会经
@@ -238,8 +274,8 @@ export const offlineUnsupported = (label: string) => (): never => {
  * 原文」，用户等于白改了。做法：属于脏 id 的条目保留本地版本，其余的
  * （服务端有、本地没标脏的）用 `http()` 这次的新版本刷新。
  *
- * `lists`/`insights`/`proposals` 这一批没有离线写，没有脏 id 需要保护，
- * 直接整份覆盖。
+ * `lists`/`folders`/`insights`/`countdowns`/`proposals` 这一批没有离线写，
+ * 没有脏 id 需要保护，直接整份覆盖。
  */
 // 也过锁（`serialized`，见 localStore.ts）：回填是「读脏集 → 读本地 → 写本地」，
 // 跟一次正在飞的离线写交错的话，读到的脏集还没有那条记号，写下去就把它盖了。
@@ -331,9 +367,10 @@ function newLocalTask(patch: Partial<Task> & { title: string }): Task {
 /**
  * `api.ts` 每个方法的「local」分支——离线时真正被调用的那一条。**只有
  * inbox/tasks/trash 三类支持离线写**（随手记、看任务、改任务、完成任务，
- * 见开工前①）；`lists`/`insights`/`proposals` 不支持离线写，但支持在线时
- * 回填（见上面 `backfillLists` 等），离线读到的是「上一次在线时看到的
- * 快照」，不是恒定的空数组；`conflicts` 不回填，离线读到的是空数组。
+ * 见开工前①）；`lists`/`folders`/`insights`/`countdowns`/`proposals` 不支持
+ * 离线写，但支持在线时回填（见上面 `backfillLists` 等），离线读到的是「上一次
+ * 在线时看到的快照」，不是恒定的空数组；`conflicts` 不回填，离线读到的是
+ * 空数组。
  * **`settings` 不在这个对象里**——离线时走 `api.ts` 的 `offlineUnsupported`，
  * 不是本地实现，见本文件顶部模块注释「修复轮 2（C2）」那段。
  *
@@ -519,6 +556,8 @@ const unlocked = {
   patchTasksEach: async (patches: Array<{ id: string; patch: Partial<Task> }>): Promise<{ updated: number }> => {
     const byId = new Map(patches.map((e) => [e.id, e.patch]));
     const all = await localTasks.read();
+    const problem = checkParentPatches(all, byId);
+    if (problem) throw new Error(problem);
     // 各自 patch → 三条连带（深的先）→ 生成下一条，跟服务端批量 PATCH 是**同一个
     // 函数**（`mutate.ts` 的 `patchMany`）。原来这儿逐字抄着服务端那个循环，两条
     // 「批量 ≠ 逐条」的 bug 也跟着抄了一份，来龙去脉写在它顶上。
@@ -590,9 +629,10 @@ const unlocked = {
     return next.restored;
   },
 
-  // ── 没有离线写，但在线时会被 backfillLists/backfillInsights/
-  //    backfillProposals 回填（见上面），所以这里读到的不再是恒定的空数组
-  //    ——第一次离线之前只要成功上线读过一次，这里就有上一次看到的快照。
+  // ── 没有离线写，但在线时会被 backfillLists/backfillFolders/
+  //    backfillInsights/backfillCountdowns/backfillProposals 回填（见上面），
+  //    所以这里读到的不再是恒定的空数组——第一次离线之前只要成功上线读过一次，
+  //    这里就有上一次看到的快照。
   proposals: (): Promise<Proposal[]> => localProposals.read(),
   lists: (): Promise<List[]> => localLists.read(),
   folders: (): Promise<Folder[]> => localFolders.read(),

@@ -6,6 +6,11 @@ import 'antd/dist/reset.css';
 import './theme.css';
 import { theme } from './theme.js';
 import { App as TodoApp } from './App.js';
+import { apiBaseReady } from './lib/apiBase.js';
+
+// 先把落盘的 base/配对凭据/实例 id 读进来再渲染：`apiBase.ts` 那份内存镜像是
+// 异步加载的，晚一拍会让首屏的请求打到空 base 上（见那个文件的模块注释）。
+await apiBaseReady();
 
 // antd 的 <App> 不是可选的装饰：App.tsx 里用 AntApp.useApp() 取 message，
 // 而那个 hook 必须有这个 provider 在上面。直接 import 静态的 message 也能弹，

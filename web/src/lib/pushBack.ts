@@ -1,4 +1,5 @@
 import { api } from '../api.js';
+import { getApiBase, getInstanceId } from './apiBase.js';
 import type { InboxItem, Task } from '../types.js';
 import { stableKey, type PushEntry, type PushKindResult } from '../../../server/src/push.js';
 import { dirtyInbox, dirtyTasks, localInbox, localTasks, serialized, type DirtyMap } from './localStore.js';
@@ -6,6 +7,11 @@ import { dirtyInbox, dirtyTasks, localInbox, localTasks, serialized, type DirtyM
 /**
  * 回到局域网时，把离线期间的改动推回桌面。**这一半只负责「发什么、回来之后清哪些
  * 记号」，判定在服务端**（`server/src/push.ts` 的 `decidePush`，两边共用同一份）。
+ *
+ * **目标必须是同一台实例**：`run()` 一进来就记下当时的 base/`instanceId`，推送
+ * 途中（两个 `await` 之间）地址或实例要是变了，这一次就当作没发生——一个记号
+ * 都不清、`null` 收场，下次重连按新目标重来。回执落地那半也按**回执所属实例**
+ * 的键去清（`unmarkSettled` 的 `instanceId` 参数），理由见那里。
  *
  * `localTrash` 一个字节都不读：`localApi.deleteTask` 是先把条目从 `localTasks` 挪进
  * `localTrash`、再打记号，所以「脏集里有、本地任务表里没有」就是「离线删掉的」，
@@ -87,17 +93,20 @@ function entriesFor<T extends { id: string }>(dirty: DirtyMap<T>, rows: T[]): Pu
 // 读改写，跟推送在飞时用户的下一次离线写交错，正是上面那段要防的那种丢法。
 const unmarkSettled = serialized(async <T extends { id: string }>(
   dirty: {
-    setBase: (entries: Iterable<readonly [string, T | null]>) => Promise<void>;
-    unmark: (ids: Iterable<string>) => Promise<void>;
+    setBase: (entries: Iterable<readonly [string, T | null]>, instanceId: string) => Promise<void>;
+    unmark: (ids: Iterable<string>, instanceId: string) => Promise<void>;
   },
   read: () => Promise<T[]>,
   sent: PushEntry[],
   result: PushKindResult,
+  instanceId: string,
+  sameTarget: () => boolean,
 ): Promise<void> => {
   const settled = [...result.pushed, ...result.cleared, ...result.conflicted];
-  if (settled.length === 0) return;
+  if (settled.length === 0 || !sameTarget()) return;
   const sentById = new Map(sent.map((e) => [e.id, e]));
   const now = new Map((await read()).map((r) => [r.id, r]));
+  if (!sameTarget()) return;
   const drop: string[] = [];
   const rebase: (readonly [string, T | null])[] = [];
   // 回执里出现了这次根本没发过的 id（推送途中才标脏的）一概不碰：记号和基准都留着。
@@ -107,8 +116,9 @@ const unmarkSettled = serialized(async <T extends { id: string }>(
     const stale = e.op === 'delete' ? now.has(id) : stableKey(now.get(id)) !== stableKey(e.value);
     if (stale) rebase.push([id, e.value as T | null]); else drop.push(id);
   }
-  await dirty.unmark(drop);
-  if (rebase.length > 0) await dirty.setBase(rebase);
+  // 开始写回后，两次操作都用回执所属实例的键，即使中途切换服务。
+  await dirty.unmark(drop, instanceId);
+  if (rebase.length > 0) await dirty.setBase(rebase, instanceId);
 });
 
 /**
@@ -130,18 +140,24 @@ const revivedCount = (sent: PushEntry[], result: PushKindResult): number => {
 };
 
 async function run(): Promise<PushSummary | null> {
+  const base = getApiBase();
+  const instance = getInstanceId();
+  const sameTarget = () => base === getApiBase() && instance === getInstanceId();
   const [dt, di] = await Promise.all([dirtyTasks.all(), dirtyInbox.all()]);
   if (Object.keys(dt).length === 0 && Object.keys(di).length === 0) return null;
   const [taskRows, inboxRows] = await Promise.all([localTasks.read(), localInbox.read()]);
+  if (!sameTarget()) return null;
   const tasks = entriesFor<Task>(dt, taskRows);
   const inbox = entriesFor<InboxItem>(di, inboxRows);
   // 抛出去就抛出去：一个记号都不清，下次重连原样再推一遍。**绝不在这里 catch 成
   // 「推完了」**——那正是假绿总账 139 那条「把会报错的路改成静默成功的路」。
   const res = await api.pushBack({ tasks, inbox });
+  if (!sameTarget()) return null;
   await Promise.all([
-    unmarkSettled(dirtyTasks, () => localTasks.read(), tasks, res.tasks),
-    unmarkSettled(dirtyInbox, () => localInbox.read(), inbox, res.inbox),
+    unmarkSettled(dirtyTasks, () => localTasks.read(), tasks, res.tasks, instance, sameTarget),
+    unmarkSettled(dirtyInbox, () => localInbox.read(), inbox, res.inbox, instance, sameTarget),
   ]);
+  if (!sameTarget()) return null;
   return {
     pushed: res.tasks.pushed.length + res.inbox.pushed.length,
     conflicted: res.tasks.conflicted.length + res.inbox.conflicted.length,

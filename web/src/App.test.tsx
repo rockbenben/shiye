@@ -37,6 +37,7 @@ let currentConflicts: ConflictFile[] = [];
 const handlers: { onChange?: ChangeHandler; onReminder?: ReminderHandler; onReminderBatch?: ReminderBatchHandler; onOpen?: () => void;
   // AI 状态那一路以前没人接过——「拆解结果那条提示」那族用例要靠它推状态。
   onAgentStatus?: (s: unknown) => void; onWebhookStatus?: (s: import('./api.js').WebhookStatus) => void } = {};
+let openOnSubscribe = true;
 
 // reload('lists' | 'tasks' | 'trash') 到底有没有真的去拉接口——几条测试要看的
 // 是这个，不是看板上有没有变化（lists 目前还没有对应的可见 UI）。
@@ -152,6 +153,7 @@ vi.mock('./api.js', () => ({
     handlers.onReminderBatch = h.onReminderBatch;
     handlers.onOpen = h.onOpen;
     handlers.onAgentStatus = h.onAgentStatus; handlers.onWebhookStatus = h.onWebhookStatus;
+    if (openOnSubscribe) h.onOpen();
     return () => {};
   },
 }));
@@ -274,6 +276,7 @@ beforeEach(() => {
   delete handlers.onReminder;
   delete handlers.onReminderBatch;
   delete handlers.onOpen;
+  openOnSubscribe = true;
   // 每条测试都从「脏集是空的」开始——上一条 mockResolvedValue 出来的汇总不许漏
   // 过来（漏过来的表现是别的 describe 里莫名其妙多出一条「已把 N 条…」的提示，
   // 以及莫名其妙多刷一次整页）。
@@ -1067,7 +1070,7 @@ describe('App：从没读到过的设置不可能被 PUT 回去（整分支审�
     vi.mocked(api.settings).mockRejectedValueOnce(new Error('device.json 读不出来'));
     render(<NoMotion><AntApp><App /></AntApp></NoMotion>);
 
-    expect(await screen.findByText('device.json 读不出来')).toBeTruthy();
+    expect(await screen.findByText('读取设置失败：device.json 读不出来')).toBeTruthy();
     // 别的字段照样刷新——「弹提示」不该退回成「整个 reload 中断」。
     expect((await screen.findAllByText('交房租')).length).toBeGreaterThan(0);
     await waitFor(() => expect(trashFetchCount).toBeGreaterThan(0));
@@ -6365,6 +6368,141 @@ describe('App：offline 传到卡片的附件区——照抄 focusMinutes 那组
   });
 });
 
+describe('App：首次加载与 SSE 刷新', () => {
+  const reads = ['inbox', 'tasks', 'proposals', 'lists', 'folders', 'insights', 'countdowns', 'settings', 'trash', 'conflicts', 'broken'] as const;
+  const counts = () => reads.map((key) => vi.mocked(api[key]).mock.calls.length);
+  const since = (before: number[]) => counts().map((count, i) => count - before[i]);
+
+  beforeEach(() => { openOnSubscribe = false; });
+
+  it('及时建连只全量加载一次，重连补读一轮，随后仍按表刷新', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const before = counts();
+      render(<NoMotion><AntApp><App /></AntApp></NoMotion>);
+      await act(async () => {
+        handlers.onOpen!();
+        await vi.advanceTimersByTimeAsync(200);
+      });
+      expect(since(before)).toEqual(reads.map(() => 1));
+
+      currentTasks = [task({ title: '断线期间新增的任务' })];
+      await act(async () => { handlers.onOpen!(); });
+      expect(since(before)).toEqual(reads.map(() => 2));
+      expect(screen.queryAllByText('断线期间新增的任务').length).toBeGreaterThan(0);
+
+      const afterReconnect = counts();
+      currentTasks = [task({ title: '按表刷新读到的任务' })];
+      await act(async () => { handlers.onChange!('tasks'); });
+      expect(since(afterReconnect)).toEqual(reads.map((key) => Number(['tasks', 'conflicts', 'broken'].includes(key))));
+      expect(screen.queryAllByText('按表刷新读到的任务').length).toBeGreaterThan(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('SSE 未就绪时首屏仍可加载，之后首次连上会补读', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const before = counts();
+      render(<NoMotion><AntApp><App /></AntApp></NoMotion>);
+      await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+      expect(since(before)).toEqual(reads.map(() => 1));
+
+      currentTasks = [task({ title: '首屏加载后才产生的任务' })];
+      await act(async () => { handlers.onOpen!(); });
+      expect(since(before)).toEqual(reads.map(() => 2));
+      expect(screen.queryAllByText('首屏加载后才产生的任务').length).toBeGreaterThan(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('首次建连加载后，离线回推完成会再读一次新状态', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      let finishPush!: (value: Awaited<ReturnType<typeof pushBackIfDirty>>) => void;
+      const pending = new Promise<Awaited<ReturnType<typeof pushBackIfDirty>>>((resolve) => { finishPush = resolve; });
+      vi.mocked(pushBackIfDirty).mockReturnValue(pending);
+
+      const before = counts();
+      render(<NoMotion><AntApp><App /></AntApp></NoMotion>);
+      await act(async () => {
+        handlers.onOpen!();
+        await vi.advanceTimersByTimeAsync(200);
+      });
+      expect(since(before)).toEqual(reads.map(() => 1));
+      expect(pushBackIfDirty).toHaveBeenCalledTimes(1);
+
+      currentTasks = [task({ title: '回推后的服务端任务' })];
+      await act(async () => { finishPush({ pushed: 1, conflicted: 0, revived: 0 }); });
+      expect(since(before)).toEqual(reads.map(() => 2));
+      expect(screen.queryAllByText('回推后的服务端任务').length).toBeGreaterThan(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('App：全量刷新并行读表', () => {
+  it('收件箱未返回时已开始读取其他表，坏文件等实体读取结束，但无需等设置', async () => {
+    let finishInbox!: (rows: InboxItem[]) => void;
+    let finishSettings!: (value: Settings) => void;
+    vi.mocked(api.inbox).mockReturnValueOnce(new Promise((resolve) => { finishInbox = resolve; }));
+    vi.mocked(api.settings).mockReturnValueOnce(new Promise((resolve) => { finishSettings = resolve; }));
+    const independentReads = ['tasks', 'proposals', 'lists', 'folders', 'insights', 'countdowns', 'settings', 'trash', 'conflicts'] as const;
+    const counts = () => independentReads.map((key) => vi.mocked(api[key]).mock.calls.length);
+    const before = counts();
+    const brokenBefore = vi.mocked(api.broken).mock.calls.length;
+    render(<NoMotion><AntApp><App /></AntApp></NoMotion>);
+
+    try {
+      await act(async () => {});
+      expect(counts()).toEqual(before.map((count) => count + 1));
+      expect(screen.queryAllByText('交房租').length).toBeGreaterThan(0);
+      expect(vi.mocked(api.broken).mock.calls).toHaveLength(brokenBefore);
+
+      await act(async () => { finishInbox([]); });
+      expect(vi.mocked(api.broken).mock.calls).toHaveLength(brokenBefore + 1);
+    } finally {
+      await act(async () => { finishInbox([]); finishSettings(settings); });
+    }
+  });
+
+  it('重连时任务读取失败，保留旧任务、提示失败并更新同轮清单', async () => {
+    currentTasks = [task({ title: '上次成功加载的任务' })];
+    currentLists = [list({ id: 'l1', name: '上次加载的清单' })];
+    render(<NoMotion><AntApp><App /></AntApp></NoMotion>);
+    await screen.findAllByText('上次成功加载的任务');
+    await screen.findByText('上次加载的清单');
+
+    vi.mocked(api.tasks).mockRejectedValueOnce(new Error('网络中断'));
+    currentLists = [list({ id: 'l1', name: '重连后加载的清单' })];
+    await act(async () => { handlers.onOpen!(); });
+
+    expect(screen.queryAllByText('上次成功加载的任务').length).toBeGreaterThan(0);
+    expect(screen.getByText('重连后加载的清单')).toBeTruthy();
+    expect(screen.getByText('读取任务失败：网络中断')).toBeTruthy();
+  });
+
+  it('全量读取迟到的任务结果不会覆盖之后收到的 SSE 按表结果', async () => {
+    render(<NoMotion><AntApp><App /></AntApp></NoMotion>);
+    await screen.findAllByText('交房租');
+    const oldRows = [task({ title: '全量读取里的旧任务' })];
+    let finishTasks!: (rows: Task[]) => void;
+    vi.mocked(api.tasks).mockReturnValueOnce(new Promise((resolve) => { finishTasks = resolve; }));
+    await act(async () => { handlers.onOpen!(); });
+
+    currentTasks = [task({ title: '按表读取里的新任务' })];
+    await act(async () => { handlers.onChange!('tasks'); });
+    expect(screen.queryAllByText('按表读取里的新任务').length).toBeGreaterThan(0);
+
+    await act(async () => { finishTasks(oldRows); });
+    expect(screen.queryAllByText('全量读取里的旧任务')).toHaveLength(0);
+    expect(screen.queryAllByText('按表读取里的新任务').length).toBeGreaterThan(0);
+  });
+});
+
 /**
  * 复审 C2/I3：离线记号有三处触发点——挂载、SSE `onOpen`（重连）、60 秒心跳。
  * 挂载那一次已经被上面「离线记号」那组测过；这里补另外两处，各自删掉都该
@@ -6709,7 +6847,7 @@ describe('本地通知接线：tasks 是唯一输入，权限被拒挂常驻记�
 
     // 等这一轮 reload 真的失败完（这条红字是它 catch 里弹的），此刻 `tasks`
     // 仍是初值 `[]`——不等的话「还没排」可能只是因为还没轮到它。
-    await screen.findByText('拉任务失败');
+    await screen.findByText('读取任务失败：拉任务失败');
     expect(vi.mocked(rescheduleLocalNotifications)).not.toHaveBeenCalled();
 
     // 闸门的含义是「还没读到过」，不是「从此别排了」：下一次 reload 成功就照常排。
@@ -8008,6 +8146,23 @@ describe('首屏 AI 状态提示', () => {
     render(<NoMotion><AntApp><App /></AntApp></NoMotion>);
     await screen.findAllByText('交房租');
     expect(screen.queryByText('AI 拆解还没接上')).toBeNull();
+  });
+
+  it('任务已读到且为空时，仍等收件箱读到才判断是否启用首屏引导', async () => {
+    currentTasks = [];
+    let finishInbox!: (rows: InboxItem[]) => void;
+    vi.mocked(api.inbox).mockReturnValueOnce(new Promise((resolve) => { finishInbox = resolve; }));
+    vi.mocked(api.aiStatus).mockResolvedValueOnce({ mode: 'cli', ready: false, cli: 'claude' });
+    render(<NoMotion><AntApp><App /></AntApp></NoMotion>);
+
+    try {
+      await screen.findAllByText(/还没有任何任务。上面那行「添加任务」/);
+      await act(async () => {});
+      expect(screen.queryByText('AI 拆解还没接上')).toBeNull();
+    } finally {
+      await act(async () => { finishInbox([]); });
+    }
+    expect(await screen.findByText('AI 拆解还没接上')).toBeTruthy();
   });
 
   /**

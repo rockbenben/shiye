@@ -20,7 +20,7 @@
     --ink-you: #211F1D;
     --ink-ai: #2E3ED4;
     --rule: #D4CEC3;
-    --dim: #6D655A;
+    --dim: #635B50;
     --font-cjk: "PingFang SC", "Microsoft YaHei", "Hiragino Sans GB", sans-serif;
     --font-serif: "Songti SC", "SimSun", "Noto Serif SC", Constantia, Cambria, serif;
     --font-mono: Consolas, "Cascadia Code", ui-monospace, monospace;
@@ -43,7 +43,8 @@
     display: flex; flex-direction: column;
   }
 
-  /* 题头。跟应用顶栏那个字标同一套：宋体、0.24em 字距、后面一枚群青的点。 */
+  /* 题头。字标是宋体、0.24em 字距、后面一枚群青的点——跟已经被删掉的应用顶栏
+     是同一套规格，颜色全部取自 :root。 */
   .head { display: flex; align-items: baseline; }
   .wordmark { font-family: var(--font-serif); font-size: 28px; letter-spacing: 0.24em; }
   .dot {

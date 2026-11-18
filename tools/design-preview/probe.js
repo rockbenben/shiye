@@ -1,7 +1,8 @@
 /*
-  探针：跑在**被审那一格自己的 realm 里**（由 batch1.html 注入 iframe 的 <head>），
-  所以 `document` / `getComputedStyle` / `getBoundingClientRect` 读的都是那一格的
-  视口与画布——多格不同尺寸各量各的，不用为每格单独开页面。
+  探针：跑在**被审那一格自己的 realm 里**（由 `drive.js` 的 `injectProbe()` 注入
+  那一格的 <head>，batch1 / batch2 共用），所以 `document` / `getComputedStyle` /
+  `getBoundingClientRect` 读的都是那一格的视口与画布——多格不同尺寸各量各的，不用
+  为每格单独开页面。
 
   只报**数得出来的坏味道**，不报风格判断：横向溢出、被裁掉的字、点击目标小于
   24px（WCAG 2.2 的下限，这个仓库已经为它写过三条守卫）、没有可及名字的控件、

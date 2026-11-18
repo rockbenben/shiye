@@ -1,0 +1,15 @@
+services:
+  shiye:
+    build: .
+    init: true
+    restart: unless-stopped
+    user: "${SHIYE_UID:-1000}:${SHIYE_GID:-1000}"
+    ports:
+      - "${SHIYE_BIND_IP:-127.0.0.1}:${PORT:-30035}:30035"
+    environment:
+      TZ: "${TZ:-Asia/Shanghai}"
+      SHIYE_DEVICE_TOKEN: "${SHIYE_DEVICE_TOKEN:-}"
+      SHIYE_ADMIN_TOKEN: "${SHIYE_ADMIN_TOKEN:-}"
+    volumes:
+      - ${SHIYE_DATA_DIR:-./data}:/app/data
+      - ${SHIYE_CONFIG_DIR:-./.shiye-config}:/config

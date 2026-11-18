@@ -3,20 +3,21 @@ import type { Context } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
+import { apiAccess, requestAccess, type ApiAccessOptions } from './access.js';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import {
   newTask, nowIso, paths,
   readCountdowns, readFolders, readInbox, readInsights, readLists, readProposals, readSettings, readTasks, readTrash,
-  writeCountdowns, writeFolders, writeInbox, writeInsights, writeLists, writeProposals, writeSettings, writeTasks, writeTrash,
+  writeCountdowns, writeFolders, writeInbox, writeInsights, writeLists, writeProposals, writeSettings, writeTask, writeTasks, writeTrash,
   type AiEndpoint, type Countdown, type Folder, type InboxItem, type List, type Settings, type Task,
 } from './store.js';
 import type { Bus } from './events.js';
 import { todayProgress } from './dailySummary.js';
 import { caseClashIn, isSafeId, writeConflictCopy } from './entityStore.js';
 import { checkPushEntries, decidePush, type PushEntry, type PushKind, type PushKindResult } from './push.js';
-import { applyImport, checkKeysAndIds, checkShapes, type ImportPayload } from './import.js';
+import { applyImport, checkKeysAndIds, checkShapes, readBackupSnapshot, type ImportPayload } from './import.js';
 import { listAllConflicts, listAllBroken } from './conflicts.js';
 import { toastRaw } from './reminder.js';
 import { createAutoExpand } from './autoExpand.js';
@@ -29,7 +30,7 @@ import { checkTaskPatch, isSettled, sanitizeProposalPatch } from './task.js';
 import { INK_AI, checkFolderPatch, checkListPatch } from './list.js';
 import { checkCountdownPatch } from './countdown.js';
 import {
-  appendExpandNote, applyReorder, applyTaskPatch as applyTaskPatchPure, checkParentLink, detachDeletedTasks, hasTwinInstance,
+  appendExpandNote, applyReorder, applyTaskPatch as applyTaskPatchPure, checkParentLink, checkParentPatches, detachDeletedTasks, hasTwinInstance,
   cascadeAll, maybeSpawnNextInstance, patchMany, restoreFromTrash,
   softDeleteTasks,
 } from './mutate.js';
@@ -67,9 +68,9 @@ export const API_VERSION = 1;
  * 各写一份、其中一处忘了改，那条测试会红，不用等真机才发现连不上。
  *
  * 局域网地址是用户运行时填的，构建期不知道是哪一个，也没有第三个允许的 origin
- * ——**不是 `*`**：这台服务上跑着全部任务，没有认证，`*` 等于把它们对任何能构造出
- * 跨源请求的网页开放（但即使配成白名单，CORS 挡的也只是「读回响应」，不是认证边界，
- * 见下面 `corsForAllowedOrigins` 那段注释）。
+ * ——**不是 `*`**：这台服务上跑着全部任务，`*` 等于把它们对任何能构造出跨源请求的
+ * 网页开放。认证在 `access.ts`（配对凭据 401、管理员路径 403），CORS 从头到尾不是
+ * 认证边界，挡的只是「读回响应」，见下面 `corsForAllowedOrigins` 那段注释。
  */
 export const ALLOWED_ORIGINS = ['capacitor://localhost', 'http://localhost'];
 
@@ -93,8 +94,9 @@ const corsForMobile = cors({ origin: ALLOWED_ORIGINS });
  *   只是发起方本来就不需要“读回响应”这件事，CORS 从头到尾没有机会参与。
  * - 浏览器发的**简单请求**（GET，以及 `POST` + 简单 `Content-Type`）不触发预检，
  *   照样打得进来，只是发起页面读不到响应——副作用（写库、触发 AI 拆解）照做不误。
- * `LAN=1` 时真正兜底的是 `LAN_WARNING` 那句提示，不是这层白名单——见
- * `lanBind.ts`、`docs`/`冒烟清单.md` 里对 `/api/expand`、`/api/review` 和 `webhookUrl` 的说明。
+ * `LAN=1` 时真正兜底的是 `access.ts` 的 `apiAccess`（没凭据 401、管理员路径 403），
+ * 不是这层白名单——见 `lanBind.ts`、`android/冒烟清单.md` 里对配对、`/api/expand`、
+ * `/api/review` 和 `webhookUrl` 的说明。
  */
 function corsForAllowedOrigins(c: Context, next: () => Promise<void>) {
   const origin = c.req.header('origin');
@@ -290,11 +292,12 @@ function applyTasksPush(entries: PushEntry[], now: string): PushKindResult {
     // 走 `conflict` 的代价是机器生成的重复实例撞车时多一份冲突副本（噪音），但那是
     // **看得见、删得掉**的——这个仓库的信条是「看得见的错，好过看不见的丢」。
     //
-    // 限定在 `repeat` 非空的条目上：那份判据只看服务端那一行有没有 repeat，不看候选者
-    // 有没有——不加这个条件的话，手机上真的新建的一条普通任务只要撞上一条同标题同 due
-    // 的重复任务，就会被判成撞车、白写一份副本。
+    // 限定在 `repeat` 非空的条目上：`hasTwinInstance` 现在认的是 `repeatOf`——手机上
+    // 离线生成的下一条实例带着「上一条的 id」，跟服务端生成的那条对得上才算同款；
+    // 候选者没带 `repeatOf` 时它直接为假。外面这层判 `repeat` 是为了让普通任务根本
+    // 不进这道查重，别把「用户真新建了一条普通任务」判成撞车、白写一份副本。
     if (verdict === 'push' && e.op === 'upsert' && e.base === null
-        && (e.value as Task).repeat && hasTwinInstance(all, e.value as Task)) {
+        && (e.value as Task).repeat && hasTwinInstance([...all, ...upserts.values()], e.value as Task)) {
       verdict = 'conflict';
     }
     if (verdict === 'clear') { res.cleared.push(e.id); continue; }
@@ -349,9 +352,10 @@ function applyTasksPush(entries: PushEntry[], now: string): PushKindResult {
  * `fetchFn` 只为「调接口」那条路可测：叫 AI 和「测试连接」都从这一个口子出去，
  * 测试注入一个假的就能把两条都盖住，不用各自 mock 全局 `fetch`。
  */
-export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch): Hono {
+export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch, access?: ApiAccessOptions): Hono {
   const app = new Hono();
   app.use('*', corsForAllowedOrigins);
+  if (access) app.use('/api/*', apiAccess(access));
   const agentRunner = createAgentRunner(bus, spawnFn, undefined, fetchFn);
   const autoExpand = createAutoExpand(bus, agentRunner);
 
@@ -360,7 +364,19 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
   // `json.ok === true`，没有校验整个对象形状。加它是为了手机那条路：
   // ServerSetup.tsx 的「测试连接」要能分清「不是办事师爷」和「是办事师爷但版本对不上」，
   // 没有这个字段就永远只有二选一。
-  app.get('/api/health', (c) => c.json({ ok: true, version: API_VERSION }));
+  //
+  // `pairingRequired` / `instanceId` 也是给手机那条路：没带凭据时只回
+  // `pairingRequired: true`（ServerSetup 据此提示去填配对凭据）、不回实例标识；
+  // 带上凭据才回 `instanceId`，`POST /api/push/:instanceId` 拿它核对是不是同一台服务。
+  app.get('/api/health', (c) => {
+    c.header('Cache-Control', 'no-store');
+    const decision = access && requestAccess(c, access);
+    const pairingRequired = decision && !decision.admin && !decision.hasCredential;
+    return c.json({
+      ok: true, version: API_VERSION,
+      ...(pairingRequired ? { pairingRequired } : access?.instanceId ? { instanceId: access.instanceId } : {}),
+    });
+  });
 
   // 没传 bus 就不注册这条路由：API 单测里的 createApp() 不需要一个开着的长连接。
   if (bus) {
@@ -373,6 +389,8 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
         if (isDesktop) bus.connectDesktop();
 
         const off = bus.subscribe((event, data) => {
+          if (isDesktop && (event === 'reminder' || event === 'reminder-batch' || event === 'daily-summary')
+            && !readSettings().toastEnabled) return;
           void stream.writeSSE({ event, data: JSON.stringify(data) });
         });
 
@@ -412,6 +430,7 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
   // 30 秒扫描（那条提醒的 firedAt 已经盖过章，fireReminders 不会再管它，唯一能
   // 再弹一次的路径就是这里）。不依赖 bus，不用判断有没有连接。
   app.post('/api/desktop/notify-failed', async (c) => {
+    if (!readSettings().toastEnabled) return c.json({ ok: true });
     const body = (await jsonBody(c)) as { title?: unknown; body?: unknown } | null;
     const title = typeof body?.title === 'string' ? body.title.trim() : '';
     if (!title) return c.json({ ok: false }, 400);
@@ -782,11 +801,8 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
 
     // 批量改 parentId：同样一条不合格就整批退回。这几条判据要看别的任务长
     // 什么样，校验器（只看得见一份 patch）判不了，判在这儿。
-    for (const [id, patch] of byId) {
-      if (!('parentId' in patch)) continue;
-      const why = checkParentLink(all, id, patch.parentId ?? null);
-      if (why) return c.json({ error: why, field: 'parentId' }, 400);
-    }
+    const parentProblem = checkParentPatches(all, byId);
+    if (parentProblem) return c.json({ error: parentProblem, field: 'parentId' }, 400);
 
     // 各自 patch → 三条连带（深的先）→ 生成下一条，全在 `patchMany` 里——离线
     // 批量改用的是同一份，两条「批量 ≠ 逐条」的 bug 的来龙去脉写在它顶上。
@@ -876,7 +892,8 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
     // 都在 maybeSpawnNextInstance 里（批量 PATCH 共用同一份，见它顶部注释）。
     const born = maybeSpawnNextInstance(all[i].status, next, rows, new Date());
 
-    writeTasks(born ? [...rows, born] : rows);
+    if (!born && rows === patched) writeTask(next);
+    else writeTasks(born ? [...rows, born] : rows);
     return c.json(next);
   });
 
@@ -1100,10 +1117,13 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
   });
 
   /**
-   * 整表导入：请求体 = 「导出数据」的原样 JSON。**先全量校验、后动手**——
-   * 校验不过 400，`data/` 一字节不碰、连回滚快照都不写（与 outbox 拒收同一
-   * 哲学）。落盘/回滚在 import.ts 的 applyImport：写到一半失败会自己滚回去，
-   * 措辞区分「未触碰任何数据」与「已回滚到导入前状态」。
+   * 导出/导入这一对共用一种形状：`GET /api/export` 吐「导出数据」的快照
+   * （`import.ts` 的 `readBackupSnapshot`：八张表 + settings），`POST /api/import`
+   * 接的请求体就是这份原样 JSON——导出的形状就是导入接受的形状，中间不换形状。
+   *
+   * 导入这边：**先全量校验、后动手**——校验不过 400，`data/` 一字节不碰、连回滚快照都不写
+   * （与 outbox 拒收同一哲学）。落盘/回滚在 import.ts 的 applyImport：写到一半
+   * 失败会自己滚回去，措辞区分「未触碰任何数据」与「已回滚到导入前状态」。
    * `settings` 走 `sanitizeSettings`——与 `PUT /api/settings` 同一份逐键清洗，
    * 打码回来的 `key` 由它沿用**这条记录自己**存着的真值，不写回一串星号。
    *
@@ -1111,6 +1131,10 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
    * `checkKeysAndIds`」（九键齐全、每行 id 合法），反过来先跑形状会在那之前
    * 就踩空。这个次序本身就写在代码里，不靠注释维护。
    */
+  app.get('/api/export', (c) => {
+    c.header('Cache-Control', 'no-store');
+    return c.json(readBackupSnapshot());
+  });
   app.post('/api/import', async (c) => {
     const body = await jsonBody(c);
     // 「未做任何改动」这句要跟着 400 一起上屏——它是这条路由对用户的承诺，
@@ -1135,13 +1159,23 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
       bus?.emit('data-changed', { file: 'settings' });
       return c.json({ ok: true, counts, backupFile });
     } catch (e) {
-      // 两种失败两句话（spec §3 的措辞纪律）：applyImport 给「备份都没写下」
-      // 那种打了 dataUntouched 标——那张表压根没碰过，报「已回滚」是假话。
-      const err = e as Error & { dataUntouched?: boolean };
+      // 三种失败三句话（spec §3 的措辞纪律）：applyImport 给「备份都没写下」
+      // 那种打了 dataUntouched 标——那张表压根没碰过，报「已回滚」是假话；
+      // 回滚本身再失败时带 rollbackFailures，点名哪几张没恢复、备份文件在哪，
+      // 这时候同样不能说「已回滚到导入前状态」。
+      const err = e as Error & { dataUntouched?: boolean; backupFile?: string; rollbackFailures?: string[] };
+      if (err.rollbackFailures?.length) {
+        return c.json({
+          error: `导入失败，以下表未能恢复：${err.rollbackFailures.join('、')}。备份：${err.backupFile}`,
+          backupFile: err.backupFile,
+          rollbackFailures: err.rollbackFailures,
+        }, 500);
+      }
       return c.json({
         error: err.dataUntouched
           ? `导入没有开始（回滚备份没能写下），数据未做任何改动：${err.message}`
-          : `导入失败，已回滚到导入前状态：${err.message}`,
+          : err.backupFile ? `导入失败，已回滚到导入前状态：${err.message}` : `导入未能开始：${err.message}`,
+        ...(err.backupFile ? { backupFile: err.backupFile } : {}),
       }, 500);
     }
   });
@@ -1264,8 +1298,10 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
     );
 
   /**
-   * **密钥不原样回给浏览器**：这个服务会绑到局域网上（`lanBind.ts`），同一个
-   * Wi-Fi 里的任何设备都能 GET 这条路由。逐条记录各打各的码（`••••` 加后四位）——
+   * **密钥不原样回给浏览器**：这个服务会绑到局域网上（`lanBind.ts`），拿到配对
+   * 凭据的设备就能 GET 这条路由（这条只要求设备凭据、不要求管理员；`adminPaths`
+   * 收的是导出、导入、AI 测试和桌面通知兜底那几条）。逐条记录各打各的码
+   * （`••••` 加后四位）——
    * 全打成 `••••` 的话，界面上没法告诉他「这家存着的是哪一把」，换钥匙时只能盲改。
    */
   const maskAiEndpoints = (s: Settings): Settings => ({
@@ -1291,10 +1327,11 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
    * 「手上没有真值而收到的是打码」，落成空串而不是那串星号），所以这一条现在管的是
    * **能不能用**，不是「会不会存坏」——换机要的是真密钥，不是一把废钥匙。
    *
-   * 代价：LAN=1 时局域网里任何设备 GET 这一下就拿走密钥，所以 `LAN_WARNING`
-   * 点名了这条路径（`lanBind.test.ts` 钉着）。
+   * 代价：这条路由在 `access.ts` 的 `adminPaths` 里，要管理员凭据（本机回环也算）
+   * ——管理员本来就能改服务设置，所以 `LAN_WARNING` 只概括「配对凭据 / 管理员
+   * 权限」两档，不再逐条点名它（`lanBind.test.ts` 钉着这两句话）。
    */
-  app.get('/api/settings/export', (c) => c.json(readSettings()));
+  app.get('/api/settings/export', (c) => c.json(readSettings(), 200, { 'Cache-Control': 'no-store' }));
 
   app.put('/api/settings', async (c) => {
     const body = (await jsonBody(c)) as Record<string, unknown> | null;
@@ -1527,8 +1564,17 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
    * 响应体的三个桶手机**都清记号**，没出现在任何桶里的保留记号；形状/id 不合法是
    * 整批 400（响应里没有任何 id，手机一个记号都不清）。**没有第四个「失败」桶**——
    * 「悄悄不放进任何桶」会让一条永远畸形的条目变成无限重推，而且全程没有信号。
+   *
+   * 带 `instanceId` 的那条路径（`POST /api/push/:instanceId`）多一道核对：参数跟
+   * 服务自己的实例标识对不上就直接 409，手机把离线改动留在本地——那是「连的这台
+   * 服务不是当初那台」，不是形状错误，不该混进上面那三个桶。配置了 access 之后，
+   * 没带实例标识的老路径（`POST /api/push`）也过不了这道核对；网页那边早就改走
+   * 带 id 的那条了（`api.ts` 的 `pushBack` 接口）。
    */
-  app.post('/api/push', async (c) => {
+  const push = async (c: Context) => {
+    if (access?.instanceId && c.req.param('instanceId') !== access.instanceId) {
+      return c.json({ error: '服务实例未核对，离线改动仍保存在客户端' }, 409);
+    }
     const body = (await jsonBody(c)) as { tasks?: unknown; inbox?: unknown } | null;
     const taskEntries = checkPushEntries(body?.tasks, 'tasks');
     const inboxEntries = checkPushEntries(body?.inbox, 'inbox');
@@ -1551,7 +1597,9 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
     const inboxResult = applyInboxPush(inboxEntries, now);
     const tasksResult = applyTasksPush(taskEntries, now);
     return c.json({ tasks: tasksResult, inbox: inboxResult });
-  });
+  };
+  app.post('/api/push', push);
+  app.post('/api/push/:instanceId', push);
 
   // ── AI 拆解 / 回顾 ──
 
@@ -1720,7 +1768,8 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
   // 服务跑着的时候文件被手改坏了、磁盘满了之类的意外，兜底成 JSON 而不是 Hono
   // 默认的 text/plain 500——不然 web/src/api.ts 的 res.json() 会在这条报错路径上
   // 再抛一个解析错误，把真正的错误信息盖掉，用户只看到「请求失败（500）」。
-  // C1 把服务钉死在 127.0.0.1 之后，把 e.message 原样吐给前端不再是局域网风险。
+  // C1 把默认绑定钉回 127.0.0.1，`LAN=1` 又要配对凭据才进得来，把 e.message
+  // 原样吐给前端不再是局域网风险。
   app.onError((e, c) => c.json({ error: e.message }, 500));
 
   return app;

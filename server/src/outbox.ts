@@ -1,5 +1,7 @@
 import { basename, join } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { inboxVersion } from './inboxVersion.js';
+import { readCliOutboxScope, removeCliOutboxScope } from './cliScopedOutbox.js';
 import { mkdirSync, unlinkSync, writeFileSync, existsSync } from 'node:fs';
 import type { Bus } from './events.js';
 import { isSafeId, renameIntoPlace } from './entityStore.js';
@@ -217,8 +219,9 @@ function toInsight(raw: unknown): Omit<Insight, 'id' | 'createdAt' | 'dismissedA
 /**
  * 一条提议的身份，用来去重：**taskId + patch + reason 三样全同才算同一条。**
  *
- * 需要这个是因为 `updates` 没有 `tasks` 那道防线。任务靠「id 已经在 tasks.json
- * 里就丢弃」挡住中断重试的重复入库，而提议的 id 是服务端在这里现生成的——
+ * 需要这个是因为 `updates` 没有 `tasks` 那道防线。任务写盘时带着投递回执
+ * （`outboxReceipt`），重扫时按回执认出「这条上次已经落过盘」、只补收件箱那半边；
+ * 而提议的 id 是服务端在这里现生成的——
  * 写完 proposals.json、还没删掉 outbox 文件就崩了的话，下次重扫会生成一批
  * 新 id、内容一模一样的提议，那道防线认不出来。
  *
@@ -245,10 +248,10 @@ interface FileResult {
   /** 指向已经不存在的任务、因而被丢弃的建议数。跟 duplicateCount 一样要进
    * 横幅：只记日志的话，AI 写错 id 时用户看不出少了东西。 */
   droppedCount: number;
-  /** 因为 id 已经在 `data/tasks/` 里而被丢弃的任务数——多半是中断后的重试，
-   * 但也可能是 AI 手滑复用了旧 id，那种情况下这个任务是真的丢了（新内容没有
-   * 落地）。之前只写进服务窗口的日志，横幅不提，AI 犯错时用户看不出少了东西——
-   * `mergeOutbox` 把它汇总进汇报消息，见「另有 N 个 id 重复被跳过」那一句。 */
+  /** 中断重试时按投递回执认领回来的任务数（上次已经落盘、这次不重复入库）。
+   * 真正的 id 撞车现在整份文件退回、不走这里，所以这个数说明的是「重试接上了」，
+   * 不是「丢了东西」——`mergeOutbox` 仍把它汇总进汇报消息，见「另有 N 个 id
+   * 重复被跳过」那一句。 */
   duplicateCount: number;
   /** 这个文件里数组顶层的条目数——包括空数组文件（0）——用来在 `mergeOutbox`
    * 里区分「压根没什么要处理的」和「处理了、但没憋出新任务」两种不一样的沉默。 */
@@ -288,6 +291,7 @@ interface FileResult {
 function safeDelete(file: string, base: string): string | undefined {
   try {
     deleteOutboxFile(file);
+    removeCliOutboxScope(file);
     return undefined;
   } catch (e) {
     const message = `${base}：内容已经合并完成，但删除文件失败，会一直留在 data/ 里（不影响已经写入的数据，可以手动删掉）：${(e as Error).message}`;
@@ -300,8 +304,8 @@ function safeDelete(file: string, base: string): string | undefined {
  * 合并单个 outbox 文件。**每次都自己 `readInbox()` / `readTasks()`，不接受调用方
  * 传进来的快照**——这是同一批里多个文件互相看得见彼此效果的唯一原因：文件 A
  * 把某条标成 `processed: true`、把某个 id 写进 `data/tasks/` 之后，紧接着处理的
- * 文件 B 读到的就是刚写完的新状态，天然被下面「已处理就跳过」「id 已存在就
- * 丢弃」两条逻辑拦下——不需要在调用方另外维护一份「这一批里处理过什么」。
+ * 文件 B 读到的就是刚写完的新状态，天然被下面「已处理就跳过」「中断重试按回执
+ * 认领」两条逻辑拦下——不需要在调用方另外维护一份「这一批里处理过什么」。
  *
  * 任何一项校验不过 → 这一个文件不合并，原样留着，返回的 `failure` 里带上文件名
  * 和第几项——别的文件不受影响，调用方会接着处理下一个。
@@ -310,7 +314,9 @@ function mergeOneFile(file: string): FileResult {
   const base = basename(file);
 
   let entries: Array<OutboxEntry | OutboxUpdateEntry | OutboxInsightEntry>;
+  let cliScope: ReturnType<typeof readCliOutboxScope>;
   try {
+    cliScope = readCliOutboxScope(file);
     entries = readOutboxFile(file);
   } catch (e) {
     return { newTaskCount: 0, proposalCount: 0, skippedCount: 0, duplicateCount: 0, droppedCount: 0, entryCount: 0, failure: (e as Error).message };
@@ -327,6 +333,9 @@ function mergeOneFile(file: string): FileResult {
       : { newTaskCount: 0, proposalCount: 0, skippedCount: 0, duplicateCount: 0, droppedCount: 0, entryCount: 0 };
   }
 
+  const reviewTaskIds = cliScope?.kind === 'review' ? cliScope.taskIds : undefined;
+  const breakdownTaskIds = cliScope?.kind === 'breakdown' ? cliScope.taskIds : undefined;
+
   let inbox: InboxItem[];
   try {
     inbox = readInbox();
@@ -342,10 +351,20 @@ function mergeOneFile(file: string): FileResult {
     return { newTaskCount: 0, proposalCount: 0, skippedCount: 0, duplicateCount: 0, droppedCount: 0, entryCount: 0, failure: `${base}：读取 tasks.json 失败：${(e as Error).message}` };
   }
   // 中断重试的关键防线：写完 tasks.json、还没来得及写 inbox.json 就崩了或者
-  // 磁盘满了，outbox 文件还在，下次触发会重新读到同一份。这个任务的 id
-  // 已经在 tasks.json 里了——再入库一次就是同一个 id 挂在两张卡上，
-  // PATCH 只改得到第一张，DELETE 会把两张一起删掉，原任务陪葬。
+  // 磁盘满了，outbox 文件还在，下次触发会重新读到同一份。落盘的任务带着一条
+  // `outboxReceipt`（文件名 + 收件箱 id + 条目下标 + 任务序号 + 原文算出来的
+  // 摘要），下次重扫按它认出「这条上次已经落过盘」、只补收件箱那半边。没有回执
+  // 的 id 撞车说明归属说不清，整份文件退回让 AI 换新 id——否则同一个 id 挂在
+  // 两张卡上，PATCH 只改得到第一张，DELETE 会把两张一起删掉，原任务陪葬。
   const existingIds = new Set(existingTasks.map((t) => t.id));
+  const taskReceipts = new Map(
+    (existingTasks as Array<Task & { outboxReceipt?: string }>).flatMap((task) => {
+      const receipt = task.outboxReceipt;
+      return typeof receipt === 'string' && receipt.endsWith(`:${task.id}`)
+        ? [[receipt.slice(0, 64), task.id] as const] : [];
+    }),
+  );
+  const sources = new Map(inbox.map((item) => [item.id, item]));
 
   let existingProposals: Proposal[];
   try {
@@ -402,6 +421,10 @@ function mergeOneFile(file: string): FileResult {
     if (presentKeys.length > 1) {
       return { newTaskCount: 0, proposalCount: 0, skippedCount: 0, duplicateCount: 0, droppedCount: 0, entryCount: 0, failure: `${base} 第 ${ei + 1} 项同时写了 ${presentKeys.join(' 和 ')}——一个条目只能是其中一种。拆解结果、修改建议、观察要分成数组里的不同条目。` };
     }
+    if (breakdownTaskIds && (!isUpdateEntry(entry) || Object.keys(entry).length !== 1)) {
+      return { newTaskCount: 0, proposalCount: 0, skippedCount: 0, duplicateCount: 0, droppedCount: 0, entryCount: 0,
+        failure: `${base} 第 ${ei + 1} 项不属于本次单条拆细，原文件保留待核对。拆细只接收 updates 建议` };
+    }
 
     // 第二种条目：AI 对已有任务的修改建议。不写 tasks.json，写 proposals.json——
     // AI 不直接改任务，见 model.ts 里 Proposal 的注释。
@@ -415,6 +438,14 @@ function mergeOneFile(file: string): FileResult {
         const u = raw as Record<string, unknown>;
         if (typeof u.id !== 'string' || !u.id.trim()) {
           return { newTaskCount: 0, proposalCount: 0, skippedCount: 0, duplicateCount: 0, droppedCount: 0, entryCount: 0, failure: `${where}缺 id（要改的那条任务的 id）` };
+        }
+        if (reviewTaskIds && !reviewTaskIds.has(u.id)) {
+          return { newTaskCount: 0, proposalCount: 0, skippedCount: 0, duplicateCount: 0, droppedCount: 0, entryCount: 0,
+            failure: `${where}的目标不在本次清单范围内，原文件保留待核对` };
+        }
+        if (breakdownTaskIds && !breakdownTaskIds.has(u.id)) {
+          return { newTaskCount: 0, proposalCount: 0, skippedCount: 0, duplicateCount: 0, droppedCount: 0, entryCount: 0,
+            failure: `${where}的目标不是本次指定拆细的任务，原文件保留待核对` };
         }
         if (typeof u.reason !== 'string' || !u.reason.trim()) {
           return { newTaskCount: 0, proposalCount: 0, skippedCount: 0, duplicateCount: 0, droppedCount: 0, entryCount: 0, failure: `${where}缺 reason——没有理由的建议他没法判断该不该接受` };
@@ -430,8 +461,13 @@ function mergeOneFile(file: string): FileResult {
           return { newTaskCount: 0, proposalCount: 0, skippedCount: 0, duplicateCount: 0, droppedCount: 0, entryCount: 0, failure: `${where}的 patch 不合法：${patchResult.field} ${patchResult.reason}` };
         }
         const patch = patchResult.value;
-        // 任务已经被他删了。丢弃这条建议、记日志，不算校验失败——跟下面
-        // 「inboxId 找不到」同一个处理：都是「他在你跑的时候删了」。
+        if (breakdownTaskIds && (Object.keys(patch).length !== 1 || !Array.isArray(patch.subtasks))) {
+          return { newTaskCount: 0, proposalCount: 0, skippedCount: 0, duplicateCount: 0, droppedCount: 0, entryCount: 0,
+            failure: `${where}只能修改 subtasks，原文件保留待核对` };
+        }
+        // 任务已经被他删了。丢弃这条建议、记日志，不算校验失败——建议失去了
+        // 挂靠对象，没有卡片能渲染它。跟「收件箱原文已变化/已删除」那种整份退回
+        // 不同：那是拆解结果的来源要对账，这里只是他在你跑的时候删了。
         if (!existingIds.has(u.id)) {
           droppedProposals.push(u.id);
           continue;
@@ -453,6 +489,10 @@ function mergeOneFile(file: string): FileResult {
         if (!parsed) {
           return { newTaskCount: 0, proposalCount: 0, skippedCount: 0, duplicateCount: 0, droppedCount: 0, entryCount: 0, failure: `${base} 第 ${ei + 1} 项第 ${ii + 1} 条观察没通过校验：kind 要是 ${INSIGHT_KINDS.join(' / ')} 之一，text 不能是空白，taskIds 要是字符串数组` };
         }
+        if (parsed.taskIds.some((id) => reviewTaskIds && !reviewTaskIds.has(id))) {
+          return { newTaskCount: 0, proposalCount: 0, skippedCount: 0, duplicateCount: 0, droppedCount: 0, entryCount: 0,
+            failure: `${base} 第 ${ei + 1} 项第 ${ii + 1} 条观察引用了本次清单范围外的任务，原文件保留待核对` };
+        }
         const key = insightKey(parsed.kind, parsed.text, parsed.taskIds);
         if (insightKeys.has(key)) continue;   // 一字不差的重复，见 insightKey
         insightKeys.add(key);
@@ -464,15 +504,24 @@ function mergeOneFile(file: string): FileResult {
     if (!isValidEntry(entry)) {
       return { newTaskCount: 0, proposalCount: 0, skippedCount: 0, duplicateCount: 0, droppedCount: 0, entryCount: 0, failure: `${base} 第 ${ei + 1} 项形状不对：要么是 inboxId（字符串）+ tasks（数组），要么是 updates（数组），要么是 insights（数组）` };
     }
+    if (reviewTaskIds) {
+      return { newTaskCount: 0, proposalCount: 0, skippedCount: 0, duplicateCount: 0, droppedCount: 0, entryCount: 0,
+        failure: `${base} 第 ${ei + 1} 项的拆解结果不属于本次清单回顾，原文件保留待核对。回顾只接收建议和观察` };
+    }
 
-    // 这条收件箱记录已经处理过了——同一条被拆了两次，比如终端里的 /expand
-    // 跟网页「立即拆解」前后脚都在跑。整条跳过：一个任务都不入库，inbox.json
-    // 那一条也不碰，不然每重复一次看板上就多一整套重复任务。
-    // 跟下面「inboxId 找不到」是两回事，别合并处理：找不到是「条目被删了，
-    // 活是真的、照样入库」；这里是「条目还在，活已经干过了，不能再干一遍」。
+    if (typeof entry.inboxVersion !== 'string' || !/^[a-f0-9]{64}$/.test(entry.inboxVersion)) {
+      return { newTaskCount: 0, proposalCount: 0, skippedCount: 0, duplicateCount: 0, droppedCount: 0, entryCount: 0,
+        failure: `${base} 第 ${ei + 1} 项（${entry.inboxId}）缺少有效的 inboxVersion，原文件保留待核对。请核对拆解所依据的原文后补交版本，或按当前原文重新拆解` };
+    }
+    // 已完成的交付照常跳过，未处理或已删除的来源必须能核对原文。
     if (processedIds.has(entry.inboxId)) {
       skippedIds.push(entry.inboxId);
       continue;
+    }
+    const source = sources.get(entry.inboxId);
+    if (!source || entry.inboxVersion !== inboxVersion(source)) {
+      return { newTaskCount: 0, proposalCount: 0, skippedCount: 0, duplicateCount: 0, droppedCount: 0, entryCount: 0,
+        failure: `${base} 第 ${ei + 1} 项的收件箱原文已变化或已删除，请对当前原文重新拆解` };
     }
 
     const ids: string[] = [];
@@ -494,18 +543,23 @@ function mergeOneFile(file: string): FileResult {
         return { newTaskCount: 0, proposalCount: 0, skippedCount: 0, duplicateCount: 0, droppedCount: 0, entryCount: 0, failure: `${base} 第 ${ei + 1} 项第 ${ti + 1} 个任务没通过校验：${t.field} ${t.reason}` };
       }
       const task = t.value;
-      // id 撞上已经存在的任务——多半是「tasks.json 写完了、inbox.json 没写完
-      // 就中断，outbox 文件还留着」的重试，也可能是 AI 手滑复用了旧 id。两种
-      // 情况处理一样：不重复入库、不覆盖原任务，但这个 id 照样算这条收件箱
-      // 记录的产出——对应的任务已经在 tasks.json 里，inbox 那半边该完成的事
-      // 还是要完成，不然重试永远卡在「任务有了、inbox 没标」的中间态。
-      if (existingIds.has(task.id)) {
-        duplicateIds.push(task.id);
-        ids.push(task.id);
+      // 投递回执：文件名 + 收件箱 id + 条目下标 + 任务序号 + 原文一起算哈希，随任务
+      // 落盘（见上面 `taskReceipts`）。重扫时它能把「上次已经写成功的这条」认回来，
+      // 而不是当成 id 撞车把整份文件退回去。
+      const receipt = createHash('sha256').update(JSON.stringify([base, entry.inboxId, ei, ti, raw])).digest('hex');
+      const writtenId = taskReceipts.get(receipt);
+      if (writtenId) {
+        duplicateIds.push(writtenId);
+        ids.push(writtenId);
         continue;
       }
+      if (existingIds.has(task.id)) {
+        return { newTaskCount: 0, proposalCount: 0, skippedCount: 0, duplicateCount: 0, droppedCount: 0, entryCount: 0,
+          failure: `${base} 第 ${ei + 1} 项第 ${ti + 1} 个任务的 id「${task.id}」已存在，无法确认归属，请使用新 id` };
+      }
       existingIds.add(task.id);   // 同一个文件里前后两条任务不会互相撞出「重复」
-      newTasks.push(task);
+      const recorded = { ...task, outboxReceipt: `${receipt}:${task.id}` };
+      newTasks.push(recorded);
       ids.push(task.id);
     }
     idsByInbox.set(entry.inboxId, [...(idsByInbox.get(entry.inboxId) ?? []), ...ids]);
@@ -575,14 +629,6 @@ function mergeOneFile(file: string): FileResult {
       insightsWritten = true;
     }
 
-    const knownIds = new Set(inbox.map((x) => x.id));
-    for (const inboxId of idsByInbox.keys()) {
-      if (!knownIds.has(inboxId)) {
-        // 用户在 AI 跑的时候把这条收件箱条目删了。任务已经在上面 writeTasks 里
-        // 入库了——活没有丢，只是找不到来源那一条、标不了 processed 了。
-        console.warn(`[outbox] ${base}：inboxId 找不到，任务已入库但没能标记来源条目：${inboxId}`);
-      }
-    }
     // 只在真有收件箱条目要标记时才写——`idsByInbox` 空的时候（纯 updates 的
     // 回顾产出）这一行会把内容一字不差地重写一遍，代价是：唯一那份
     // inbox.json.bak 被当前内容盖掉，用户的回滚点没了；外加给所有开着的网页
@@ -739,9 +785,10 @@ export function mergeOutbox(bus: Bus): void {
     }
   }
 
-  // 因为 id 撞车被丢弃的任务——之前只进服务窗口的日志，横幅只报「新增 N 个」，
-  // AI 犯错（复用了旧 id）时用户看不出少了东西。三个分支（失败/全无新增/成功）
-  // 都可能碰到，统一补这一句。
+  // 中断重试按回执认领回来的任务——它们不重复入库，但收件箱那半边已经补上了。
+  // 横幅仍提一句，让「这次比预期少几个」有个解释。三个分支（失败/全无新增/
+  // 成功）都可能碰到，统一补这一句。**AI 复用旧 id 那种撞车不在这儿**：认不出
+  // 回执就整份退回，见 `mergeOneFile` 里 `existingIds` 那一支。
   const duplicateNote = duplicateCount > 0 ? `，另有 ${duplicateCount} 个 id 重复被跳过` : '';
   // 定期分析产出的是建议、不是新任务。不单独数它的话，一个只含 updates 的
   // 文件会走进下面 `newTaskCount === 0` 那条分支，横幅说「没有新增任务」——
@@ -811,7 +858,7 @@ export function mergeOutbox(bus: Bus): void {
         // 有内容，但全部命中了「已经处理过」的幂等检查——重复触发拆解。
         ? `${skippedCount} 条收件箱记录都已经处理过，本次没有新增任务（可能是拆解被重复触发了）`
         // 有内容、也真处理了，但没有一条落成新任务——AI 判断都不是任务，
-        // 或者对应的任务因为 id 冲突被跳过（多半是中断后的重试）。
+        // 或者任务都是中断重试按回执认领的（不重复入库）。
         : `AI 跑完了，但没有产出新任务（可能是内容都不算需要拆的任务，或者对应的任务已经存在）${duplicateNote}${droppedNote}${notTaskNote}`;
     emitAgentStatus(bus, { state: 'skipped', message, kind });
     return;

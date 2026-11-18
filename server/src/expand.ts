@@ -1,7 +1,11 @@
 import { type ChildProcess } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { basename } from 'node:path';
 import crossSpawn from 'cross-spawn';
 import type { Bus } from './events.js';
-import { agentCwd, agentDataDir, aiSeesSameData, dataDir, readLastOutboxError, readSettings, takeBoardReport } from './store.js';
+import { agentCwd, agentDataDir, aiSeesSameData, dataDir, readInbox, readLastOutboxError, readSettings, readTasks, takeBoardReport } from './store.js';
+import { registerCliOutbox, removeCliOutboxScope } from './cliScopedOutbox.js';
+import { inboxVersion } from './inboxVersion.js';
 import { configProblem, clockLine, runBoardViaApi, runViaApi, scopeLine, type AgentScope, type Fetcher, type ReviewScope } from './aiApi.js';
 import { activeAi } from './aiEndpoints.js';
 
@@ -381,16 +385,39 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
     // 和上次 outbox 校验失败的提示——CLI 路 AI 之前两样都没有，跨时区跑时 due
     // 只能瞎猜；校验失败后 AI 退出了就再也看不到上次的错，self-correcting 断链。
     // 不改 `PROMPT` 本身，避免触发 agentsMd.guard.test.ts；只追加在它后面。
-    const tail = `${clockLine()}${readLastOutboxError() ?? ''}`;
-    const prompt = `${scope ? `${PROMPT[kind]}${scopeLine(scope)}` : PROMPT[kind]}${tail}`;
-    const invocation = resolveCliInvocation(s, prompt);
-
+    const versions = kind === 'expand' ? readInbox().filter((item) => !item.processed) : [];
+    const revisionLine = versions.length
+      ? `\n本轮仅处理这些收件箱 ID，每项 tasks 必须写与 ID 对应的 inboxVersion：${JSON.stringify(
+        Object.fromEntries(versions.map((item) => [item.id, inboxVersion(item)])),
+      )}`
+      : '';
+    const tail = `${clockLine()}${readLastOutboxError() ?? ''}${revisionLine}`;
+    let scopedFile: string | undefined;
+    let invocation: CliInvocation;
     let proc: ChildProcess;
+    const finishScopedDelivery = () => {
+      if (!scopedFile) return false;
+      if (existsSync(scopedFile)) return true;
+      removeCliOutboxScope(scopedFile);
+      return false;
+    };
     try {
+      if (kind === 'review' && scope && 'listId' in scope) {
+        const taskIds = readTasks().filter((task) => task.listId === scope.listId).map((task) => task.id);
+        scopedFile = registerCliOutbox(dataDir(), kind, taskIds);
+      } else if (kind === 'breakdown' && scope && 'taskId' in scope) {
+        scopedFile = registerCliOutbox(dataDir(), kind, [scope.taskId]);
+      }
+      const delivery = scopedFile
+        ? `\n本轮${kind === 'breakdown' ? '单条拆细' : '指定清单回顾'}的唯一交付路径是 data/${basename(scopedFile)}。按工作流先写该路径加 .tmp，再原子改名。请使用指定文件名，服务会按本轮启动时登记的任务范围校验结果。没有结果时可以不写。`
+        : '';
+      const prompt = `${scope ? `${PROMPT[kind]}${scopeLine(scope)}` : PROMPT[kind]}${tail}${delivery}`;
+      invocation = resolveCliInvocation(s, prompt);
       // stdio: 'inherit'，不是默认的 'pipe'——子进程写满管道缓冲区会被阻塞，
       // 'inherit' 把子进程的输出直接接到这个服务自己的控制台（启动器窗口）上。
       proc = spawnFn(invocation.command, invocation.args, { cwd: agentCwd(), stdio: 'inherit' });
     } catch (e) {
+      finishScopedDelivery();
       const message = `没能启动 AI：${(e as Error).message}——命令行工具路径对不对、登录着没有，都在设置「AI 拆解」那页`;
       emit({ state: 'failed', message });
       return { ok: false, error: message };
@@ -412,6 +439,7 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
     // spawn 本身失败（比如 cli 工具不在 PATH）走 'error' 事件，不是同步抛异常——
     // Node 的 child_process 文档明确这一点，上面 try/catch 只挡得住参数错误那一类。
     proc.on('error', (e: NodeJS.ErrnoException) => {
+      finishScopedDelivery();
       if (settled) return;
       settled = true;
       clearTimeout(timer);
@@ -426,6 +454,7 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
     });
 
     proc.on('exit', (code) => {
+      const deliveryPending = finishScopedDelivery();
       // **我们对所有 CLI 的契约是统一的**：退出码非 0 = 失败；退出码 0 + 没写出
       // 任何 outbox 文件 = skipped（见下面那段「`bus.lastStatus === statusAtStart`」）；
       // 退出码 0 + outbox 出现 = 交给 mergeOutbox 判断、由它 emit。各 CLI 自身可能
@@ -449,7 +478,7 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
         const report = takeBoardReport();
         if (report) emit({ state: 'ok', message: report });
         else emit({ state: 'skipped', message: NOTHING[kind] });
-      } else if (bus?.lastStatus === statusAtStart) {
+      } else if (!deliveryPending && bus?.lastStatus === statusAtStart) {
         // 退出码 0 只代表「AI 进程正常退出」，不代表拆解真的合并成功了——写没写
         // outbox 文件、outbox 校验过没过，是 outbox.ts 的 mergeOutbox 自己另外
         // 广播的一条 agent-status，而且时序上几乎总是先到：outbox 文件一落盘，

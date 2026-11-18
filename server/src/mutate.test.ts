@@ -66,52 +66,21 @@ describe('maybeSpawnNextInstance', () => {
     expect(maybeSpawnNextInstance('done', next, [next], new Date('2026-08-10T10:00:00.000Z'))).toBeNull();
   });
 
-  it('rows 里已经有同 repeat、同标题、同 due、未完成的同款——查重挡住，不再生成第二条', () => {
+  it('同一来源已有下一期时，不再重复生成', () => {
     const next = task({ id: 'a', status: 'done', repeat: DAILY, title: '写周报', due: '2026-08-10T09:00:00.000Z' });
-    const alreadyBorn = task({ id: 'b', status: 'todo', repeat: DAILY, title: '写周报', due: '2026-08-11T09:00:00.000Z' });
+    const alreadyBorn = task({ id: 'b', status: 'todo', repeat: DAILY, repeatOf: 'a', title: '写周报', due: '2026-08-11T09:00:00.000Z' });
     expect(maybeSpawnNextInstance('todo', next, [next, alreadyBorn], new Date('2026-08-10T10:00:00.000Z'))).toBeNull();
   });
 });
 
-// 这份判据本来只长在 maybeSpawnNextInstance 的函数体里（`alreadyBorn` 那一句），
-// 提出来是因为 `POST /api/push` 要用同一份：手机离线完成生成了实例 A、桌面上也
-// 完成过生成了实例 B，A 作为「离线新建」推上来会跟 B 并存。
-//
-// 五个条件各有一条自己的测试，**每一条都能被单独变异出来**（把对应的合取项删掉，
-// 恰好红一条）。少测一条的后果分两个方向，而且下面那个方向更糟：
-//   - 判得太松 → 重复实例照样并存（看板上两张一模一样的卡）；
-//   - 判得太紧 → 手机上真的新建的任务被当成「同款」静默丢弃（数据没了，没人知道）。
 describe('hasTwinInstance：同一条重复任务的下一条实例已经有了', () => {
-  const DUE = '2026-08-23T09:00:00.000Z';
-  const cand = (p: Partial<Task> = {}) => task({ id: 'cand', title: '倒垃圾', due: DUE, repeat: DAILY, ...p });
-  const row = (p: Partial<Task> = {}) => task({ id: 'x', title: '倒垃圾', due: DUE, repeat: DAILY, ...p });
-
-  it('已经有一条同 repeat、同标题、同 due、还没完成的 → true', () => {
-    expect(hasTwinInstance([row()], cand())).toBe(true);
+  const candidate = task({ id: 'phone', repeatOf: 'origin' });
+  it('已生成的下一期已经改期或完成，仍识别为同一份', () => {
+    expect(hasTwinInstance([task({ id: 'desk', status: 'done', repeatOf: 'origin' })], candidate)).toBe(true);
   });
-
-  it('那一条已完成 → false（完成过的不算「已经生成过」，下一条该照常生成）', () => {
-    expect(hasTwinInstance([row({ status: 'done' })], cand())).toBe(false);
-  });
-
-  it('标题不同 → false（手机上真的新建的另一条任务，不许被当成同款静默丢掉）', () => {
-    expect(hasTwinInstance([row({ title: '拖地' })], cand())).toBe(false);
-  });
-
-  it('due 不同 → false（下一个周期是另一条实例，不是同款）', () => {
-    expect(hasTwinInstance([row({ due: '2026-08-24T09:00:00.000Z' })], cand())).toBe(false);
-  });
-
-  it('repeat 为空的普通任务不算同款 → false（手写了一条同名同日的一次性任务，不该挡住重复链条）', () => {
-    expect(hasTwinInstance([row({ repeat: null })], cand())).toBe(false);
-  });
-
-  it('id 相同的那条是它自己，不算同款 → false（否则任何一条重复任务都判自己是同款）', () => {
-    expect(hasTwinInstance([cand()], cand())).toBe(false);
-  });
-
-  it('rows 里混着一堆无关任务也照样命中——只要有一条同款就是 true', () => {
-    expect(hasTwinInstance([task({ id: 'a' }), row(), task({ id: 'b' })], cand())).toBe(true);
+  it('另一条来源、未知来源或任务自身不算同一份', () => {
+    const rows = [task({ id: 'other', repeatOf: 'different' }), task({ id: 'legacy' }), candidate];
+    expect(hasTwinInstance(rows, candidate)).toBe(false);
   });
 });
 

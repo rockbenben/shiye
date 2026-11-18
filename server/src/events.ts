@@ -1,9 +1,9 @@
 import type { WebhookStatus } from './webhookDelivery.js';
-import { watch } from 'node:fs';
+import { statSync, watch } from 'node:fs';
 import { join } from 'node:path';
 import { invalidate, invalidateAll } from './entityStore.js';
 import { mergeOutbox } from './outbox.js';
-import { OUTBOX_RE } from './store.js';
+import { OUTBOX_RE, outboxFiles } from './store.js';
 
 export type Listener = (event: string, data: unknown) => void;
 
@@ -192,6 +192,14 @@ const WATCHED = ['inbox', 'tasks', 'proposals', 'lists', 'folders', 'insights', 
  * 各写一个文件，合并应该等两个都落盘静默之后一次性扫描处理，不是谁先写完就先触发
  * 一次只顾得上自己那个文件的合并。
  *
+ * `OUTBOX_POLL=1` 时另有一套一秒一次的轮询兜底（`pollOutbox` 参数，Docker 部署用）：
+ * Docker Desktop 的 bind mount 可能只同步文件、不转发宿主机的 rename 事件，`watch`
+ * 就永远等不到 outbox 文件出现。轮询只扫顶层 outbox（`outboxFiles()`），按
+ * ino/mtime/ctime/size 判断有没有新增或改过；开着轮询时上面那条 `OUTBOX_RE` 分支
+ * 不再触发合并（两套同时跑会对着同一份文件各合并一次），合并之后由轮询补发
+ * inbox/tasks/proposals/insights 的 `data-changed`——共享挂载同样可能漏掉服务自己
+ * 写入的通知。
+ *
  * `settings.json` 不在 `WATCHED` 里，也不会另外单独认——它已经搬到设备本地的
  * `device.json`（Task 5），根本不在这个函数监听的 `dir` 底下，这个监听器永远
  * 看不到它的变化，也不用看：`data-changed{file:'settings'}` 现在由
@@ -202,7 +210,7 @@ const WATCHED = ['inbox', 'tasks', 'proposals', 'lists', 'folders', 'insights', 
  * 不做「这次是不是我自己写的」的自我抑制：server 写完文件前端多拉一次数据无害，
  * 而维护那个状态要在每个写入点埋标记，是真会腐坏的复杂度。
  */
-export function watchData(bus: Bus, dir: string, debounceMs = 200): () => void {
+export function watchData(bus: Bus, dir: string, debounceMs = 200, pollOutbox = false): () => void {
   const timers = new Map<string, NodeJS.Timeout>();
 
   const schedule = (key: string, run: () => void) => {
@@ -222,6 +230,37 @@ export function watchData(bus: Bus, dir: string, debounceMs = 200): () => void {
     }, debounceMs));
   };
 
+  // Docker Desktop 的 bind mount 可能只同步文件，不转发宿主机的 rename 事件。
+  // 只扫描顶层 outbox。记住校验失败的文件版本，等它被改好再试。
+  const versions = () => {
+    const files = new Map<string, string>();
+    for (const file of outboxFiles()) {
+      const stat = statSync(file, { bigint: true, throwIfNoEntry: false });
+      if (stat) files.set(file, `${stat.ino}/${stat.mtimeNs}/${stat.ctimeNs}/${stat.size}`);
+    }
+    return files;
+  };
+  let poll: NodeJS.Timeout | undefined;
+  if (pollOutbox) {
+    let previous = versions(); // 已存在的文件由启动时的 mergeOutbox 处理
+    poll = setInterval(() => {
+      try {
+        const current = versions();
+        const changed = [...current].some(([file, version]) => previous.get(file) !== version);
+        if (changed) {
+          mergeOutbox(bus);
+          // 共享挂载也可能漏掉服务自己的写入通知，显式刷新合并涉及的表。
+          for (const table of ['inbox', 'tasks', 'proposals', 'insights']) {
+            bus.emit('data-changed', { file: table });
+          }
+        }
+        previous = current;
+      } catch (e) {
+        console.warn('[outbox] 扫描共享目录失败：', (e as Error).message);
+      }
+    }, 1000);
+  }
+
   const watcher = watch(dir, { recursive: true }, (_type, filename) => {
     if (!filename) return;
     const raw = filename.toString();
@@ -231,7 +270,7 @@ export function watchData(bus: Bus, dir: string, debounceMs = 200): () => void {
       // 合并本身会去写 tasks.json / inbox.json，那两个写入会各自再触发一轮这个
       // 监听器，data-changed 是在那一轮里发出去的——前端因此照样会刷新，
       // 不需要在这里另外处理。
-      schedule('outbox', () => mergeOutbox(bus));
+      if (!pollOutbox) schedule('outbox', () => mergeOutbox(bus));
       return;
     }
 
@@ -260,6 +299,7 @@ export function watchData(bus: Bus, dir: string, debounceMs = 200): () => void {
   });
 
   return () => {
+    clearInterval(poll);
     watcher.close();
     for (const t of timers.values()) clearTimeout(t);
     timers.clear();

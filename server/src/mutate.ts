@@ -431,30 +431,11 @@ export function patchMany(
   return { rows, born, touched };
 }
 
-/**
- * `rows` 里有没有一条跟 `candidate` 是同一次生成的下一条实例：同 `repeat`（非空）、
- * 同标题、同 due、还没完成，而且不是 `candidate` 自己。
- *
- * **两个调用方，必须共用同一份判据**（各写一份的话改一头另一头会静默分叉）：
- * - 上面的 `maybeSpawnNextInstance`——「取消完成再完成一次」（done → todo → done）
- *   不该生成第二条，详见它自己的注释；
- * - `POST /api/push`（Task 6）——手机离线完成生成了实例 A、桌面上也完成过生成了
- *   实例 B。A 没有基准（离线新建）、服务端也没有它的 id，照规矩会被直接创建，
- *   于是 A 和 B 并存：两张标题、due 都一样的卡，而用户只完成过一次。
- *
- * 五个条件每一条都担着事，放宽和收紧的坏法方向不同：判太松，重复实例照样并存
- * （看板上多一张一模一样的卡）；判太紧，本该独立存在的那一条会被当成「同款」。
- * `mutate.test.ts` 里五条各有一条自己的测试。
- *
- * **判太紧的代价两层不一样，这儿不下结论**：上面那层是「这一次没生成下一条」，
- * 用户再碰一下那条任务就有了；推送那层是「手机上真新建的那条进不了服务端」，重得多。
- * 两层各自怎么处理这个 `true`（以及为什么刻意不一致、别顺手改成一致），写在
- * `app.ts` 的 `applyTasksPush` 里那段——改这份判据之前先读那段。
- */
+/** 正常完成和离线回推都用上一条实例识别重复生成。 */
 export const hasTwinInstance = (rows: Task[], candidate: Task): boolean =>
-  rows.some((x) =>
-    x.id !== candidate.id && x.repeat && x.title === candidate.title
-    && x.due === candidate.due && x.status !== 'done');
+  Boolean(candidate.repeatOf) && rows.some((task) =>
+    task.id !== candidate.id && task.repeatOf === candidate.repeatOf);
+
 
 /**
  * 任务被删（软删除）之后，收件箱的 `taskIds` 和提议的 `taskId` 里指向它们的引用要
@@ -700,6 +681,21 @@ export function checkParentLink(tasks: Task[], id: string, parentId: string | nu
   const after = depthOf(tasks, parentId) + subtreeHeight(tasks, id);
   if (after > MAX_TASK_DEPTH) {
     return `挂上去就有 ${after} 层了，多级任务最多 ${MAX_TASK_DEPTH} 层——先把它下面那几层拆浅一点`;
+  }
+  return null;
+}
+
+export function checkParentPatches(tasks: Task[], patches: Map<string, Partial<Task>>): string | null {
+  if (![...patches.values()].some((patch) => 'parentId' in patch)) return null;
+  const prospective = tasks.map((task) => {
+    const patch = patches.get(task.id);
+    return patch && 'parentId' in patch ? { ...task, parentId: patch.parentId ?? null } : task;
+  });
+  for (const [id, patch] of patches) {
+    if ('parentId' in patch) {
+      const problem = checkParentLink(prospective, id, patch.parentId ?? null);
+      if (problem) return problem;
+    }
   }
   return null;
 }

@@ -15,7 +15,8 @@
 // **只写自己 cwd 里的东西**：服务把子进程的 cwd 设成 `AGENT_CWD`，那份 `data/`
 // 必须跟服务读的是同一个目录（`aiSeesSameData` 那道守卫在起进程之前就拦，
 // 两边不是同一处时压根轮不到这份脚本跑）。
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 
 const DATA = join(process.cwd(), 'data');
@@ -67,6 +68,7 @@ if (/workflows\/expand\.md/.test(prompt)) {
   const outbox = first
     ? [{
         inboxId: first.id,
+        inboxVersion: createHash('sha256').update(JSON.stringify([first.createdAt, first.text])).digest('hex'),
         tasks: [{
           id: `stub-${stamp}`,
           title: '假 AI 拆出来的一条（打磨稿用）',
@@ -107,24 +109,32 @@ if (/workflows\/expand\.md/.test(prompt)) {
   process.exit(0);
 }
 
-// 回顾/拆细：产一条观察，够绿色横幅有一次真的合并结果。
-if (/workflows\/review\.md|workflows\/breakdown\.md/.test(prompt)) {
+if (/workflows\/breakdown\.md/.test(prompt)) {
+  const name = prompt.match(/唯一交付路径是 data\/(outbox-cli-breakdown-[a-f0-9-]{36}\.json)/)?.[1];
+  const id = prompt.match(/」（id 为 (.+?)）这一条，/)?.[1];
+  const task = readTasks().find((t) => t.id === id);
+  if (!name || !task) process.exit(0);
+  const file = join(DATA, name);
+  const update = {
+    id: task.id,
+    patch: { subtasks: [...task.subtasks, { text: '假 AI 补的一步（打磨稿用）', done: false }] },
+    reason: '打磨稿要量「拆细跑完」那一面：这一步只让合并有一次真的产物。',
+  };
+  writeFileSync(`${file}.tmp`, JSON.stringify([{ updates: [update] }], null, 2));
+  renameSync(`${file}.tmp`, file);
+  process.exit(0);
+}
+
+// 回顾产一条观察，够绿色横幅有一次真的合并结果。
+if (/workflows\/review\.md/.test(prompt)) {
   const tasks = readTasks().slice(0, 2);
-  const entry = /breakdown/.test(prompt)
-    ? {
-        updates: tasks.map((t) => ({
-          id: t.id,
-          patch: { subtasks: [{ text: '假 AI 补的一步（打磨稿用）', done: false }] },
-          reason: '打磨稿要量「拆细跑完」那一面：这一步只让合并有一次真的产物。',
-        })),
-      }
-    : {
-        insights: [{
-          kind: 'pattern',
-          text: '假 AI 的观察：这几条都没写提醒时间，到点不会响（打磨稿用）。',
-          taskIds: tasks.map((t) => t.id),
-        }],
-      };
+  const entry = {
+    insights: [{
+      kind: 'pattern',
+      text: '假 AI 的观察：这几条都没写提醒时间，到点不会响（打磨稿用）。',
+      taskIds: tasks.map((t) => t.id),
+    }],
+  };
   writeFileSync(join(DATA, `outbox-stub-${stamp}.json`), JSON.stringify([entry], null, 2));
   process.exit(0);
 }

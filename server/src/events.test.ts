@@ -1,8 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { existsSync, mkdtempSync, realpathSync, rmSync, watch, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, realpathSync, renameSync, rmSync, watch, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Bus, watchData } from './events.js';
+import { inboxVersion } from './inboxVersion.js';
 import { createApp } from './app.js';
 import { ensureDataFiles, newTask, paths, readTasks, writeInbox } from './store.js';
 
@@ -307,8 +308,38 @@ describe('watchData', () => {
     expect(readTasks().find((t) => t.id === original.id)?.title).toBe('监听器挂了之后改的标题');
   });
 
+  it('共享目录轮询跳过临时文件和未改动的坏文件，原子替换后重新合并', () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const bus = new Bus();
+      const statuses: unknown[] = [];
+      const changed: unknown[] = [];
+      bus.subscribe((event, data) => { if (event === 'agent-status') statuses.push(data); });
+      bus.subscribe((event, data) => { if (event === 'data-changed') changed.push(data); });
+      stop = watchData(bus, dir, 200, true);
+      const file = join(dir, 'outbox-host.json');
+      writeFileSync(file + '.tmp', '{');
+      vi.advanceTimersByTime(1000);
+      expect(statuses).toHaveLength(0);
+      renameSync(file + '.tmp', file);
+      vi.advanceTimersByTime(3000);
+      expect(statuses).toEqual([expect.objectContaining({ state: 'failed' })]);
+      writeFileSync(file + '.tmp', '[]');
+      renameSync(file + '.tmp', file);
+      vi.advanceTimersByTime(1000);
+      expect(existsSync(file)).toBe(false);
+      expect(statuses).toHaveLength(2);
+      expect(changed).toContainEqual({ file: 'tasks' });
+    } finally {
+      stop?.();
+      stop = undefined;
+      vi.useRealTimers();
+    }
+  });
+
   it('outbox-*.json 出现不走 data-changed，走合并——合并完成后才看到 tasks 那一轮 data-changed', async () => {
-    writeInbox([{ id: 'inbox-1', text: 'x', createdAt: '2026-08-01T00:00:00.000Z', processed: false, taskIds: [] }]);
+    const source = { id: 'inbox-1', text: 'x', createdAt: '2026-08-01T00:00:00.000Z', processed: false, taskIds: [] };
+    writeInbox([source]);
     const bus = new Bus();
     const changed: unknown[] = [];
     const agentStatus: unknown[] = [];
@@ -319,7 +350,7 @@ describe('watchData', () => {
     stop = watchData(bus, dir, 50);
 
     const task = newTask({ id: 'new-task', title: '合并出来的任务' });
-    writeFileSync(join(dir, 'outbox-abc123.json'), JSON.stringify([{ inboxId: 'inbox-1', tasks: [task] }]), 'utf8');
+    writeFileSync(join(dir, 'outbox-abc123.json'), JSON.stringify([{ inboxId: source.id, inboxVersion: inboxVersion(source), tasks: [task] }]), 'utf8');
 
     await vi.waitFor(() => expect(agentStatus).toContainEqual({ state: 'ok', message: '拆解完成，新增 1 个任务' }), { timeout: 3000 });
 
@@ -372,17 +403,18 @@ describe('watchData', () => {
   });
 
   it('两个 outbox-*.json 前后脚写入，共用一次去抖，一次合并里都处理到', async () => {
-    writeInbox([
+    const [first, second] = [
       { id: 'inbox-1', text: 'x', createdAt: '2026-08-01T00:00:00.000Z', processed: false, taskIds: [] },
       { id: 'inbox-2', text: 'y', createdAt: '2026-08-01T00:00:00.000Z', processed: false, taskIds: [] },
-    ]);
+    ];
+    writeInbox([first, second]);
     const bus = new Bus();
     const agentStatus: unknown[] = [];
     bus.subscribe((e, d) => { if (e === 'agent-status') agentStatus.push(d); });
     stop = watchData(bus, dir, 100);
 
-    writeFileSync(join(dir, 'outbox-1.json'), JSON.stringify([{ inboxId: 'inbox-1', tasks: [newTask({ id: 't1', title: '任务一' })] }]), 'utf8');
-    writeFileSync(join(dir, 'outbox-2.json'), JSON.stringify([{ inboxId: 'inbox-2', tasks: [newTask({ id: 't2', title: '任务二' })] }]), 'utf8');
+    writeFileSync(join(dir, 'outbox-1.json'), JSON.stringify([{ inboxId: first.id, inboxVersion: inboxVersion(first), tasks: [newTask({ id: 't1', title: '任务一' })] }]), 'utf8');
+    writeFileSync(join(dir, 'outbox-2.json'), JSON.stringify([{ inboxId: second.id, inboxVersion: inboxVersion(second), tasks: [newTask({ id: 't2', title: '任务二' })] }]), 'utf8');
 
     await vi.waitFor(() => expect(readTasks().map((t) => t.title).sort()).toEqual(['任务一', '任务二']), { timeout: 3000 });
     expect(existsSync(join(dir, 'outbox-1.json'))).toBe(false);

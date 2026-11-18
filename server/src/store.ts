@@ -305,11 +305,12 @@ export const deviceConfigPath = (): string =>
  * `withLegacyAi()` 只**读**那三格、不删那三格。于是 `{ ...DEFAULT_SETTINGS, ...raw }`
  * 这一行展开会把 `aiKey` 一起带进返回的对象——而打码只发生在 `aiEndpoints[*].key`
  * 那一层（`app.ts` 的 `maskAiEndpoints`）。结果：**老机器（升级了但还没保存过一次
- * 设置）`GET /api/settings` 会把明文密钥原样发出去**，导出的备份里也带着同一把
+ * 设置）`GET /api/settings` 曾把明文密钥原样发出去**，导出的备份里也带着同一把
  * 密钥出现两次。
  *
- * 这条路不是理论上的：这个服务能绑到局域网上（`lanBind.ts`），同一个 Wi-Fi 里的
- * 任何设备都能 GET 它。实测（2026-10-21）：老形状的 device.json 一放进去，
+ * 这条路不是理论上的：这个服务能绑到局域网上（`lanBind.ts`），当时同一个 Wi-Fi
+ * 里的任何设备都能 GET 它（现在是 `access.ts` 的配对/管理员门控）。实测
+ * （2026-10-21）：老形状的 device.json 一放进去，
  * 响应里就是 `"aiKey":"sk-LEGACY-SECRET-0001"` 明文。
  *
  * 所以这里**读完就把那三格摘掉**：它们已经被派生成记录了，留着只会多一条漏出
@@ -318,7 +319,11 @@ export const deviceConfigPath = (): string =>
 export const readSettings = (): Settings => {
   const raw = readJson<Record<string, unknown>>(deviceConfigPath(), {});
   const { aiBaseUrl: _b, aiKey: _k, aiModel: _m, ...rest } = raw;
-  return withLegacyAi({ ...DEFAULT_SETTINGS, ...rest } as Settings, raw);
+  // Docker 部署默认关自动拆解（镜像里设 `AUTO_EXPAND_DEFAULT=0`）：容器里没人看着，
+  // 一启动就自己 spawn AI 会把订阅额度烧在没人等的结果上。只认字面量 `'0'`，别的值
+  // 一律按 `DEFAULT_SETTINGS.autoExpand`（开）——跟 `LAN` 只认 `'1'` 同一种写法。
+  const autoExpand = process.env.AUTO_EXPAND_DEFAULT === '0' ? false : DEFAULT_SETTINGS.autoExpand;
+  return withLegacyAi({ ...DEFAULT_SETTINGS, autoExpand, ...rest } as Settings, raw);
 };
 export const writeSettings = (v: Settings): void => writeAtomic(deviceConfigPath(), v);
 
@@ -333,8 +338,15 @@ export function writeImportBackup(json: string): string {
   const d = new Date();
   const pad = (n: number) => String(n).padStart(2, '0');
   const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
-  const name = `import-backup-${stamp}.json`;
-  writeFileSync(join(dir, name), json);
+  const preferred = `import-backup-${stamp}.json`;
+  let name = preferred;
+  try {
+    writeFileSync(join(dir, name), json, { flag: 'wx', mode: 0o600 });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    name = `import-backup-${stamp}-${randomUUID()}.json`;
+    writeFileSync(join(dir, name), json, { flag: 'wx', mode: 0o600 });
+  }
   return name;
 }
 

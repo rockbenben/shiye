@@ -33,40 +33,9 @@ describe('logLanWarningIfNeeded', () => {
     expect(log).not.toHaveBeenCalled();
   });
 
-  it('提示原文说清三件事：同一个 Wi-Fi 下任何设备都能读写、没有认证、别在公共 Wi-Fi 上开', () => {
-    expect(LAN_WARNING).toMatch(/Wi-Fi/);
-    expect(LAN_WARNING).toMatch(/读写/);
-    expect(LAN_WARNING).toMatch(/没有任何认证/);
-    expect(LAN_WARNING).toMatch(/公共 Wi-Fi/);
-  });
-
-  /**
-   * `/api/settings/export` 掀开了明文 AI 密钥（换机备份的拍板），局域网里
-   * 任何设备都能白拿——这句警告必须点名它，否则用户是拿着一句不完整的话
-   * 在决定要不要开 LAN=1。
-   */
-  it('点名「导出数据会掀开明文 AI 密钥」这条局域网后果', () => {
-    expect(LAN_WARNING).toMatch(/\/api\/settings\/export/);
-    expect(LAN_WARNING).toMatch(/密钥/);
-  });
-
-  it('提示原文还说清另外两件事：能烧订阅额度、webhook 改掉之后关 LAN 也收不回来（final-review.md I1/I2）', () => {
-    expect(LAN_WARNING).toMatch(/订阅额度/);
-    expect(LAN_WARNING).toMatch(/webhook/);
-    expect(LAN_WARNING).toMatch(/不会自己恢复/);
-  });
-
-  /**
-   * **AI 接口地址是第二条「改了就一直漏」的字段**，跟 webhook 同一个形状，而且
-   * 漏得更多：webhook 每次只发一条任务的原文，接口地址一改，**每次拆解都会把
-   * 整个收件箱原文加全部任务**当提示词发过去（`aiApi.ts` 的 buildMessages）。
-   *
-   * 密钥那一格反过来是安全的——`GET /api/settings` 只回打码后的形状，读不走；
-   * 但**写**得进去，而写进去的人真正想改的多半是地址那一格。
-   */
-  it('提示原文说清 AI 接口地址被改掉的后果（这一格是后加的，漏了等于新开了一条外泄路径）', () => {
-    expect(LAN_WARNING).toMatch(/AI 接口地址/);
-    expect(LAN_WARNING).toMatch(/收件箱原文和全部任务/);
+  it('提示区分设备配对和管理权限', () => {
+    expect(LAN_WARNING).toContain('配对凭据');
+    expect(LAN_WARNING).toContain('管理员权限');
   });
 
   /**

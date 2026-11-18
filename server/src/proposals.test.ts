@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { mergeOutbox } from './outbox.js';
 import { createApp } from './app.js';
 import { Bus } from './events.js';
+import { inboxVersion } from './inboxVersion.js';
 import * as store from './store.js';
 import {
   dataDir, ensureDataFiles, newTask, paths, readProposals, readTasks,
@@ -74,8 +75,10 @@ describe('outbox 的 updates 条目', () => {
 
   it('跟 tasks 条目可以混在同一个文件里', () => {
     const t = seedTask();
+    const source = { id: 'mixed-inbox', text: '新任务', createdAt: '2026-08-01T00:00:00.000Z', processed: false, taskIds: [] };
+    store.writeInbox([source]);
     writeOutbox([
-      { inboxId: 'nope', tasks: [{ title: '新任务' }] },
+      { inboxId: source.id, inboxVersion: inboxVersion(source), tasks: [{ title: '新任务' }] },
       { updates: [{ id: t.id, patch: { notes: '补一句' }, reason: '原文有提到' }] },
     ]);
 

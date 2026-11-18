@@ -17,8 +17,8 @@ const MAX_BREAK_MINUTES = 60;
  * 但挡的方式选夹紧不选拒绝：这是本地单人小工具的设置页，用户在数字输入框里
  * 手滑打出 5 或者 99999，体验应该是「自动帮你收回到能用的范围」，不是弹一个
  * 400 让他猜错在哪、还要重填一遍其它字段。真正需要硬拒绝的是「不可信来源写坏
- * 数据」，而这条路由本来就只有本机用户自己在用（服务钉死 127.0.0.1，见
- * index.ts C1 的注释）。
+ * 数据」，而这条路由要管理员凭据才进得来（本机回环，或者 `access.ts` 的
+ * `adminPaths`/PUT 判定放行的管理员 token），能进来的本来就是他信任的人。
  */
 function clampAutoExpandDelaySec(v: unknown): number {
   if (typeof v !== 'number' || !Number.isFinite(v)) return DEFAULT_SETTINGS.autoExpandDelaySec;

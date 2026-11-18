@@ -31,6 +31,17 @@ describe('数据目录', () => {
     expect(dataDir()).toBe(dir);
   });
 
+  it('容器首次启动时可关闭自动拆解，之后以用户保存的设置为准', () => {
+    vi.stubEnv('AUTO_EXPAND_DEFAULT', '0');
+    try {
+      expect(readSettings().autoExpand).toBe(false);
+      writeSettings({ ...readSettings(), autoExpand: true });
+      expect(readSettings().autoExpand).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('ensureDataFiles 铺出空目录，不覆盖已有内容', () => {
     ensureDataFiles();
     expect(readTasks()).toEqual([]);

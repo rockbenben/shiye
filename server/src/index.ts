@@ -1,4 +1,5 @@
 import { serve } from '@hono/node-server';
+import { getConnInfo } from '@hono/node-server/conninfo';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { exec } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -10,10 +11,12 @@ import { Bus, watchData } from './events.js';
 import { renameIntoPlace } from './entityStore.js';
 import { toIcs } from './ics.js';
 import { logLanWarningIfNeeded, resolveBindHost } from './lanBind.js';
+import { registerLauncher } from './launcherControl.js';
+import { loadInstanceId } from './instanceId.js';
 import { mergeOutbox } from './outbox.js';
 import { fireDailySummary, fireReminders } from './reminder.js';
 import { rollOverDailyTasks } from './rollover.js';
-import { dataDir, ensureDataFiles, readCountdowns, readInbox, readProposals, readSettings, readTasks } from './store.js';
+import { dataDir, deviceConfigPath, ensureDataFiles, readCountdowns, readInbox, readProposals, readSettings, readTasks } from './store.js';
 
 /**
  * 办事师爷.ics：只读日历导出，落在 `dataDir()` 根下，**不是**实体目录之一——
@@ -99,7 +102,12 @@ readSettings();
 readProposals();
 
 const bus = new Bus();
-const app = createApp(bus);
+const app = createApp(bus, undefined, undefined, {
+  remoteAddress: (c) => getConnInfo(c).remote.address,
+  deviceToken: process.env.SHIYE_DEVICE_TOKEN,
+  adminToken: process.env.SHIYE_ADMIN_TOKEN,
+  instanceId: loadInstanceId(`${deviceConfigPath()}.instance`),
+});
 
 /**
  * **打磨稿只在夹具服务里端出去。** `tools/design-preview/` 是那三张表
@@ -189,10 +197,10 @@ async function alreadyOurs(): Promise<boolean> {
 // serve() 是异步 listen，EADDRINUSE 以 'error' 事件到达、不会同步抛出——
 // 包 try/catch 抓不到，进程会以未捕获异常收场。必须挂在返回的 server 上。
 //
-// hostname 默认钉死 127.0.0.1：不传的话 Node 会绑 `::`（所有网卡），同一个 Wi-Fi 上
-// 任何人访问 `http://<这台机器的局域网 IP>:30035` 都能读到收件箱原文、删任务、
-// 把 webhookUrl 改成他自己的地址（此后每条提醒都会把任务原文 POST 给他）。
-// 这里没有登录也没有 host 校验，默认的防线就是不监听局域网。
+// hostname 默认钉死 127.0.0.1：不传的话 Node 会绑 `::`（所有网卡），`data/` 就直接
+// 暴露到局域网。默认值这一道防线不靠「有没有认证」成立——认证是 `access.ts` 后来
+// 加的（配对凭据；改设置、导入导出那几条还要管理员凭据，不认凭据一律 401/403），
+// 默认仍然是不监听局域网：能让手机连上的是 `LAN=1` 这个显式动作，不是「本来就在听」。
 //
 // LAN=1 显式打开这条口子——手机要连桌面的服务就得走局域网，这是这个项目第一次
 // 让 data/ 暴露到本机之外。`resolveBindHost`/`logLanWarningIfNeeded` 抽进
@@ -227,7 +235,7 @@ const server = serve({ fetch: app.fetch, port, hostname }, () => {
   console.log(`数据在 ${dataDir()}，AI 只写 outbox-*.json，服务负责合并进 tasks/inbox 并刷新网页`);
   logLanWarningIfNeeded(hostname);
 
-  watchData(bus, dataDir());
+  const stopWatching = watchData(bus, dataDir(), 200, process.env.OUTBOX_POLL === '1');
 
   // 补一次启动时的合并：outbox-*.json 完全可能是上次服务没开着的时候 AI 留下的——
   // 文件监听器只对「之后」的变化起反应，看不到它启动前就已经在那儿的文件。
@@ -258,7 +266,7 @@ const server = serve({ fetch: app.fetch, port, hostname }, () => {
   // 而且没有任何信号。这里是兜底，不是主路径：内容没变（见 writeIcsFile 的比较）
   // 就是一次内存里的 toIcs + 一次字符串比较，零额外写盘。
   const everyMs = Number(process.env.REMIND_INTERVAL_MS) || 30_000;
-  setInterval(() => {
+  const reminders = setInterval(() => {
     // 顺延排在提醒**前面**：挪完之后提醒才落在新的一天上，判「到点没」用的
     // 才是挪过之后的位置。反过来先判提醒的话，昨天那一条会被当成「到点」
     // 先盖了章（`CATCH_UP_MS` 之外只盖章不响），挪过去之后今天的这一次
@@ -271,6 +279,21 @@ const server = serve({ fetch: app.fetch, port, hostname }, () => {
     void fireDailySummary(bus).catch((e: Error) => console.warn('[每日概览] 这一轮出错：', e.message));
     writeIcsFile();
   }, everyMs);
+
+  // 由启动脚本（`启动.cmd` / `启动.sh` / `启动.command`）拉起时才注册停止控制口：
+  // `registerLauncher` 绑 127.0.0.1 的随机端口、生成一次性 token 写进
+  // `.launcher.json`（0600），停止脚本 `scripts/stop-service.mjs` 拿着这个文件调
+  // `stopLauncher`，token 对上了才真的退出——不必开一条「谁都能让服务停下」的路。
+  // 手动起的实例没有这个文件，停止脚本只会提示「无法确认本仓库启动的服务」，
+  // 让人回服务窗口按 Ctrl+C。
+  if (process.env.SHIYE_SOURCE_LAUNCH === '1') {
+    registerLauncher(join(here, '.launcher.json'), () => {
+      stopWatching();
+      clearInterval(reminders);
+      server.close(() => process.exit(0));
+      setTimeout(() => process.exit(0), 2000).unref();
+    });
+  }
 
   if (!process.env.NO_OPEN) {
     const cmd = process.platform === 'win32' ? 'start ""' : process.platform === 'darwin' ? 'open' : 'xdg-open';

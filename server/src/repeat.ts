@@ -522,6 +522,7 @@ export function nextInstance(done: Task, at: Date): Task | null {
     // 是 ">=24.0.0"，所以对这个项目没有实际影响。import 'node:crypto' 会让
     // 这个模块没法被 web 那边引用。
     id: globalThis.crypto.randomUUID(),
+    repeatOf: done.id,
     // 原来没有 due 的，不该因为重复了一次就凭空长出一个截止日期
     due: done.due ? next.toISOString() : null,
     // 开始时间跟提醒一样**整体平移同样的量**。不平移的话（`...done` 原样带

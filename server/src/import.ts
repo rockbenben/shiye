@@ -188,10 +188,18 @@ export const defaultDeps = (): ApplyDeps => ({
   writeBackup: writeImportBackup,
 });
 
+/** 「导出数据」的快照：八张表 + settings，形状跟 `applyImport` 接受的一致（导出/导入对账用）。 */
+export function readBackupSnapshot(deps: ApplyDeps = defaultDeps()): Record<DataTableKey, AnyRow[]> & { settings: Settings } {
+  const tables = Object.fromEntries(IMPORT_KEYS.map((key) => [key, deps.readTable(key)])) as Record<DataTableKey, AnyRow[]>;
+  return { ...tables, settings: deps.readSettings() };
+}
+
 /**
  * 先拍快照 → 快照落盘 → 逐表整表替换。中途任何一张表写失败，把**已动过的**
- * 逐张按快照写回（settings 同），然后把错误抛给路由层——横幅措辞是「导入失败、
- * 已回滚到导入前状态」（跟「校验不过、未触碰任何数据」是两种话，别混）。
+ * 逐张按快照写回（settings 同；倒序回滚），然后把错误抛给路由层——横幅措辞是
+ * 「导入失败、已回滚到导入前状态」（跟「校验不过、未触碰任何数据」是两种话，别混）。
+ * 回滚本身也可能失败（磁盘满、文件锁），没恢复的那几张由 `rollbackFailures`
+ * 带回路由层、点名报出来，不能假装全部恢复了。
  *
  * 落盘的快照就是「导出数据」的同形状文件：**带错了备份来、导成功了，恢复办法
  * 是把这份再导回去**，不做撤销 UI。
@@ -201,14 +209,8 @@ export const defaultDeps = (): ApplyDeps => ({
 export function applyImport(payload: ImportPayload, deps: ApplyDeps = defaultDeps()): {
   counts: Record<DataTableKey, number>; backupFile: string;
 } {
-  const snapshot = {} as Record<DataTableKey, AnyRow[]> & { settings: Settings };
-  for (const k of IMPORT_KEYS) snapshot[k] = deps.readTable(k);
-  snapshot.settings = deps.readSettings();
-
-  const backupJson = JSON.stringify(
-    Object.fromEntries([...IMPORT_KEYS.map((k) => [k, snapshot[k]]), ['settings', snapshot.settings]]),
-    null, 2,
-  );
+  const snapshot = readBackupSnapshot(deps);
+  const backupJson = JSON.stringify(snapshot, null, 2);
   let backupFile: string;
   try {
     backupFile = deps.writeBackup(backupJson);
@@ -219,6 +221,7 @@ export function applyImport(payload: ImportPayload, deps: ApplyDeps = defaultDep
   }
 
   const touched: DataTableKey[] = [];
+  let settingsTouched = false;
   try {
     for (const k of IMPORT_KEYS) {
       // 先记账后动手：真实的 writeTable（syncAll）可能在表内逐文件写到一半时
@@ -227,11 +230,17 @@ export function applyImport(payload: ImportPayload, deps: ApplyDeps = defaultDep
       touched.push(k);
       deps.writeTable(k, payload[k] as AnyRow[]);
     }
+    settingsTouched = true;
     deps.writeSettings(payload.settings as unknown as Settings);
   } catch (e) {
-    for (const k of touched) deps.writeTable(k, snapshot[k]);
-    deps.writeSettings(snapshot.settings);
-    throw e;
+    const rollbackFailures: string[] = [];
+    for (const k of touched.reverse()) {
+      try { deps.writeTable(k, snapshot[k]); } catch { rollbackFailures.push(k); }
+    }
+    if (settingsTouched) {
+      try { deps.writeSettings(snapshot.settings); } catch { rollbackFailures.push('settings'); }
+    }
+    throw Object.assign(new Error((e as Error).message), { backupFile, rollbackFailures });
   }
   return {
     counts: Object.fromEntries(IMPORT_KEYS.map((k) => [k, (payload[k] as AnyRow[]).length])) as Record<DataTableKey, number>,

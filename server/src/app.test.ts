@@ -872,7 +872,17 @@ describe('PATCH /api/tasks 与 DELETE /api/tasks：多选之后一起改/删，�
     }
   });
 
-  it('同一批里两条同标题同 due 的重复任务一起标完成——只生成一条下一条，不是两条（查重要把本轮已经生成的候选也算进去）', async () => {
+  it('批量互相挂接父任务会整批拒绝', async () => {
+    const a = await J(await post('/api/tasks', { title: '父任务 A' })) as Task;
+    const b = await J(await post('/api/tasks', { title: '父任务 B' })) as Task;
+    const res = await patch('/api/tasks', {
+      patches: [{ id: a.id, patch: { parentId: b.id } }, { id: b.id, patch: { parentId: a.id } }],
+    });
+    expect(res.status).toBe(400);
+    expect(readTasks().every((task) => task.parentId === null)).toBe(true);
+  });
+
+  it('同一批完成两条同名的独立任务，各自生成下一条', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-08-14T10:00:00.000Z'));
     try {
@@ -885,8 +895,8 @@ describe('PATCH /api/tasks 与 DELETE /api/tasks：多选之后一起改/删，�
       expect(await res.json()).toEqual({ updated: 2 });
 
       const after = readTasks();
-      expect(after).toHaveLength(3);   // t1 + t2（都完成了）+ 一条下一条，不是两条
-      expect(after.filter((t) => t.status === 'todo')).toHaveLength(1);
+      expect(after).toHaveLength(4);
+      expect(new Set(after.filter((t) => t.status === 'todo').map((t) => t.repeatOf))).toEqual(new Set([t1.id, t2.id]));
     } finally {
       vi.useRealTimers();
     }
@@ -1534,9 +1544,10 @@ describe('POST /api/review', () => {
   });
 
   /**
-   * 「只回顾这一份清单」。CLI 那条路上 AI 是自己去读 `data/tasks/` 的——服务端
-   * 筛不了它，范围只能靠提示词那句话说。所以这一族钉的是「那句话确实发出去了」
-   * 和「一个认不出来的 id 不会静默变成全量扫描」。
+   * 「只回顾这一份清单」。CLI 那条路上 AI 是自己去读 `data/tasks/` 的，但范围不是
+   * 只靠提示词：启动时把本清单的任务 id 登记进专用 outbox 的范围文件，合并那一步
+   * 按它硬核对。所以这一族钉的是「那句话确实发出去了」和「一个认不出来的 id 不会
+   * 静默变成全量扫描」。
    */
   describe('带 listId', () => {
     const post = (body: unknown) => ({
@@ -2567,7 +2578,7 @@ describe('POST /api/push', () => {
       const t = newTask({ title: '倒垃圾', due: '2026-08-22T09:00:00.000Z', repeat: daily });
       writeTasks([t]);
       const done = { ...t, status: 'done' as const, completedAt: '2026-08-22T09:30:00.000Z', updatedAt: '2026-08-22T09:30:00.000Z' };
-      const born = { ...t, id: 'phone-born', due: '2026-08-23T09:00:00.000Z', status: 'todo' as const };
+      const born = { ...t, id: 'phone-born', repeatOf: t.id, due: '2026-08-23T09:00:00.000Z', status: 'todo' as const };
       const res = await push({ ...empty, tasks: [up(t.id, t, done), up('phone-born', null, born)] });
       expect((await resBody(res)).tasks.pushed.slice().sort()).toEqual([t.id, 'phone-born'].sort());
       expect(readTasks()).toHaveLength(2);
@@ -2603,9 +2614,9 @@ describe('POST /api/push', () => {
     // 回填消失，服务端又从来没有过它——判错的话这条实体就不存在了，而且没有信号。
     // 同一份判据在 mutate.ts 那层判错只是「少生成一次」，代价完全不同，两层刻意不一致。
     const t = newTask({ title: '倒垃圾', due: '2026-08-22T09:00:00.000Z', repeat: daily });
-    const deskBorn = { ...t, id: 'desk-born', due: '2026-08-23T09:00:00.000Z', status: 'todo' as const };
+    const deskBorn = { ...t, id: 'desk-born', repeatOf: t.id, due: '2026-08-23T09:00:00.000Z', status: 'todo' as const };
     writeTasks([{ ...t, status: 'done' as const }, deskBorn]);
-    const born = { ...t, id: 'phone-born', due: '2026-08-23T09:00:00.000Z', status: 'todo' as const };
+    const born = { ...t, id: 'phone-born', repeatOf: t.id, due: '2026-08-23T09:00:00.000Z', status: 'todo' as const };
     const res = await push({ ...empty, tasks: [up('phone-born', null, born)] });
     expect((await resBody(res)).tasks).toEqual({ pushed: [], cleared: [], conflicted: ['phone-born'] });
     expect(readTasks().filter((x) => x.status !== 'done').map((x) => x.id)).toEqual(['desk-born']);
@@ -3425,8 +3436,8 @@ describe('设置里的 AI 密钥不原样回给浏览器', () => {
    *
    * `device.json` 里还平铺着旧版那三格时，`readSettings()` 会派生成一条记录——
    * 但那三格**不能跟着返回**：打码只打在 `aiEndpoints[*].key` 那一层，明文那把
-   * 还在响应里。而这个服务能绑到局域网（`lanBind.ts`），同一个 Wi-Fi 里的任何设备
-   * 都能 GET 它。
+   * 还在响应里。而这个服务能绑到局域网（`lanBind.ts`），有配对凭据的设备就能 GET
+   * 它（这道门控是 `access.ts` 后加的；当时同一网段任何设备都能读）。
    *
    * 实测（2026-10-21）：老形状的 device.json 一放进去，响应里就是
    * `"aiKey":"sk-LEGACY-SECRET-0001"` 明文。**派生成记录是好事，把原文留着不是。**
@@ -3445,8 +3456,9 @@ describe('设置里的 AI 密钥不原样回给浏览器', () => {
   /**
    * 「导出数据」带的是明文密钥——换机场景的拍板（2026-09-26）：打码串导出去
    * 新机器等于没带（`aiKeyFrom` 在空机上会把星号串存成「真值」）。普通 GET
-   * 照旧打码，只有这条导出专用的路掀开。它等于把密钥摆给局域网里所有人，
-   * 所以 `LAN_WARNING` 必须点名它——下面那条断言钉着这件事。
+   * 照旧打码，只有这条导出专用的路掀开。它现在在 `access.ts` 的 `adminPaths`
+   * 里（要管理员凭据才能调），`LAN_WARNING` 只概括「配对凭据 / 管理员权限」两档，
+   * 不再逐条点名路径。
    */
   it('GET /api/settings/export 回明文（导出带得动），普通 GET 照旧逐条打码', async () => {
     saved();

@@ -13,6 +13,11 @@ import { fileURLToPath } from 'node:url';
 // .toEqual([...])` 那条老测试全程是绿的——它只断言「白名单恰好是这两个」，证明不了
 // 「这两个是对的那两个」。
 //
+// 后来认证那一批又加了**第三份**手写的同一组 origin：`server/src/access.ts` 的
+// `mobileOrigins`（跨源请求要「来源在这个集合里 + 带配对凭据」才放行）。**这条
+// 测试只盯前两处**——改 `androidScheme` 时那份也得一起改，不然手机带着凭据也会
+// 被 403 挡住，而这里不会红。
+//
 // 这条测试从 capacitor.config.ts 实际配的 scheme 出发（不是假设它一定是 'http'），
 // 反过来要求 ALLOWED_ORIGINS 里有对应的 `${scheme}://localhost`——任何一处改了、
 // 另一处没跟着改，这里会红。用文本正则读两个文件，不做跨 workspace 的模块 import：

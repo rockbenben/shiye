@@ -437,6 +437,8 @@ export interface Task {
    */
   priority: 0 | 1 | 2 | 3;
   repeat: Repeat | null;
+  /** 触发这期重复任务的上一条实例。旧记录可以没有。 */
+  repeatOf?: string | null;
   completedAt: string | null;
   postponeCount: number;
   waitingFor: string | null;
@@ -535,8 +537,11 @@ export interface AiEndpoint {
   baseUrl: string;
   /**
    * 接口密钥。**`GET /api/settings` 和 `PUT` 的响应都逐条打码**（`••••` 加后四位），
-   * 真值一步都不离开这台机器——这个服务会绑到局域网上（见 `lanBind.ts`），同一个
-   * Wi-Fi 里的任何人都能读它；只有 `/api/settings/export` 给明文（换机是导入的主场景）。
+   * 真值一步都不离开这台机器——这个服务会绑到局域网上（见 `lanBind.ts`），所以现在
+   * 除了 `/api/health` 探活，每条 `/api/*` 都要配对凭据（`access.ts`），只有本机回环
+   * 免（回环算管理员）。打码是给界面回显用的，真值只走两条导出路由：
+   * `/api/settings/export` 和 `/api/export`（后者是整表快照，两条都要求管理员凭据，
+   * 换机是导入的主场景）。
    *
    * 本机跑的 Ollama / LM Studio 那类不要钥匙，留空就行。
    */
@@ -939,17 +944,18 @@ export interface ConflictFile {
 /**
  * `data/outbox-<unique>.json` 里每一项的形状。AI 只写这一类文件——`tasks` 里是它
  * 自己拼出来的「完整任务对象」，形状是外部输入，进正式的 `Task` 之前要经
- * `task.ts` 的 `sanitizeTaskPatch` 校验，所以这里只留 `unknown[]`。
+ * `task.ts` 的 `checkTaskPatch` 校验，所以这里只留 `unknown[]`。
  */
 export interface OutboxEntry {
   inboxId: string;
+  inboxVersion?: string;
   tasks: unknown[];
 }
 
 /**
  * outbox 里的第二种条目：AI 对已有任务提的修改建议。跟 `OutboxEntry` 一样，
  * 里面的东西是外部输入，进 `Proposal` 之前要经 `task.ts` 的
- * `sanitizeProposalPatch` 白名单校验，所以这里只留 `unknown[]`。
+ * `checkProposalPatch` 白名单校验，所以这里只留 `unknown[]`。
  *
  * 一个 outbox 文件里两种条目可以混着放，靠有没有 `updates` 这个键区分。
  */

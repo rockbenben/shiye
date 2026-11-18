@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -25,6 +25,18 @@ describe('writeImportBackup', () => {
     expect(existsSync(join(dir, 'imports'))).toBe(false);
     writeImportBackup('{}');
     expect(existsSync(join(dir, 'imports'))).toBe(true);
+  });
+  it('同一秒内两份回滚备份都保留', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const first = writeImportBackup('before first');
+      const second = writeImportBackup('before second');
+      expect(second).not.toBe(first);
+      expect(readFileSync(join(dir, 'imports', first), 'utf8')).toBe('before first');
+      expect(readFileSync(join(dir, 'imports', second), 'utf8')).toBe('before second');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -157,7 +169,8 @@ describe('applyImport', () => {
   it('第 N 张表写失败：前面写过的表全部回滚到快照，错误照抛', () => {
     const m = mkDeps({ tasks: [{ id: 'oldT' }], lists: [{ id: 'oldL' }] });
     m.failOn.add('lists');
-    expect(() => applyImport(nineKeys({ tasks: [{ id: 'newT' }], lists: [{ id: 'newL' }] }) as never, m.deps)).toThrow();
+    expect(() => applyImport(nineKeys({ tasks: [{ id: 'newT' }], lists: [{ id: 'newL' }] }) as never, m.deps))
+      .toThrow(expect.objectContaining({ backupFile: 'import-backup-test.json', rollbackFailures: ['lists'] }));
     expect(m.tables.tasks).toEqual([{ id: 'oldT' }]); // tasks 排在 lists 前且已换成新的——必须被回滚
     expect(m.tables.lists).toEqual([{ id: 'oldL' }]);
   });

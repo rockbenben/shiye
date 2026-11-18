@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { mergeOutbox } from './outbox.js';
 import { Bus } from './events.js';
+import { inboxVersion } from './inboxVersion.js';
 import {
   dataDir, ensureDataFiles, newTask, outboxFiles, paths, readInbox, readInsights, readTasks,
   writeInbox, writeTasks, type InboxItem,
@@ -24,6 +25,9 @@ afterEach(() => {
 
 const inboxItem = (over: Partial<InboxItem> = {}): InboxItem =>
   ({ id: 'inbox-1', text: '随手记的', createdAt: '2026-08-01T00:00:00.000Z', processed: false, taskIds: [], ...over });
+
+const fixtureVersion = inboxVersion(inboxItem());
+const secondVersion = inboxVersion(inboxItem({ text: '第二条' }));
 
 const rawTask = (over: Record<string, unknown> = {}) => ({
   id: 'task-1', title: '写周报', notes: '', status: 'todo', due: null, startAt: null, endAt: null,
@@ -46,7 +50,7 @@ describe('mergeOutbox：成功合并', () => {
   it('把 tasks 追加进 tasks.json，把对应 inbox 条目标成 processed 并回填 taskIds', () => {
     writeInbox([inboxItem()]);
     writeTasks([newTask({ title: '已经有的任务' })]);
-    writeOutbox([{ inboxId: 'inbox-1', tasks: [rawTask({ id: 'new-1' }), rawTask({ id: 'new-2', title: '第二条' })] }]);
+    writeOutbox([{ inboxId: 'inbox-1', inboxVersion: fixtureVersion, tasks: [rawTask({ id: 'new-1' }), rawTask({ id: 'new-2', title: '第二条' })] }]);
 
     const bus = new Bus();
     const seen = statusEvents(bus);
@@ -65,7 +69,7 @@ describe('mergeOutbox：成功合并', () => {
 
   it('缺 id/createdAt/updatedAt 就照 newTask 的默认值补——不算校验失败', () => {
     writeInbox([inboxItem()]);
-    writeOutbox([{ inboxId: 'inbox-1', tasks: [{ title: '没给 id 的任务', status: 'todo', source: 'ai' }] }]);
+    writeOutbox([{ inboxId: 'inbox-1', inboxVersion: fixtureVersion, tasks: [{ title: '没给 id 的任务', status: 'todo', source: 'ai' }] }]);
 
     mergeOutbox(new Bus());
 
@@ -83,7 +87,7 @@ describe('mergeOutbox：成功合并', () => {
    */
   it('bus 上挂着 review 的 running 时，合并出的 ok 带着 kind: review', () => {
     writeInbox([inboxItem()]);
-    writeOutbox([{ inboxId: 'inbox-1', tasks: [rawTask({ id: 'new-1' })] }]);
+    writeOutbox([{ inboxId: 'inbox-1', inboxVersion: fixtureVersion, tasks: [rawTask({ id: 'new-1' })] }]);
 
     const bus = new Bus();
     bus.emit('agent-status', { state: 'running', kind: 'review' });
@@ -97,10 +101,55 @@ describe('mergeOutbox：成功合并', () => {
 });
 
 describe('mergeOutbox：校验不过', () => {
+  it('旧式结果整份保留，其他文件照常合并，核对后补交可重试', () => {
+    const legacySource = inboxItem();
+    const otherSource = inboxItem({ id: 'inbox-2', text: '第二条' });
+    writeInbox([legacySource, otherSource]);
+    const legacy = { inboxId: legacySource.id, tasks: [rawTask({ id: 'legacy-task' })] };
+    const batch = [
+      { insights: [{ kind: 'note', text: '旧文件内的观察', taskIds: [] }] },
+      legacy,
+    ];
+    writeOutbox(batch, 'a-legacy');
+    const original = readFileSync(outboxPath('a-legacy'));
+    writeOutbox([{ inboxId: otherSource.id, inboxVersion: inboxVersion(otherSource), tasks: [rawTask({ id: 'other-task' })] }], 'b-current');
+
+    const bus = new Bus();
+    const seen = statusEvents(bus);
+    mergeOutbox(bus);
+
+    expect(readFileSync(outboxPath('a-legacy'))).toEqual(original);
+    expect(existsSync(outboxPath('b-current'))).toBe(false);
+    expect(readInbox()).toEqual([legacySource, { ...otherSource, processed: true, taskIds: ['other-task'] }]);
+    expect(readTasks().map(({ id }) => id)).toEqual(['other-task']);
+    expect(readInsights()).toEqual([]);
+    expect(seen.at(-1)).toMatchObject({
+      state: 'failed',
+      message: expect.stringMatching(/outbox-a-legacy\.json 第 2 项.*缺少有效的 inboxVersion.*待核对/),
+    });
+
+    writeOutbox([batch[0], { ...legacy, inboxVersion: inboxVersion(legacySource) }], 'a-legacy');
+    mergeOutbox(bus);
+    expect(existsSync(outboxPath('a-legacy'))).toBe(false);
+    expect(readInbox()[0]).toMatchObject({ processed: true, taskIds: ['legacy-task'] });
+    expect(readTasks().map(({ id }) => id)).toEqual(['legacy-task', 'other-task']);
+    expect(readInsights()).toHaveLength(1);
+  });
+
+  it.each([false, true])('空任务数组缺少版本时也保留原文件（processed=%s）', (processed) => {
+    const source = inboxItem({ processed });
+    writeInbox([source]);
+    writeOutbox([{ inboxId: source.id, tasks: [] }]);
+    const original = readFileSync(outboxPath());
+    mergeOutbox(new Bus());
+    expect(readInbox()).toEqual([source]);
+    expect(readFileSync(outboxPath())).toEqual(original);
+  });
+
   it('某个任务标题为空 —— 整批不合并，文件原样留着，tasks.json 一个字节不动', () => {
     writeInbox([inboxItem()]);
     writeTasks([newTask({ title: '已经有的任务' })]);
-    writeOutbox([{ inboxId: 'inbox-1', tasks: [rawTask(), rawTask({ id: 'bad', title: '' })] }]);
+    writeOutbox([{ inboxId: 'inbox-1', inboxVersion: fixtureVersion, tasks: [rawTask(), rawTask({ id: 'bad', title: '' })] }]);
 
     const bus = new Bus();
     const seen = statusEvents(bus);
@@ -115,7 +164,7 @@ describe('mergeOutbox：校验不过', () => {
 
   it('某个任务 status 不是三选一之一 —— 同样整批拒绝', () => {
     writeInbox([inboxItem()]);
-    writeOutbox([{ inboxId: 'inbox-1', tasks: [rawTask({ status: 'pending' })] }]);
+    writeOutbox([{ inboxId: 'inbox-1', inboxVersion: fixtureVersion, tasks: [rawTask({ status: 'pending' })] }]);
 
     mergeOutbox(new Bus());
 
@@ -127,7 +176,7 @@ describe('mergeOutbox：校验不过', () => {
     writeInbox([inboxItem()]);
     // status 写错（不是 'later'——那条走 mergeOneFile 里另一个特判分支，见下面
     // 「order/later 是人的字段」那个 describe）。
-    writeOutbox([{ inboxId: 'inbox-1', tasks: [rawTask({ status: 'pending' })] }]);
+    writeOutbox([{ inboxId: 'inbox-1', inboxVersion: fixtureVersion, tasks: [rawTask({ status: 'pending' })] }]);
 
     const bus = new Bus();
     const seen = statusEvents(bus);
@@ -147,7 +196,7 @@ describe('mergeOutbox：校验不过', () => {
   // 1/3 概率再退回一次。这里确认 outbox 横幅换成了 outbox 语境的版本。
   it('status 校验失败的横幅不把 later 列成选项——AI 写了 later 会被另一条特判单独拒收，不该被这句话诱导', () => {
     writeInbox([inboxItem()]);
-    writeOutbox([{ inboxId: 'inbox-1', tasks: [rawTask({ status: 'pending' })] }]);
+    writeOutbox([{ inboxId: 'inbox-1', inboxVersion: fixtureVersion, tasks: [rawTask({ status: 'pending' })] }]);
 
     const bus = new Bus();
     const seen = statusEvents(bus);
@@ -168,7 +217,7 @@ describe('mergeOutbox：校验不过', () => {
   // 不是对象），确认横幅换成了 outbox 语境的话。
   it('任务不是对象（数组里塞了个字符串）时，横幅不说「请求体」——outbox 没有这个概念', () => {
     writeInbox([inboxItem()]);
-    writeOutbox([{ inboxId: 'inbox-1', tasks: ['这不是一个任务对象'] }]);
+    writeOutbox([{ inboxId: 'inbox-1', inboxVersion: fixtureVersion, tasks: ['这不是一个任务对象'] }]);
 
     const bus = new Bus();
     const seen = statusEvents(bus);
@@ -182,7 +231,7 @@ describe('mergeOutbox：校验不过', () => {
   it('任务没写 title（不是空字符串，是压根没有这个键）—— 报的是标题缺失，不是某个字段形状不对', () => {
     writeInbox([inboxItem()]);
     const { title: _title, ...noTitle } = rawTask();   // 整个键都不存在，跟 title:'' 是两回事
-    writeOutbox([{ inboxId: 'inbox-1', tasks: [noTitle] }]);
+    writeOutbox([{ inboxId: 'inbox-1', inboxVersion: fixtureVersion, tasks: [noTitle] }]);
 
     const bus = new Bus();
     const seen = statusEvents(bus);
@@ -219,17 +268,15 @@ describe('mergeOutbox：校验不过', () => {
 });
 
 describe('mergeOutbox：inboxId 找不到', () => {
-  it('任务照样入库，只是标不到来源条目；日志记一行', () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    writeInbox([]);   // 对应的收件箱条目已经被用户删了
-    writeOutbox([{ inboxId: '早就不存在的id', tasks: [rawTask()] }]);
-
-    mergeOutbox(new Bus());
-
-    expect(readTasks().map((t) => t.title)).toEqual(['写周报']);
-    expect(existsSync(outboxPath())).toBe(false);
-    expect(warn.mock.calls.some((c) => String(c[0]).includes('[outbox]') && String(c[0]).includes('早就不存在的id'))).toBe(true);
-    warn.mockRestore();
+  it('来源已删除时原文件保留待核对，不生成任务', () => {
+    writeOutbox([{ inboxId: 'deleted-1', inboxVersion: fixtureVersion, tasks: [rawTask()] }]);
+    const original = readFileSync(outboxPath());
+    const bus = new Bus();
+    const seen = statusEvents(bus);
+    mergeOutbox(bus);
+    expect(readTasks()).toEqual([]);
+    expect(readFileSync(outboxPath())).toEqual(original);
+    expect(seen[0]).toMatchObject({ state: 'failed', message: expect.stringContaining('原文已变化或已删除') });
   });
 });
 
@@ -239,7 +286,7 @@ describe('mergeOutbox：inboxId 已经 processed —— 幂等', () => {
     // 模拟：这条收件箱记录已经被前一次拆解处理过了（比如网页「立即拆解」跟终端
     // 里的 /expand 前后脚都在跑，两边各自写了一份 outbox）。
     writeInbox([{ ...inboxItem(), processed: true, taskIds: ['old-task'] }]);
-    writeOutbox([{ inboxId: 'inbox-1', tasks: [rawTask({ id: 'dup-task', title: '重复拆出来的' })] }]);
+    writeOutbox([{ inboxId: 'inbox-1', inboxVersion: fixtureVersion, tasks: [rawTask({ id: 'dup-task', title: '重复拆出来的' })] }]);
 
     const bus = new Bus();
     const seen = statusEvents(bus);
@@ -258,26 +305,29 @@ describe('mergeOutbox：inboxId 已经 processed —— 幂等', () => {
     warn.mockRestore();
   });
 
-  it('跟「inboxId 找不到」是两种不同情况：processed:true 跳过，条目缺失（被删）照样入库', () => {
+  it('跟「inboxId 找不到」是两种不同情况：processed:true 跳过，来源已删除整份退回待核对', () => {
     writeInbox([
       { ...inboxItem({ id: 'processed-1' }), processed: true, taskIds: [] },
-      // inboxId 'deleted-1' 压根不在 inbox.json 里——用户在 AI 跑的时候把它删了
+      // inboxId 'deleted-1' 压根不在 inbox.json 里——用户在 AI 跑的时候把它删了。
+      // 来源已经没法核对原文版本，这一条会把**整份文件**留在原地等核对，
+      // 跟上面 processed:true 那条「处理过了，跳过」不是一回事。
     ]);
     writeOutbox([
-      { inboxId: 'processed-1', tasks: [rawTask({ id: 'should-not-appear', title: '不该出现' })] },
-      { inboxId: 'deleted-1', tasks: [rawTask({ id: 'should-appear', title: '活是真的，照样入库' })] },
+      { inboxId: 'processed-1', inboxVersion: fixtureVersion, tasks: [rawTask({ id: 'should-not-appear', title: '不该出现' })] },
+      { inboxId: 'deleted-1', inboxVersion: fixtureVersion, tasks: [rawTask({ id: 'should-appear', title: '来源没了，这条不该入库' })] },
     ]);
 
     mergeOutbox(new Bus());
 
     const titles = readTasks().map((t) => t.title);
-    expect(titles).toEqual(['活是真的，照样入库']);   // 只有「找不到」那条的任务入库了
+    expect(titles).toEqual([]);
+    expect(existsSync(outboxPath())).toBe(true);
     expect(readInbox()[0].taskIds).toEqual([]);   // processed 那条没被碰
   });
 
   it('整份 outbox 里的条目全部已处理 —— 文件照样删掉，但要让用户看得见「为什么没新增」', () => {
     writeInbox([{ ...inboxItem(), processed: true, taskIds: [] }]);
-    writeOutbox([{ inboxId: 'inbox-1', tasks: [rawTask()] }]);
+    writeOutbox([{ inboxId: 'inbox-1', inboxVersion: fixtureVersion, tasks: [rawTask()] }]);
 
     const bus = new Bus();
     const seen = statusEvents(bus);
@@ -292,8 +342,8 @@ describe('mergeOutbox：inboxId 已经 processed —— 幂等', () => {
 describe('mergeOutbox：多个文件', () => {
   it('按文件名排序依次合并，都写进同一份 tasks.json', () => {
     writeInbox([inboxItem({ id: 'inbox-1' }), inboxItem({ id: 'inbox-2', text: '第二条' })]);
-    writeOutbox([{ inboxId: 'inbox-2', tasks: [rawTask({ id: 'b-task', title: 'B 文件的任务' })] }], 'b-later');
-    writeOutbox([{ inboxId: 'inbox-1', tasks: [rawTask({ id: 'a-task', title: 'A 文件的任务' })] }], 'a-earlier');
+    writeOutbox([{ inboxId: 'inbox-2', inboxVersion: secondVersion, tasks: [rawTask({ id: 'b-task', title: 'B 文件的任务' })] }], 'b-later');
+    writeOutbox([{ inboxId: 'inbox-1', inboxVersion: fixtureVersion, tasks: [rawTask({ id: 'a-task', title: 'A 文件的任务' })] }], 'a-earlier');
 
     mergeOutbox(new Bus());
 
@@ -304,8 +354,8 @@ describe('mergeOutbox：多个文件', () => {
 
   it('一个文件校验不过，不影响别的文件照常合并、删除', () => {
     writeInbox([inboxItem({ id: 'inbox-1' }), inboxItem({ id: 'inbox-2', text: '第二条' })]);
-    writeOutbox([{ inboxId: 'inbox-1', tasks: [rawTask({ id: 'good-task', title: '好文件的任务' })] }], 'good');
-    const badContent = [{ inboxId: 'inbox-2', tasks: [rawTask({ status: '进行中' })] }];   // 非法 status
+    writeOutbox([{ inboxId: 'inbox-1', inboxVersion: fixtureVersion, tasks: [rawTask({ id: 'good-task', title: '好文件的任务' })] }], 'good');
+    const badContent = [{ inboxId: 'inbox-2', inboxVersion: secondVersion, tasks: [rawTask({ status: '进行中' })] }];   // 非法 status
     writeOutbox(badContent, 'bad');
 
     const bus = new Bus();
@@ -372,7 +422,7 @@ describe('mergeOutbox：空数组', () => {
 describe('mergeOutbox：AI 判断都不是任务（C：produced-nothing 的另一种）', () => {
   it('entry 里 tasks 是空数组、inboxId 是真的——照样标 processed，但要说清楚「AI 跑完了但没产出任务」', () => {
     writeInbox([inboxItem()]);
-    writeOutbox([{ inboxId: 'inbox-1', tasks: [] }]);
+    writeOutbox([{ inboxId: 'inbox-1', inboxVersion: fixtureVersion, tasks: [] }]);
 
     const bus = new Bus();
     const seen = statusEvents(bus);
@@ -403,9 +453,9 @@ describe('mergeOutbox：AI 判断都不是任务（C：produced-nothing 的另�
   it('拆出一部分、其余被判成「不是任务」：横幅说清是几条', () => {
     writeInbox([inboxItem({ id: 'i1' }), inboxItem({ id: 'i2' }), inboxItem({ id: 'i3' })]);
     writeOutbox([
-      { inboxId: 'i1', tasks: [rawTask({ id: 't1', title: '真的一条' })] },
-      { inboxId: 'i2', tasks: [] },
-      { inboxId: 'i3', tasks: [] },
+      { inboxId: 'i1', inboxVersion: fixtureVersion, tasks: [rawTask({ id: 't1', title: '真的一条' })] },
+      { inboxId: 'i2', inboxVersion: fixtureVersion, tasks: [] },
+      { inboxId: 'i3', inboxVersion: fixtureVersion, tasks: [] },
     ]);
 
     const bus = new Bus();
@@ -422,14 +472,16 @@ describe('mergeOutbox：AI 判断都不是任务（C：produced-nothing 的另�
 describe('mergeOutbox：A——同 id 撞车（中断重试 / AI 复用了旧 id）', () => {
   it('模拟中断在两次写之间：tasks.json 已经有这个任务、inbox 还没标 processed、outbox 文件还在。' +
      '重跑合并之后应该恰好一个任务、inbox 那条被标完成，而不是两个任务或者永远卡着。', () => {
-    // 这就是上一次中断留下的现场：写完 tasks.json 之后、写 inbox.json 之前，
-    // 进程被杀掉或者磁盘满了——outbox 文件还在，inbox 那条还是 processed:false。
-    const existing = newTask({ id: 'dup-id', title: '已经落地的任务' });
-    writeTasks([existing]);
     writeInbox([inboxItem()]);
-    writeOutbox([{ inboxId: 'inbox-1', tasks: [rawTask({ id: 'dup-id', title: '已经落地的任务' })] }]);
+    writeOutbox([{ inboxId: 'inbox-1', inboxVersion: fixtureVersion, tasks: [{ title: '已经落地的任务' }] }]);
 
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const blocker = join(paths().inbox, 'inbox-1.json.tmp');
+    mkdirSync(blocker);
+    mergeOutbox(new Bus());
+    const [existing] = readTasks();
+    expect(readInbox()[0].processed).toBe(false);
+    rmSync(blocker, { recursive: true });
     mergeOutbox(new Bus());
 
     const tasks = readTasks();
@@ -438,10 +490,9 @@ describe('mergeOutbox：A——同 id 撞车（中断重试 / AI 复用了旧 id
 
     const inbox = readInbox();
     expect(inbox[0].processed).toBe(true);   // inbox 那半边照样完成了
-    expect(inbox[0].taskIds).toEqual(['dup-id']);
+    expect(inbox[0].taskIds).toEqual([existing.id]);
 
     expect(existsSync(outboxPath())).toBe(false);
-    expect(warn.mock.calls.some((c) => String(c[0]).includes('跳过 id 已存在的任务') && String(c[0]).includes('dup-id'))).toBe(true);
     warn.mockRestore();
   });
 
@@ -449,20 +500,32 @@ describe('mergeOutbox：A——同 id 撞车（中断重试 / AI 复用了旧 id
     const existing = newTask({ id: 'dup-id', title: '原任务', notes: '不应该被动过' });
     writeTasks([existing]);
     writeInbox([inboxItem()]);
-    writeOutbox([{ inboxId: 'inbox-1', tasks: [rawTask({ id: 'dup-id', title: '被拆出来的重名任务' })] }]);
+    writeOutbox([{ inboxId: 'inbox-1', inboxVersion: fixtureVersion, tasks: [rawTask({ id: 'dup-id', title: '被拆出来的重名任务' })] }]);
 
     mergeOutbox(new Bus());
 
     const matches = readTasks().filter((t) => t.id === 'dup-id');
     expect(matches).toHaveLength(1);
     expect(matches[0].notes).toBe('不应该被动过');
+    expect(readInbox()[0]).toMatchObject({ processed: false, taskIds: [] });
+    expect(existsSync(outboxPath())).toBe(true);
+  });
+
+  it('原文变更后保留新版待处理，旧结果留在 outbox', () => {
+    const original = inboxItem();
+    writeInbox([{ ...original, text: '新版文字' }]);
+    writeOutbox([{ inboxId: original.id, inboxVersion: inboxVersion(original), tasks: [rawTask()] }]);
+    mergeOutbox(new Bus());
+    expect(readInbox()[0]).toMatchObject({ text: '新版文字', processed: false });
+    expect(readTasks()).toEqual([]);
+    expect(existsSync(outboxPath())).toBe(true);
   });
 });
 
 describe('mergeOutbox：order/later 是人的字段，AI 写的不算数', () => {
   it('AI 写的 order 不管是什么值，落地之后一律是 null——跟 source 一样被强制覆盖', () => {
     writeInbox([inboxItem()]);
-    writeOutbox([{ inboxId: 'inbox-1', tasks: [rawTask({ id: 'has-order', order: 7 })] }]);
+    writeOutbox([{ inboxId: 'inbox-1', inboxVersion: fixtureVersion, tasks: [rawTask({ id: 'has-order', order: 7 })] }]);
 
     mergeOutbox(new Bus());
 
@@ -473,7 +536,7 @@ describe('mergeOutbox：order/later 是人的字段，AI 写的不算数', () =>
 
   it("AI 写的 order 类型不对（比如手滑塞了个字符串），文件照样正常合并，落地是 null——不是校验拒收整个文件，AGENTS.md 明确承诺「order 不管你写什么都会被悄悄改成 null，不会报错」", () => {
     writeInbox([inboxItem()]);
-    writeOutbox([{ inboxId: 'inbox-1', tasks: [rawTask({ id: 'bad-order', order: '第一' })] }]);
+    writeOutbox([{ inboxId: 'inbox-1', inboxVersion: fixtureVersion, tasks: [rawTask({ id: 'bad-order', order: '第一' })] }]);
 
     mergeOutbox(new Bus());
 
@@ -484,7 +547,7 @@ describe('mergeOutbox：order/later 是人的字段，AI 写的不算数', () =>
 
   it('AI 没写 order 字段，落地的任务 order 照样是 null（newTask 的默认值）', () => {
     writeInbox([inboxItem()]);
-    writeOutbox([{ inboxId: 'inbox-1', tasks: [rawTask({ id: 'no-order' })] }]);
+    writeOutbox([{ inboxId: 'inbox-1', inboxVersion: fixtureVersion, tasks: [rawTask({ id: 'no-order' })] }]);
 
     mergeOutbox(new Bus());
 
@@ -494,7 +557,7 @@ describe('mergeOutbox：order/later 是人的字段，AI 写的不算数', () =>
   it("AI 写 status:'later'——整个文件拒收，不是静默改成别的状态，tasks.json 一个字节不动", () => {
     writeInbox([inboxItem()]);
     writeTasks([newTask({ title: '已经有的任务' })]);
-    writeOutbox([{ inboxId: 'inbox-1', tasks: [rawTask({ status: 'later' })] }]);
+    writeOutbox([{ inboxId: 'inbox-1', inboxVersion: fixtureVersion, tasks: [rawTask({ status: 'later' })] }]);
 
     const bus = new Bus();
     const seen = statusEvents(bus);
@@ -514,7 +577,7 @@ describe('mergeOutbox：order/later 是人的字段，AI 写的不算数', () =>
     // AI 手滑写出来看起来完全正常，静默改掉会把这个错误藏起来。
     writeInbox([inboxItem()]);
     writeTasks([newTask({ title: '已经有的任务' })]);
-    writeOutbox([{ inboxId: 'inbox-1', tasks: [rawTask({ status: 'abandoned' })] }]);
+    writeOutbox([{ inboxId: 'inbox-1', inboxVersion: fixtureVersion, tasks: [rawTask({ status: 'abandoned' })] }]);
 
     const bus = new Bus();
     const seen = statusEvents(bus);
@@ -532,7 +595,7 @@ describe('mergeOutbox：order/later 是人的字段，AI 写的不算数', () =>
 
   it("一份 entry 里一好一坏（好任务在前）——命中 later 的那个坏任务照样让整个文件不合并", () => {
     writeInbox([inboxItem()]);
-    writeOutbox([{ inboxId: 'inbox-1', tasks: [rawTask({ id: 'ok-1', title: '正常那条' }), rawTask({ id: 'bad-1', status: 'later' })] }]);
+    writeOutbox([{ inboxId: 'inbox-1', inboxVersion: fixtureVersion, tasks: [rawTask({ id: 'ok-1', title: '正常那条' }), rawTask({ id: 'bad-1', status: 'later' })] }]);
 
     mergeOutbox(new Bus());
 
@@ -544,7 +607,7 @@ describe('mergeOutbox：order/later 是人的字段，AI 写的不算数', () =>
 describe('mergeOutbox：D——写入失败要跟校验失败分开说，且报真实落盘数量', () => {
   it('tasks.json 写成功、inbox.json 写失败：报「写入失败」不是「没通过校验」，newTaskCount 算真实写入的那份', () => {
     writeInbox([inboxItem()]);
-    writeOutbox([{ inboxId: 'inbox-1', tasks: [rawTask({ id: 'landed-task', title: '应该落地的任务' })] }]);
+    writeOutbox([{ inboxId: 'inbox-1', inboxVersion: fixtureVersion, tasks: [rawTask({ id: 'landed-task', title: '应该落地的任务' })] }]);
 
     // 模拟 inbox 那一步落盘失败：inbox 现在是一目录一张表，entityStore.writeOne
     // 会往 `<dir>/<id>.json.tmp` 写——这条 inboxItem() 的 id 固定是 'inbox-1'，
@@ -580,7 +643,7 @@ describe('AI 写不了的字段一律强制归零', () => {
   // **你**多久，它没有依据（stripForced 把它摘掉，checkTask 落回 null）。
   it('AI 填了 estimateMinutes 也不算数', () => {
     writeInbox([inboxItem()]);
-    writeOutbox([{ inboxId: 'inbox-1', tasks: [rawTask({ id: 'e-1', estimateMinutes: 480 })] }]);
+    writeOutbox([{ inboxId: 'inbox-1', inboxVersion: fixtureVersion, tasks: [rawTask({ id: 'e-1', estimateMinutes: 480 })] }]);
 
     mergeOutbox(new Bus());
 
@@ -589,7 +652,7 @@ describe('AI 写不了的字段一律强制归零', () => {
 
   it('estimateMinutes 写坏了也不拒收整个文件——一个反正不采信的字段不该让整份文件退回', () => {
     writeInbox([inboxItem()]);
-    writeOutbox([{ inboxId: 'inbox-1', tasks: [rawTask({ id: 'e-2', estimateMinutes: '很久' })] }]);
+    writeOutbox([{ inboxId: 'inbox-1', inboxVersion: fixtureVersion, tasks: [rawTask({ id: 'e-2', estimateMinutes: '很久' })] }]);
 
     mergeOutbox(new Bus());
 
@@ -599,7 +662,7 @@ describe('AI 写不了的字段一律强制归零', () => {
 
   it('AI 填了 priority 也不算数', () => {
     writeInbox([inboxItem()]);
-    writeOutbox([{ inboxId: 'inbox-1', tasks: [rawTask({ id: 'p-1', priority: 3 })] }]);
+    writeOutbox([{ inboxId: 'inbox-1', inboxVersion: fixtureVersion, tasks: [rawTask({ id: 'p-1', priority: 3 })] }]);
 
     mergeOutbox(new Bus());
 
@@ -609,7 +672,7 @@ describe('AI 写不了的字段一律强制归零', () => {
   it('AI 填了 stuckNote / completedAt / postponeCount / focusSessions / attachments 都不算数', () => {
     writeInbox([inboxItem()]);
     writeOutbox([{
-      inboxId: 'inbox-1',
+      inboxId: 'inbox-1', inboxVersion: fixtureVersion,
       tasks: [rawTask({
         id: 'p-2', completedAt: '2026-01-01T00:00:00.000Z', postponeCount: 9,
         focusSessions: [{ startedAt: '2026-01-01T00:00:00.000Z', minutes: 25 }], attachments: ['x.png'],
@@ -631,7 +694,7 @@ describe('AI 写不了的字段一律强制归零', () => {
   it('AI 填的 repeat / tags / waitingFor 算数——那些是原文里的事实', () => {
     writeInbox([inboxItem()]);
     writeOutbox([{
-      inboxId: 'inbox-1',
+      inboxId: 'inbox-1', inboxVersion: fixtureVersion,
       tasks: [rawTask({
         id: 'p-3', title: '写周报', tags: ['工作'], waitingFor: '张老师回邮件',
         repeat: { every: 'week', interval: 1, weekdays: [1], until: null },
@@ -654,7 +717,7 @@ describe('AI 写不了的字段一律强制归零', () => {
   it('六个强制字段就算类型完全错了，也照常合并、落地用默认值——不会让整个文件被拒', () => {
     writeInbox([inboxItem()]);
     writeOutbox([{
-      inboxId: 'inbox-1',
+      inboxId: 'inbox-1', inboxVersion: fixtureVersion,
       tasks: [rawTask({
         id: 'weird-1',
         priority: 5,              // 合法范围是 0..3
@@ -681,7 +744,7 @@ describe('AI 写不了的字段一律强制归零', () => {
   it('I-2：reminders 里每一条的 firedAt 无论 AI 写什么都强制归 null——stripForced 摘的是顶层键，摘不到嵌在数组里的字段，AI 写一个过去的 firedAt 能让提醒静默失效', () => {
     writeInbox([inboxItem()]);
     writeOutbox([{
-      inboxId: 'inbox-1',
+      inboxId: 'inbox-1', inboxVersion: fixtureVersion,
       tasks: [rawTask({
         id: 'r-1',
         reminders: [{ at: '2026-08-20T01:00:00.000Z', firedAt: '2026-08-19T00:00:00.000Z' }],
@@ -697,7 +760,7 @@ describe('AI 写不了的字段一律强制归零', () => {
 describe('I-1：AI 写的任务 id 试图路径穿越——拒收，不写到 data/ 之外，不假装成功', () => {
   it('id 带 ../.. ——任务没有落进 tasks.json，来源那条收件箱记录不会被误标成 processed，横幅老实说出问题', () => {
     writeInbox([inboxItem()]);
-    writeOutbox([{ inboxId: 'inbox-1', tasks: [rawTask({ id: '../../逃出去的任务' })] }]);
+    writeOutbox([{ inboxId: 'inbox-1', inboxVersion: fixtureVersion, tasks: [rawTask({ id: '../../逃出去的任务' })] }]);
 
     const bus = new Bus();
     const seen = statusEvents(bus);
@@ -724,7 +787,7 @@ describe('I-1b：坏 id 混在好任务旁边——好任务不能被静默落�
   it('好任务在前、坏 id 任务在后：checkTask 在任何写盘动作之前就拒收整份文件，两条都不落地', () => {
     writeInbox([inboxItem()]);
     writeOutbox([{
-      inboxId: 'inbox-1',
+      inboxId: 'inbox-1', inboxVersion: fixtureVersion,
       tasks: [rawTask({ id: 'good-1', title: '好任务' }), rawTask({ id: '../逃出去', title: '坏任务' })],
     }]);
 
@@ -748,7 +811,7 @@ describe('I-1b：坏 id 混在好任务旁边——好任务不能被静默落�
   it('重新触发合并（模拟服务重启补检查 / 下一次自动拆解）——每次都是同一句说得清楚的校验失败，不会越滚越乱', () => {
     writeInbox([inboxItem()]);
     writeOutbox([{
-      inboxId: 'inbox-1',
+      inboxId: 'inbox-1', inboxVersion: fixtureVersion,
       tasks: [rawTask({ id: 'good-1', title: '好任务' }), rawTask({ id: '../逃出去', title: '坏任务' })],
     }]);
 
@@ -780,7 +843,7 @@ describe('outbox 写入过程中途失败——横幅不能撒谎说『tasks.jso
     mkdirSync(join(paths().tasks, 'blocked-1.json.tmp'), { recursive: true });
 
     writeOutbox([{
-      inboxId: 'inbox-1',
+      inboxId: 'inbox-1', inboxVersion: fixtureVersion,
       tasks: [rawTask({ id: 'ok-1', title: '先落地这个' }), rawTask({ id: 'blocked-1', title: '这个会卡住' })],
     }]);
 
@@ -849,7 +912,7 @@ describe('presentKeys 键出现即算，不管值是什么', () => {
   // `isUpdateEntry(entry) && isValidEntry(entry)` 只在 updates 真的是数组时
   // 才判定「同时写了两种」；现在只要键出现——哪怕值是 null——就算。
   it('inboxId+tasks 之外混进一个值是 null 的 updates 键，键出现即算，整份文件同样拒收', () => {
-    writeOutbox([{ inboxId: 'inbox-1', tasks: [rawTask({ id: 'x-1' })], updates: null }]);
+    writeOutbox([{ inboxId: 'inbox-1', inboxVersion: fixtureVersion, tasks: [rawTask({ id: 'x-1' })], updates: null }]);
 
     mergeOutbox(new Bus());
 
@@ -912,7 +975,7 @@ describe('第三种条目：insights', () => {
   });
 
   it('一个条目里同时出现 tasks 和 insights：整个文件拒收', () => {
-    writeOutbox([{ inboxId: 'inbox-1', tasks: [{ title: 'x' }], insights: [{ kind: 'note', text: 'y', taskIds: [] }] }]);
+    writeOutbox([{ inboxId: 'inbox-1', inboxVersion: fixtureVersion, tasks: [{ title: 'x' }], insights: [{ kind: 'note', text: 'y', taskIds: [] }] }]);
 
     mergeOutbox(new Bus());
 
@@ -934,7 +997,7 @@ describe('第三种条目：insights', () => {
 describe('AI 写不了 reviewedAt', () => {
   it('AI 填了 reviewedAt 也不算数，落回 null', () => {
     writeInbox([inboxItem()]);
-    writeOutbox([{ inboxId: 'inbox-1', tasks: [rawTask({ id: 'r-1', reviewedAt: '2026-08-25T00:00:00.000Z' })] }]);
+    writeOutbox([{ inboxId: 'inbox-1', inboxVersion: fixtureVersion, tasks: [rawTask({ id: 'r-1', reviewedAt: '2026-08-25T00:00:00.000Z' })] }]);
 
     mergeOutbox(new Bus());
 
@@ -943,7 +1006,7 @@ describe('AI 写不了 reviewedAt', () => {
 
   it('reviewedAt 写坏了也不拒收整个文件——一个反正不采信的字段不该让整份文件退回', () => {
     writeInbox([inboxItem()]);
-    writeOutbox([{ inboxId: 'inbox-1', tasks: [rawTask({ id: 'r-2', reviewedAt: '上周' })] }]);
+    writeOutbox([{ inboxId: 'inbox-1', inboxVersion: fixtureVersion, tasks: [rawTask({ id: 'r-2', reviewedAt: '上周' })] }]);
 
     mergeOutbox(new Bus());
 
@@ -960,7 +1023,7 @@ describe('AI 写不了 reviewedAt', () => {
 describe('AI 写不了 section', () => {
   it('AI 填了 section 也不算数，落回 null', () => {
     writeInbox([inboxItem()]);
-    writeOutbox([{ inboxId: 'inbox-1', tasks: [rawTask({ id: 's-1', section: '第一阶段' })] }]);
+    writeOutbox([{ inboxId: 'inbox-1', inboxVersion: fixtureVersion, tasks: [rawTask({ id: 's-1', section: '第一阶段' })] }]);
 
     mergeOutbox(new Bus());
 
@@ -969,7 +1032,7 @@ describe('AI 写不了 section', () => {
 
   it('section 写坏了也不拒收整个文件——一个反正不采信的字段不该让整份文件退回', () => {
     writeInbox([inboxItem()]);
-    writeOutbox([{ inboxId: 'inbox-1', tasks: [rawTask({ id: 's-2', section: 42 })] }]);
+    writeOutbox([{ inboxId: 'inbox-1', inboxVersion: fixtureVersion, tasks: [rawTask({ id: 's-2', section: 42 })] }]);
 
     mergeOutbox(new Bus());
 

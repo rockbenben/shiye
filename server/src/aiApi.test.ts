@@ -3,8 +3,9 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { aiKeyFrom, buildMessages, chat, chatUrl, configProblem, extractJson, maskKey, runBoardViaApi, runViaApi, scopeLine, testAi, type AiConfig } from './aiApi.js';
-import { outboxFiles, writeInbox, writeLists, writeProposals, writeTasks } from './store.js';
+import { outboxFiles, writeInbox, writeInsights, writeLists, writeProposals, writeTasks } from './store.js';
 import type { Task } from './model.js';
+import { inboxVersion } from './inboxVersion.js';
 
 /** 一条任务的最小形状。只有 listId 这一格在这个文件里有意义，别的填满是为了过类型。 */
 function task(over: Partial<Task> = {}): Task {
@@ -246,22 +247,19 @@ describe('buildMessages：规则读原文，数据当场读盘', () => {
       expect(user.content).not.toContain('不要的');
     });
 
-    /**
-     * **别的清单的任务连 id 都不该出现在提示词里。** 上面几条断言的是标题，而
-     * `scopeLine` 那段注释里有一句更强的话——「模型压根看不见别的清单，连它们的
-     * id 都不知道，想提也提不出来」，那句话是这条路**唯一的硬约束**（CLI 那条只有
-     * 提示词里的一句请求）。id 漏出去就不成立了：`updates` 只要给对 id 就能提到
-     * 范围外的任务身上，而 `mergeOutbox` 不认识范围、拦不住。
-     *
-     * 标题可以只是没被引用，id 泄漏却是实打实的能力——所以单独钉一条。
-     */
-    it('范围外任务的 id 一个都不出现在提示词里', () => {
+    it('只附带完全属于该清单的历史观察', () => {
       two();
+      const observation = { kind: 'note' as const, createdAt: '2026-08-01T00:00:00.000Z', dismissedAt: null };
+      writeInsights([
+        { ...observation, id: 'inside', text: '这个项目的观察', taskIds: ['a'] },
+        { ...observation, id: 'mixed', text: '跨清单的观察', taskIds: ['a', 'b'] },
+      ]);
       const [, user] = buildMessages('review', { listId: 'l1', listName: '035 办事师爷' });
-      // 范围内那条的 id 在（不然下面两条是废话）。
       expect(user.content).toContain('"a"');
       expect(user.content).not.toContain('"b"');
       expect(user.content).not.toContain('"c"');
+      expect(user.content).toContain('这个项目的观察');
+      expect(user.content).not.toContain('跨清单的观察');
     });
   });
 
@@ -313,6 +311,50 @@ describe('buildMessages：规则读原文，数据当场读盘', () => {
   });
 });
 
+describe('runViaApi：回顾范围验收', () => {
+  const scope = { listId: 'selected', listName: '当前项目' };
+  const proposal = (id: string) => ({ id, patch: { notes: '确认下一步' }, reason: '等待回复' });
+  const insight = (taskIds: string[]) => ({ kind: 'note', text: '该项目仍有待确认事项', taskIds });
+  const run = (result: unknown) =>
+    runViaApi('review', cfg, replying(JSON.stringify(result)), new AbortController().signal, scope);
+
+  beforeEach(() => {
+    writeTasks([task({ id: 'in', listId: scope.listId }), task({ id: 'out', listId: 'elsewhere' })]);
+  });
+
+  it.each([
+    { updates: [proposal('out')] },
+    { insights: [insight(['in', 'out'])] },
+  ])('整批拒绝包含范围外任务的结果 %j', async (entry) => {
+    await expect(run([{ updates: [proposal('in')] }, entry])).rejects.toThrow(/回顾结果.*本次清单范围/);
+    expect(outboxFiles()).toEqual([]);
+  });
+
+  it('按照发送时的任务快照验收，后来移入清单的任务不在本次范围', async () => {
+    const respond: typeof fetch = async (_url, init) => {
+      const { messages } = JSON.parse(String(init?.body));
+      expect(messages[1].content).toContain('"id": "in"');
+      expect(messages[1].content).not.toContain('"id": "out"');
+      writeTasks([task({ id: 'in', listId: scope.listId }), task({ id: 'out', listId: scope.listId })]);
+      return replying(JSON.stringify([{ updates: [proposal('out')] }]))('', {});
+    };
+    await expect(runViaApi('review', cfg, respond, new AbortController().signal, scope)).rejects.toThrow(/本次清单范围/);
+    expect(outboxFiles()).toEqual([]);
+  });
+
+  it('合法结果按原形状交付，观察仍可没有关联任务', async () => {
+    const result = [{ updates: [proposal('in')] }, { insights: [insight(['in']), insight([])] }];
+    expect(await run(result)).toBe(true);
+    expect(JSON.parse(readFileSync(outboxFiles()[0], 'utf8'))).toEqual(result);
+  });
+
+  it('全量回顾仍可跨清单', async () => {
+    const result = [{ updates: [proposal('out')] }, { insights: [insight(['in', 'out'])] }];
+    expect(await runViaApi('review', cfg, replying(JSON.stringify(result)), new AbortController().signal)).toBe(true);
+    expect(JSON.parse(readFileSync(outboxFiles()[0], 'utf8'))).toEqual(result);
+  });
+});
+
 describe('chat：请求怎么发、报错怎么说', () => {
   it('带密钥时发 Bearer 头，模型名原样进 body', async () => {
     const f = replying('[]');
@@ -354,15 +396,22 @@ describe('chat：请求怎么发、报错怎么说', () => {
 });
 
 describe('runViaApi：结果落成 outbox 文件', () => {
-  it('写出来的文件名和形状跟 AI 自己写的一样——后面的合并分辨不出来源', async () => {
+  const original = { id: 'a', text: '买猫粮', createdAt: '2026-08-01T00:00:00.000Z', processed: false, taskIds: [] };
+  beforeEach(() => writeInbox([original]));
+
+  it('结果带本次发送给模型的原文版本', async () => {
     const entry = { inboxId: 'a', tasks: [{ title: '买猫粮' }] };
-    const wrote = await runViaApi('expand', cfg, replying(JSON.stringify([entry])), new AbortController().signal);
+    const respond: typeof fetch = async () => {
+      writeInbox([{ ...original, text: '已改原文' }]);
+      return replying(JSON.stringify([entry]))('', {});
+    };
+    const wrote = await runViaApi('expand', cfg, respond, new AbortController().signal);
 
     expect(wrote).toBe(true);
     const files = outboxFiles();
     expect(files).toHaveLength(1);
     expect(files[0]).toMatch(/outbox-.+\.json$/);
-    expect(JSON.parse(readFileSync(files[0], 'utf8'))).toEqual([entry]);
+    expect(JSON.parse(readFileSync(files[0], 'utf8'))).toEqual([{ ...entry, inboxVersion: inboxVersion(original) }]);
   });
 
   /** 空数组 = 模型明确说「没什么可产出」，等价于 CLI 那条路「跑完了什么都没写」。 */
@@ -374,6 +423,13 @@ describe('runViaApi：结果落成 outbox 文件', () => {
   it('原子写：不留 .tmp 在 data/ 里', async () => {
     await runViaApi('expand', cfg, replying('[{"inboxId":"a","tasks":[]}]'), new AbortController().signal);
     expect(outboxFiles().some((f) => f.endsWith('.tmp'))).toBe(false);
+  });
+
+  it('单条拆细拒绝附带其他字段或目标', async () => {
+    const result = replying('[{"updates":[{"id":"b","patch":{"subtasks":[],"title":"x"},"reason":"x"}]}]');
+    await expect(runViaApi('breakdown', cfg, result, new AbortController().signal, { taskId: 'a', taskTitle: 'A' }))
+      .rejects.toThrow('只能建议修改目标任务的子任务');
+    expect(outboxFiles()).toEqual([]);
   });
 });
 

@@ -1,6 +1,8 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AgentKind } from './expand.js';
+import { inboxVersion } from './inboxVersion.js';
+import type { InboxItem } from './model.js';
 import {
   agentCwd, nowIso, readInbox, readInsights, readLastOutboxError, readLists, readProposals, readTasks, writeOutboxFile,
 } from './store.js';
@@ -42,22 +44,8 @@ export type AgentScope = ReviewScope | BreakdownScope;
  * 词的服从度差得远——那种分叉在界面上没有任何地方看得出来，只会表现成「有时候
  * 它还是提了别的清单的建议」。
  *
- * ## 这句话的约束力，两条路上不一样
- *
- * **调接口那条是硬的**：下面 `buildMessages` 真的按 `listId`（或 `taskId`）把任务
- * 筛掉了，模型压根看不见别的清单，连它们的 id 都不知道，想提也提不出来。
- *
- * **CLI 那条是软的**：AI 是另一个进程，自己去读 `data/tasks/`，服务端筛不了它。
- * 这句话就是全部的约束——模型不听话时，一次「只回顾这份清单」照样可能带回别的
- * 项目的建议。
- *
- * **没有在合并那一步补一道硬拦截，是权衡过的。** `mergeOutbox` 只校验形状、字段
- * 白名单、任务存不存在，没有任何范围概念；要让它知道范围，就得把范围从 runner
- * 传到合并那条路上，而那条路是**故意跟 runner 解耦的**（`outbox.ts` 已经 import
- * 了 `expand.ts` 的 `emitAgentStatus`，反向 import 是真的运行时循环，`expand.ts`
- * 里 `startApi` 那段注释专门讲过为什么不直接调 `mergeOutbox`）。而越界的后果只是
- * 「一条提在别的项目任务上的建议，他自己点不点」——不改数据、可以忽略。
- * 代价和后果不匹配，所以先不做；真开始碍事了，从这里往合并那条路传范围。
+ * 接口模式先按范围读取任务，写 outbox 前用本次发送的任务 ID 核对回顾结果。
+ * CLI 进程按提示词自行读取文件，指定清单回顾通过专用 outbox 交付并核对范围。
  *
  * ## 判据是 `'taskId' in scope`
  *
@@ -209,16 +197,13 @@ export const clockLine = (): string => {
   return `现在是 ${nowIso()}（本地时间 ${d.toLocaleString('zh-CN')}，周${week}）。所有相对日期以此为准。`;
 };
 
-/**
- * 拼这次要发的两条消息。
- *
- * **贴进去的数据跟 CLI 那条路读到的是同一份、同样全**——不做「只发未完成的任务」
- * 这类省钱裁剪。裁了的话同一颗按钮在两种模式下会给出不同的建议，而界面上没有
- * 任何地方会说「这次 AI 少看了一半数据」。
- * ponytail: 任务上千条时这个提示词会很长（很贵）。真碰上了再按时间窗裁，
- * 并且要在界面上说清楚裁了什么。
- */
-export function buildMessages(kind: AgentKind, scope?: AgentScope): Array<{ role: 'system' | 'user'; content: string }> {
+type ChatMessage = { role: 'system' | 'user'; content: string };
+
+/** 组装本次模型请求，同时记录指定清单回顾实际发送的任务范围。 */
+function prepareMessages(kind: AgentKind, scope?: AgentScope, pendingInbox?: InboxItem[]): {
+  messages: ChatMessage[];
+  reviewTaskIds?: ReadonlySet<string>;
+} {
   const workflow = kind === 'expand' ? 'workflows/expand.md'
     : kind === 'board' ? 'workflows/board.md'
       : kind === 'breakdown' ? 'workflows/breakdown.md'
@@ -234,13 +219,14 @@ export function buildMessages(kind: AgentKind, scope?: AgentScope): Array<{ role
 
   const j = (label: string, v: unknown): string => `## ${label}\n\n${JSON.stringify(v, null, 2)}`;
   const parts = [clockLine(), ''];
+  let reviewTaskIds: ReadonlySet<string> | undefined;
   // 上次 outbox 校验失败的提示——跟 CLI 路对齐，两路都让 AI 看得到上次的错，
   // self-correcting 才闭合。`readLastOutboxError` 在 store.ts。
   const lastError = readLastOutboxError();
   if (lastError) parts.push(lastError, '');
 
   if (kind === 'expand') {
-    parts.push(j('data/inbox/ 里 processed: false 的条目', readInbox().filter((x) => !x.processed)));
+    parts.push(j('data/inbox/ 里 processed: false 的条目', pendingInbox ?? readInbox().filter((x) => !x.processed)));
     parts.push('', j('data/lists/（填 listId 用，对不上就写 null）', readLists()));
   } else if (kind === 'board') {
     // board 只看 tasks 和 inbox（见 workflows/board.md Step 1），不读
@@ -280,8 +266,7 @@ export function buildMessages(kind: AgentKind, scope?: AgentScope): Array<{ role
     // 省钱那一半就没了；只筛不说，模型看到的是一份「全部任务」，会拿一份残缺的
     // 数据去下「你手上只有三件事」这种跨任务判断。
     const tasks = readTasks();
-    // 收窄到清单范围。`AgentScope` 是联合，这里先按判据取出来——`buildMessages`
-    // 是唯一一处真的按范围筛数据的地方（CLI 那条路筛不了，见 `scopeLine` 那段）。
+    // 发送内容和验收范围取同一次快照。请求期间移入的任务未提交给模型。
     const list = scope && 'listId' in scope ? scope : null;
     const mine = list ? tasks.filter((t) => t.listId === list.listId) : tasks;
     if (list) {
@@ -291,8 +276,10 @@ export function buildMessages(kind: AgentKind, scope?: AgentScope): Array<{ role
       // 建议的任务直接跳过」，dismissed 的更要跳过——全量塞进去的话，模型既可能
       // 把已忽略的意见再提一遍，也白烧一份 token。
       const scopeTaskIds = new Set(mine.map((t) => t.id));
+      reviewTaskIds = scopeTaskIds;
       const proposals = readProposals().filter((p) => !p.dismissed && scopeTaskIds.has(p.taskId));
-      const insights = readInsights().filter((i) => !i.dismissedAt && i.taskIds.some((id) => scopeTaskIds.has(id)));
+      const insights = readInsights().filter((i) =>
+        !i.dismissedAt && i.taskIds.length > 0 && i.taskIds.every((id) => scopeTaskIds.has(id)));
       parts.push(j('data/tasks/', mine));
       parts.push('', j('data/lists/', readLists()));
       const propNote = proposals.length === 0 ? '（按范围筛过后无）' : '';
@@ -307,10 +294,17 @@ export function buildMessages(kind: AgentKind, scope?: AgentScope): Array<{ role
     }
   }
 
-  return [
-    { role: 'system', content: system },
-    { role: 'user', content: parts.join('\n') },
-  ];
+  return {
+    messages: [
+      { role: 'system', content: system },
+      { role: 'user', content: parts.join('\n') },
+    ],
+    reviewTaskIds,
+  };
+}
+
+export function buildMessages(kind: AgentKind, scope?: AgentScope, pendingInbox?: InboxItem[]): ChatMessage[] {
+  return prepareMessages(kind, scope, pendingInbox).messages;
 }
 
 /** 接口回来的形状，只取用得上的两处。 */
@@ -326,7 +320,7 @@ interface ChatResponse {
  * 不足时回的都是 4xx + 一段各不相同的 JSON，只报状态码的话用户在界面上看到
  * 「AI 失败：401」，既不知道是钥匙错还是没充值，也不知道该改哪一格。
  */
-export async function chat(cfg: AiConfig, messages: ReturnType<typeof buildMessages>, fetchFn: Fetcher, signal: AbortSignal): Promise<string> {
+export async function chat(cfg: AiConfig, messages: ChatMessage[], fetchFn: Fetcher, signal: AbortSignal): Promise<string> {
   const url = chatUrl(cfg.baseUrl);
   let res: Response;
   try {
@@ -372,9 +366,39 @@ export async function chat(cfg: AiConfig, messages: ReturnType<typeof buildMessa
  * 失败，跟 CLI 那条路「跑完了但没写出任何文件」是同一件事，界面上不该标红。
  */
 export async function runViaApi(kind: AgentKind, cfg: AiConfig, fetchFn: Fetcher, signal: AbortSignal, scope?: AgentScope): Promise<boolean> {
-  const entries = extractJson(await chat(cfg, buildMessages(kind, scope), fetchFn, signal));
+  const pending = kind === 'expand' ? readInbox().filter((item) => !item.processed) : undefined;
+  const versions = new Map(pending?.map((item) => [item.id, inboxVersion(item)]));
+  const { messages, reviewTaskIds } = prepareMessages(kind, scope, pending);
+  const entries = extractJson(await chat(cfg, messages, fetchFn, signal));
+  signal.throwIfAborted();
   if (entries.length === 0) return false;
-  writeOutboxFile(entries);
+  const checked = entries.map((raw, index) => {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('AI 返回的条目必须是对象');
+    const entry = raw as Record<string, unknown>;
+    if (kind === 'expand') {
+      const version = typeof entry.inboxId === 'string' ? versions.get(entry.inboxId) : undefined;
+      if (!version || !Array.isArray(entry.tasks)) throw new Error('AI 拆解指向了本次未提交的收件箱条目');
+      return { ...entry, inboxVersion: version };
+    }
+    if (kind === 'breakdown') {
+      const valid = scope && 'taskId' in scope && Object.keys(entry).length === 1 && Array.isArray(entry.updates)
+        && entry.updates.every((item) => item?.id === scope.taskId && item.patch
+          && Object.keys(item.patch).length === 1 && Array.isArray(item.patch.subtasks));
+      if (!valid) throw new Error('拆细结果只能建议修改目标任务的子任务');
+    }
+    if (kind === 'review' && ('tasks' in entry || 'inboxId' in entry)) throw new Error('回顾结果只能提交建议和观察');
+    if (reviewTaskIds) {
+      if (Array.isArray(entry.updates) && entry.updates.some((update) => !reviewTaskIds.has(update?.id))) {
+        throw new Error(`回顾结果第 ${index + 1} 项的建议目标不在本次清单范围内`);
+      }
+      if (Array.isArray(entry.insights) && entry.insights.some((insight) =>
+        Array.isArray(insight?.taskIds) && insight.taskIds.some((id: unknown) => typeof id !== 'string' || !reviewTaskIds.has(id)))) {
+        throw new Error(`回顾结果第 ${index + 1} 项的观察引用了本次清单范围外的任务`);
+      }
+    }
+    return entry;
+  });
+  writeOutboxFile(checked);
   return true;
 }
 

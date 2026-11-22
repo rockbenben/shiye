@@ -7132,11 +7132,13 @@ describe('App：两处「不该说话就闭嘴」', () => {
     expect(screen.queryByText(/条待拆解/)).toBeNull();
   });
 
-  it('有待拆的时候照样说——上一条不是把整句删了', async () => {
+  it('点击顶部待拆解提示进入收件箱', async () => {
     currentInbox = [{ id: 'i1', text: '随手记一句', createdAt: '2026-08-01T00:00:00.000Z', processed: false, taskIds: [] }];
     render(<NoMotion><AntApp><App /></AntApp></NoMotion>);
 
-    expect(await screen.findByText(/条待拆解/)).toBeDefined();
+    fireEvent.click(await screen.findByRole('button', { name: /条待拆解/ }));
+    expect(await screen.findByRole('heading', { name: '收件箱', level: 1 })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /条待拆解/ })).toBeNull();
   });
 
   it('**「回顾」这一屏整个不挂那条脚注**——那句「怎么再跑一遍」由这一屏自己常驻的那颗按钮说（ReviewView 的 runBlock），脚注说的是另一件事（有 N 条过期了），两句上下摆着就是一句话说两遍', async () => {

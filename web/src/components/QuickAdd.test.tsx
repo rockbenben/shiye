@@ -58,6 +58,14 @@ describe('QuickAdd', () => {
     expect(created[0].title).toBe('买牛奶');
   });
 
+  it('输入标题后可以用添加按钮提交', async () => {
+    const { created, type } = show();
+    type('买牛奶');
+    fireEvent.click(screen.getByRole('button', { name: '添加' }));
+    await waitFor(() => expect(created).toHaveLength(1));
+    expect(created[0].title).toBe('买牛奶');
+  });
+
   it('**建完输入框清空、留在原地**——这一行的形状是「连着记五条」，不是建完就收', async () => {
     const { input, type, enter } = show();
     type('买牛奶');
@@ -147,14 +155,14 @@ describe('QuickAdd', () => {
     show();
     const btn = screen.getByRole('button', { name: '新任务表单' });
     expect(btn.getAttribute('aria-expanded')).toBe('false');
-    expect(btn.textContent).toBe('⌄');
+    expect(btn.textContent).toBe('新任务表单 ⌄');
   });
 
   it('表单开着的时候：aria-expanded=true、字形翻成 ⌃——不然只有读屏知道状态', () => {
     show({ formOpen: true });
     const btn = screen.getByRole('button', { name: '新任务表单' });
     expect(btn.getAttribute('aria-expanded'), '表单开着而按钮说没开，那是假状态').toBe('true');
-    expect(btn.textContent).toBe('⌃');
+    expect(btn.textContent).toBe('新任务表单 ⌃');
   });
 
   it('屏幕上不写「完整表单」那四个字，名字仍然叫「新任务表单」', () => {

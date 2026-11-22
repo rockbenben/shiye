@@ -277,13 +277,9 @@ describe('行档列表容器：单列、封顶 --measure，跟卡片网格的两
     expect(ed).toMatch(/padding:\s*2px 2px 10px 13px/);
   });
 
-  // 390 上实测：那一簇两颗 chip 把输入框挤到 106px，打长句看不见自己写的字。
-  // 窄屏因此只让**带上值**的 chip 占位（空 chip 藏、⌄ 那条完整表单的路还在）。
-  it('窄屏只让带上值的 chip 占位', () => {
-    const narrow = insideMedia(bare, 'max-width: 767px');
-    expect(declarationsFor(narrow, '.ink-quickadd-chip:not(.ink-quickadd-chip-on)')).toMatch(/display:\s*none/);
-    // 宽屏不许跟着藏：那一行有 886px，让人多点一下才发现能挑什么，比挤输入框更亏。
-    expect(outsideAnyMedia(bare)).not.toMatch(/\.ink-quickadd-chip[^{]*\{[^}]*display:\s*none/);
+  it('添加区域过窄时，日期和清单控件换行，标题输入框保留宽度', () => {
+    expect(bare).toMatch(/@container\s*\(max-width:\s*480px\)\s*\{\s*\.ink-quickadd\s*\{\s*flex-wrap:\s*wrap/);
+    expect(declarationsFor(bare, '.ink-quickadd:has(.ink-quickadd-tools) .ink-quickadd-input')).toMatch(/flex-basis:\s*calc\(100% - 32px\)/);
   });
   it('识别提示那条带子**在流里**——absolute 那一版两行提示就压住输入行（实测压进去 40px）', () => {
     // 这条钉的是 batch9 I-1 那个 bug 的形状，不是它的一句话：提示里要重打一遍
@@ -918,7 +914,7 @@ describe('日历：固定 7 列网格，格子有最小高度 + 裁切，三种�
 
     // `@container` 不加特异度，跟顶层那两条一样重，谁写在后面谁赢——挪到文件
     // 前面去这一整块就静默失效了（`.ink-main` 那条媒体查询栽过同一个跟头）。
-    expect(bare.indexOf('@container'), '@container 那一块必须写在两条顶层高度后面，否则被它们盖掉')
+    expect(cm!.index, '日历 @container 必须写在两条顶层高度后面，否则被它们盖掉')
       .toBeGreaterThan(bare.indexOf('\n.ink-cal-monthgrid'));
   });
 
@@ -1063,11 +1059,11 @@ describe('FullCalendar 月视图 + 周/日视图：.fc-* 前缀族 + --fc-* 变�
     expect(m![1]).toMatch(/flex-wrap:\s*wrap/);
   });
 
-  it('.ink-cal-monthgrid：月视图那层高度壳，calc(100vh - 228px)（比周/日那条多减一行自己画的星期表头），不封 960 上限，overflow 是 hidden 不是 auto——一格装不下走 +N，那是月视图自己的溢出机制，再叠一层滚动条是两套溢出打架', () => {
+  it('.ink-cal-monthgrid：月视图为页头和工作区留空间，格内溢出用 +N 展开', () => {
     const m = bare.match(/\n\.ink-cal-monthgrid\s*(?=[,{])[^{}/]*\{([^}]*)\}/);
     expect(m, '.ink-cal-monthgrid 规则不见了').not.toBeNull();
     // 常数 228 跟周/日那条的 203 不一样：月视图多一行自己画的星期表头。
-    expect(m![1]).toMatch(/height:\s*max\(320px,\s*calc\(100vh - 228px\)\)/);
+    expect(m![1]).toMatch(/height:\s*max\(320px,\s*calc\(100vh - 228px - var\(--calendar-workspace-offset, 0px\)\)\)/);
     expect(m![1]).toMatch(/overflow:\s*hidden/);
   });
 
@@ -1095,12 +1091,12 @@ describe('FullCalendar 月视图 + 周/日视图：.fc-* 前缀族 + --fc-* 变�
     expect(m![1]).toMatch(/min-height:\s*24px/);
   });
 
-  it('.ink-cal-timegrid：周/日视图外层滚动容器，高度是 max(320px, min(calc(100vh - 203px), 960px))——960 那半还是 24 行 × 40px 的完整内容高度；60vh 换成 calc 是量出来的（1440×900 上底下空了 159px 白纸，而顶上那截 chrome 是固定像素高，vh 只能对一个高度）', () => {
+  it('.ink-cal-timegrid：周/日视图为页头和工作区留空间，最高 960px', () => {
     const m = bare.match(/\n\.ink-cal-timegrid\s*(?=[,{])[^{}/]*\{([^}]*)\}/);
     expect(m, '.ink-cal-timegrid 规则不见了').not.toBeNull();
     // **calc 而不是 vh**：顶上那截 chrome 是固定像素高、不随窗口缩放，
     // 「窗口高的百分之几」在任何一个高度上都只能对一次。
-    expect(m![1]).toMatch(/height:\s*max\(320px,\s*min\(calc\(100vh - 203px\),\s*960px\)\)/);
+    expect(m![1]).toMatch(/height:\s*max\(320px,\s*min\(calc\(100vh - 203px - var\(--calendar-workspace-offset, 0px\)\),\s*960px\)\)/);
     expect(m![1]).toMatch(/overflow:\s*hidden/);
   });
 
@@ -1612,7 +1608,7 @@ describe('附件：.ink-attach-* 一个群青都不许有', () => {
 // 全文件计数交叉核对，不手写清单（.ink-cal-weekday 那起事故的教训）。
 describe('任务行：.ink-trow-* 一个群青都不许有（.ink-trow-proposal 是唯一允许的例外，见下面单独那条）', () => {
   it('.ink-trow-* 规则块（勾选圈/行体/标题/到期/标签/子项数/更多/选中/待决建议/抓手/菜单/菜单里的按钮/铃铛/图钉/层级/可拖拽留白/AI 到期级联修复/行档那颗打卡火苗）一个群青都不许有（除了 .ink-trow-proposal 和 .ink-trow-due.ink-time-ai）', () => {
-    const rules = bare.match(/\n\.ink-trow-[\w-]*[^{}]*\{[^}]*\}/g);
+    const rules = bare.match(/\n[ \t]*(?:\.ink-view-panel-today )?\.ink-trow-[\w-]*[^{}]*\{[^}]*\}/g);
     expect(rules, '.ink-trow-* 规则块一条都没扫到').not.toBeNull();
     // 23 条：check / check-done / select / open / open-compact / title /
     // title-done / meta / meta .ink-pri-flag / due / due.ink-time-ai /
@@ -1651,7 +1647,7 @@ describe('任务行：.ink-trow-* 一个群青都不许有（.ink-trow-proposal 
     // 循环的射程里。
     // habit 是行档那颗打卡记号（🔥5 / 🔥2/3，整句话走 aria-label）：29 → 30。
     // 上的是 --ink-you，照样在下面那个「一个群青都不许有」的循环射程里。
-    expect(rules!.length, '应该有 30 条').toBe(30);
+    expect(rules!.length, '含今天窄屏的行体和标题两条规则').toBe(32);
     // .ink-trow-proposal 和 .ink-trow-due.ink-time-ai 是这一族里仅有的两条
     // 允许群青的规则（各自有单独的正向断言）——从「不许有」的循环里摘掉，
     // 不是整条规则松绑。
@@ -1665,8 +1661,7 @@ describe('任务行：.ink-trow-* 一个群青都不许有（.ink-trow-proposal 
     // 照这个写法排除，不是简单的 `.startsWith`。
     const mustBeQuiet = rules!.filter((r) =>
       !/^\n\.ink-trow-proposal\s*[,{]/.test(r) && !/^\n\.ink-trow-due\.ink-time-ai\s*[,{]/.test(r));
-    // 30 - 2 = 28（总数那条每加一档，这一条跟着加——排除的永远只有那两条）。
-    expect(mustBeQuiet.length, '应该排除掉恰好 2 条（.ink-trow-proposal、.ink-trow-due.ink-time-ai）').toBe(28);
+    expect(mustBeQuiet.length, '应该排除掉恰好 2 条（.ink-trow-proposal、.ink-trow-due.ink-time-ai）').toBe(rules!.length - 2);
     for (const r of mustBeQuiet) {
       expect(r.toUpperCase(), r).not.toContain('#2E3ED4');
       expect(r, r).not.toContain('--ink-ai');
@@ -1802,12 +1797,12 @@ describe('任务行：.ink-trow-* 一个群青都不许有（.ink-trow-proposal 
   // 错位很明显。现在 .ink-trow 自己只有普通的 4px，28px 收进
   // .ink-trow-draggable 这个只在「这一行可能有抓手」时才加的修饰类，见下面
   // 单独那条。
-  it('.ink-trow：自己只有普通的 4px 内边距，不再无条件带 28px 抓手位', () => {
+  it('.ink-trow：横向内边距为 4px，抓手位由独立规则预留', () => {
     const m = bare.match(/\n\.ink-trow\s*(?=[,{])[^{}/]*\{([^}]*)\}/);
     expect(m, '.ink-trow 规则不见了').not.toBeNull();
     // 变异验证锚点：把 28px 挪回 .ink-trow 本体——这条会红。
     expect(m![1]).not.toMatch(/28px/);
-    expect(m![1]).toMatch(/padding:\s*4px\s*;/);
+    expect(m![1]).toMatch(/padding:\s*\d+px\s+4px\s*;/);
   });
 
   // 整分支审查 D2：28px 抓手位只在这一行可能有抓手时才留（`TaskRow.tsx`
@@ -1917,8 +1912,7 @@ describe('密度开关：.ink-density-* 一个群青都不许有', () => {
   it('.ink-density-* 规则块（switch/btn/btn 分隔线/btn-active）一个群青都不许有', () => {
     const rules = bare.match(/\n\.ink-density-[\w-]*[^{}]*\{[^}]*\}/g);
     expect(rules, '.ink-density-* 规则块一条都没扫到').not.toBeNull();
-    // 4 条：switch / btn / btn + btn（分隔线）/ btn-active。
-    expect(rules!.length, '应该有 4 条').toBe(4);
+    expect(rules!.length, '含两端按钮的圆角规则').toBe(6);
     for (const r of rules!) {
       expect(r.toUpperCase(), r).not.toContain('#2E3ED4');
       expect(r, r).not.toContain('--ink-ai');
@@ -1938,7 +1932,7 @@ describe('密度开关：.ink-density-* 一个群青都不许有', () => {
   it('.ink-density-btn：点击目标够 24px', () => {
     const m = bare.match(/\n\.ink-density-btn\s*(?=[,{])[^{}/]*\{([^}]*)\}/);
     expect(m, '.ink-density-btn 规则不见了').not.toBeNull();
-    expect(m![1]).toMatch(/min-height:\s*24px/);
+    expect(Number(m![1].match(/min-height:\s*(\d+)px/)?.[1])).toBeGreaterThanOrEqual(24);
   });
 });
 
@@ -2407,10 +2401,9 @@ describe('界面审查：量出来的那几条别退回去', () => {
    * 最常按的。**它不表现为横向溢出**（`scrollWidth === clientWidth`，页面不
    * 横滚），所以只盯溢出的检查发现不了，是「点击目标够不够大」那一维量出来的。
    *
-   * 三条缺一不可：`overflow-x` 让整条栏自己滚，`flex-shrink: 0` 让按钮保持
-   * 原尺寸，记号也不许被压（它被压扁只是难看，但它一让位按钮就又开始挨压）。
+   * `overflow-x` 让中间的模块导航滚动，`flex-shrink: 0` 让搜索和设置按钮保持原尺寸。
    */
-  it('窄屏横栏：按钮不许被压扁，整条栏自己横滚', () => {
+  it('窄屏横栏：只有模块导航横滚，搜索和设置留在可视范围内', () => {
     // 取那条媒体查询的整块。**不用正则跨行匹配到 `\n}`**：一个只在行首出现的
     // 右花括号很难用正则可靠地圈住，而且写错了会静默圈到别处去（这个文件顶上
     // 那段约定说的就是这类事）。用下标切，出错时下面的 `toBeNull` 会说话。
@@ -2421,7 +2414,10 @@ describe('界面审查：量出来的那几条别退回去', () => {
     const block = bare.slice(start, end);
     const rail = block.match(/\.ink-modrail\s*\{([^}]*)\}/);
     expect(rail, '窄屏里没有 .ink-modrail 规则').not.toBeNull();
-    expect(rail![1], '栏不能横滚的话，放不下的按钮只能被压扁').toMatch(/overflow-x:\s*auto/);
+    expect(rail![1]).not.toMatch(/overflow-x:\s*auto/);
+    const nav = block.match(/\.ink-modrail > nav\s*\{([^}]*)\}/);
+    expect(nav?.[1]).toMatch(/overflow-x:\s*auto/);
+    expect(nav?.[1]).toMatch(/min-width:\s*0/);
     // **`flex-shrink: 0` 现在在媒体查询外面**：矮屏（横屏手机 812×375）上这条栏
     // 是竖着的，同一个 bug 换根轴照样发生——实测「搜索」「设置」各被压成 36×15。
     // 所以这里不再要求它出现在窄屏块里，只要求顶格那份有（下面单独一条守）。
@@ -2688,10 +2684,7 @@ describe('界面审查：量出来的那几条别退回去', () => {
     const nav = bare.slice(navAt, bare.indexOf('}', navAt));
     expect(nav, '模块导航那一层不滚的话，放不下时只能压扁按钮').toMatch(/overflow-y:\s*auto/);
     expect(nav, 'flex 子项不压 min-height: 0 就不会真的滚').toMatch(/min-height:\s*0/);
-    // **必须关在宽屏媒体查询里。** 一个轴设了非 visible 的 overflow，另一个轴会
-    // 跟着算成 auto——窄屏上这条栏是横着的，nav 会自己横向滚（实测 239px 宽、
-    // scrollWidth > clientWidth），把本该由 .ink-modrail 承担的横滚抢走，而藏
-    // 滚动条那两条只挂在栏上，于是一条只有一行高的栏里冒出一条横滚条。
+    // 桌面模块导航纵向滚动，手机用单独的横向布局。
     const wide = bare.lastIndexOf('@media (min-width: 768px)', navAt);
     expect(wide, '.ink-modrail > nav 没有关在宽屏媒体查询里').toBeGreaterThan(-1);
     expect(bare.indexOf('}', bare.indexOf('}', navAt) + 1), '媒体查询没有收尾').toBeGreaterThan(navAt);
@@ -2923,16 +2916,6 @@ describe('间距：相邻块叠出来的总空白有上限', () => {
     }
   });
 
-  /**
-   * 窄屏那条模块栏放不下 9 颗按钮时靠横滚（那是权衡过的，见 CSS 里那段），但滚动条
-   * 是藏掉的——没有渐隐的话，唯一的线索是最右那颗图标被切一半，读起来像画坏了。
-   * 390px（最常见的一档手机宽度）上被切的正好是「设置」。
-   */
-  it('窄屏模块栏有右缘渐隐——不然被切的图标看起来像坏了', () => {
-    const narrow = insideMedia(bare, 'max-width: 767px');
-    expect(declarationsFor(narrow, '.ink-modrail'), '横滚 + 藏滚动条 + 没有渐隐 = 图标像被切坏了')
-      .toMatch(/mask-image:\s*linear-gradient\(to right/);
-  });
 });
 
 /**

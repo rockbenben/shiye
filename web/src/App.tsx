@@ -4027,9 +4027,6 @@ export function App() {
               把随手记推到侧栏视觉上的底部，见 theme.css 里那条规则的注释。
               "top" 时侧栏的 Col 高度恒等于自己内容高度，没有多余空间，
               margin-top: auto 实测 computed 值恒为 0px。 */}
-          {/* gutter 从 24 收到 12：24 那会儿模块栏边缘到侧栏第一个字有 32px
-              （24 的一半 + 列自己的 12px 内边距），在这套本来就疏朗的排版里
-              是一道白带。竖向那个 24 留着——行与行之间不嫌松。 */}
           {/* **`wrap` 由 Row 自己关，不写一条 CSS 去盖它。**
               antd 的 `.ant-row` 带着 `flex-flow: row wrap`，写一条同名同特异度的
               `.ink-cols { flex-wrap: nowrap }` 去压它，赢的只是「谁的样式表注入得
@@ -4041,7 +4038,7 @@ export function App() {
               这场比赛。
 
               窄屏要留着换行：`xs={24}` 的堆叠正是靠它实现的。 */}
-          <Row gutter={[12, 24]} align="stretch" wrap={isNarrow} className="ink-cols">
+          <Row gutter={[0, 24]} align="stretch" wrap={isNarrow} className="ink-cols">
             {/* **三栏的 `min-width` 现在全在 theme.css 里**，不再有内联的那一份。
                 不加它的话，flex 子项的自动最小宽度默认是「内容的 min-content 尺寸」，
                 一段不带空格的长文本（比如粘一段 URL 进收件箱）会把这个 Col 的自动
@@ -4193,7 +4190,14 @@ export function App() {
                     标签页标题读的就是它，两处各算一遍迟早会各说各话——而
                     `lib/pageTitle.ts` 存在的意义正是「屏幕上和标签页上是同
                     一句话」。 */}
-                <h1 className="ink-view-title">{pageTitle}</h1>
+                <div className="ink-view-heading">
+                  <h1 className="ink-view-title">{pageTitle}</h1>
+                  {view === 'today' && (
+                    <p className="ink-view-date">
+                      {now.toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' })}
+                    </p>
+                  )}
+                </div>
                 <div className="ink-view-actions">
                   {/* AI 那边挂着多少东西。原来在顶栏右边，顶栏删掉之后挪到这儿
                               ——三句全是「有才说」，大部分时间这一整块不渲染。 */}
@@ -4204,7 +4208,12 @@ export function App() {
                       待拆解」是噪音，而且收件箱本来就大部分时间是空的——那才是正常
                       状态，不需要每一屏都汇报一次。下面「AI 建议 N 条待确认」从一开始
                       就是这么写的（`proposals.length > 0 &&`），这里补齐。 */}
-                  {pendingInboxCount > 0 && <span>收件箱 <b>{pendingInboxCount}</b> 条待拆解</span>}
+                  {pendingInboxCount > 0 && view !== 'inbox' && (
+                    <button type="button" className="ink-inbox-shortcut" onClick={() => navigate('inbox')}>
+                      收件箱 <b>{pendingInboxCount}</b> 条待拆解
+                      <span aria-hidden="true"> ›</span>
+                    </button>
+                  )}
           {/* 建议只渲染在各自的任务卡里，而那张卡很可能不在「今天」——回顾专挑
                       「在 doing 里躺很久的」，那种任务多半没有时间字段、进不了今天视图。
                       横幅说「在对应的任务卡上等你确认」，人却在默认视图上什么也看不到，
@@ -4264,11 +4273,6 @@ export function App() {
                       >卡</button>
                     </div>
                   )}
-                  {/* **「新任务」这颗按钮删了。** 滴答清单文档里桌面版加任务只有
-                      一个地方：「在任务列表页顶部的『任务添加栏』输入内容，按回车
-                      键即创建成功」，附加选项挂在**输入框右侧**。这里跟着改成
-                      同一个形状——那张完整表单的入口挪进了 QuickAdd 那一行的右端。
-                      `C` 键和命令面板里那条照旧通向它，没有变。 */}
                 </div>
               </div>
 

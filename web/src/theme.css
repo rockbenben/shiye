@@ -56,6 +56,11 @@
      现在这个值三个面都过：页面 5.71 / 侧栏 5.11 / 卡片 6.30。
      判据和量法见 `theme.css.test.ts` 里「对比度」那一节。 */
   --dim: #635B50;
+  --workspace-canvas: #f7f9f8;
+  --workspace-panel: #fff;
+  --workspace-line: #dce4e0;
+  --workspace-accent: #215e52;
+  --workspace-active: #e0eee8;
 
   /* 优先级三档的填充色（高=砖红/中=琥珀/低=灰）。不进 LIST_COLORS（App.tsx
      顶部那盘）、不落在群青 #2E3ED4 邻域——重了就分不清「这是它的优先级」
@@ -328,6 +333,7 @@ body {
    sticky + 100vh：整页滚动时这条栏不动。它回答的是「用哪个模块」，跟你滚到
    哪儿无关。 */
 .ink-modrail {
+  background: var(--workspace-active);
   flex: 0 0 56px;
   /* 不用 sticky、也不用 100vh：外壳自己就是一屏高（.ink-page），这一栏被
      stretch 拉满就行。 */  display: flex;
@@ -368,18 +374,12 @@ body {
   gap: 4px;
 }
 
-/* **只在宽屏（竖着摆）时让模块导航自己滚。**
+/* 宽屏模块导航纵向滚动。
    `.ink-modrail` 的直接子元素是 mark、这个 `<nav>`（模块导航，没有类名）、
    搜索、设置四个；`.ink-modrail-list` 是 nav **里面**的 ul，给它写 overflow
    不起作用——flex 的收缩只发生在直接子项上，实测 ul 高 308、内容也 308，
    一点没收。`min-height: 0` 是必需的：flex 子项的自动最小尺寸是内容高，
    不压到 0 它不会真的滚。
-
-   **必须关在这条媒体查询里。** 一个轴设了非 visible 的 overflow，另一个轴会
-   跟着算成 `auto`——窄屏上这条栏是横着的，于是 nav 自己横向滚了起来（实测
-   宽 239px、scrollWidth > clientWidth），把本该由 `.ink-modrail` 承担的横滚
-   抢了过去；而藏滚动条那两条只挂在 `.ink-modrail` 上，nav 上没有，全局
-   `* { scrollbar-width: thin }` 就在一条只有一行高的栏里画出一条横滚条。
 
    `align-self: stretch`：外层是 `align-items: center`，不写这条 nav 只有一颗
    按钮那么宽（实测 46px），而 `:focus-visible` 的描边是 2px + 2px 偏移，
@@ -493,47 +493,22 @@ body {
     flex-direction: row;
     justify-content: flex-start;
     gap: 2px;
-    padding: 6px 12px;
+    padding: 6px 8px;
     border-right: 0;
     border-bottom: 1px solid var(--rule);
-    /* 放不下就自己横滚，别把按钮压扁——理由整段在下面 .ink-modrail-btn 上。
-       滚动条藏掉：这条栏只有一行高，一条横滚条会吃掉三分之一。 */
-    overflow-x: auto;
-    scrollbar-width: none;
-    /* **右缘渐隐，告诉人「还能往右滑」。**
-       上面那条决定（放不下就横滚、不压扁按钮）是对的，但它留下一个问题：滚动条
-       藏掉之后，唯一的线索是最右边那颗图标被切掉一半——那读起来像画坏了，不像
-       「后面还有」。实测 390px（最常见的那档手机宽度）上被切掉的正好是「设置」。
-
-       **常驻不判断**：这条栏是 `justify-content: flex-start`，放得下的时候右端
-       本来就是空的底色，渐隐落在空处，看不出来；只有真的溢出时它才落在图标上。
-       所以不需要一个「溢出了没有」的 JS 判断。
-       代价：滑到最右端时渐隐还在（纯 CSS 判断不了滚动位置）。比起「图标像坏了」
-       这是更小的问题。 */
-    mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
   }
-  .ink-modrail::-webkit-scrollbar { display: none; }
-  .ink-modrail-mark { margin: 0 8px 0 0; flex-shrink: 0; }
-  .ink-modrail-list { flex-direction: row; }
-  /* **躺平之后 9 颗 36px 的按钮在 375px 的屏上放不下**（9×36 + 记号 + 内边距
-     + 间隙 ≈ 392px），而这条栏原来没拦着 flex 收缩，于是浏览器把收缩量全摊给
-     了外层那两个光杆按钮——「搜索」和「设置」（另外七颗包在 `.ink-modrail-list`
-     里，那是一个有内容的嵌套 flex，压不动）。实测：
-
-       320px → 搜索/设置各 15px；375px → 各 18px；414px 及以上 → 36px
-
-     36px 高、15px 宽的按钮在手机上按不准，而这两颗恰恰是这条栏上最常按的
-     （搜索、设置）。**这不是横向溢出**：`scrollWidth === clientWidth`，页面
-     不横滚——只盯溢出的检查一辈子也发现不了它，是「点击目标够不够大」那一维
-     量出来的。
-
-     改法是让它们保持原尺寸、整条栏自己横滚，跟手机上的标签条同一个手势。
-     不去调小按钮：36px 已经是这个应用所有图标按钮的统一尺寸，为了塞下而缩小
-     等于把问题从两颗摊到九颗。整条栏横滚那半写在上面 `.ink-modrail` 里。 */
-  /* `flex-shrink: 0` 已经提到媒体查询外面了（横竖两根轴都要），这儿不再重复。 */
-  /* `margin-left: auto` 在能横滚的容器里会把「设置」推到内容尽头而不是屏幕
-     右缘——那正是要的：它仍然是这条栏的最后一项，只是要滑到头才看得见。 */
-  .ink-modrail-foot { margin-top: 0; margin-left: auto; }
+  /* 搜索和设置留在屏幕上，只有中间的模块导航可以横滚。 */
+  .ink-modrail > nav {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 4px;
+    overflow-x: auto;
+  }
+  .ink-modrail-mark { margin: 0 4px 0 0; flex-shrink: 0; }
+  .ink-modrail-list { flex-direction: row; gap: 1px; }
+  .ink-modrail-sep { margin-top: 0; padding-top: 0; }
+  .ink-modrail-sep::before { display: none; }
+  .ink-modrail-foot { margin-top: 0; }
 }
 
 /* **顶栏整条删了**（`.ink-header` / `.ink-wordmark` 两条规则跟着删）。它只装
@@ -546,11 +521,23 @@ body {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px 20px;
-  font-family: var(--font-mono);
+  gap: 6px 12px;
   font-size: 12px;
   color: var(--dim);
 }
+
+.ink-inbox-shortcut {
+  min-height: 32px;
+  padding: 4px 9px;
+  border: 1px solid var(--workspace-line);
+  border-radius: 7px;
+  background: var(--workspace-canvas);
+  color: var(--ink-you);
+  font: inherit;
+  cursor: pointer;
+}
+
+.ink-inbox-shortcut:hover { background: var(--workspace-active); }
 
 /* 数字用群青——它数的是 AI 产出的东西（还没拆的、还没确认的），跟收件箱那个
    计数同一个语义。 */
@@ -568,6 +555,7 @@ body {
      白带（量出来的），而右边挨着的是窗口边缘，那 32px 是有用的。两边不对称
      是有理由的，写在这儿免得下一个人「顺手改齐」。 */
   padding: 24px 32px 24px 16px;
+  background: var(--workspace-canvas);
   flex: 1 1 auto;
   min-height: 0;
   display: flex;
@@ -735,7 +723,24 @@ body {
    `left: -6px`）伸出去的部分就被裁掉——实测 `elementFromPoint` 打在界线正中央
    命中的是隔壁的看板列，界线看得见却点不着。侧栏那一列是 `overflow: visible`，
    所以它那条一直好使，两条界线的差别只在这一个属性上。 */
-.ink-board-col { overflow-y: auto; }
+.ink-board-col {
+  overflow-y: auto;
+  background: var(--workspace-panel);
+}
+
+@media (min-width: 768px) {
+  .ink-cols > .ink-board-col {
+    /* 日历按视口高度排格，扣掉工作区内边距和加高后的页头。 */
+    --calendar-workspace-offset: 56px;
+    padding: 16px clamp(12px, 2vw, 32px) 24px;
+    border: 1px solid var(--workspace-line);
+    border-radius: 14px;
+  }
+
+  .ink-cols:has(> .ink-detail-col) > .ink-board-col {
+    padding-inline: 12px;
+  }
+}
 
 /* **这一块必须摆在上面那几条后面。** 媒体查询不加特异度：`@media` 里的
    `.ink-main` 跟外面那条 `.ink-main` 一样重，谁写在后面谁赢。这一块原来放在
@@ -768,6 +773,7 @@ body {
   .ink-main {
     display: block;
     overflow: visible;
+    background: var(--workspace-panel);
   }
   .ink-rail-col,
   .ink-board-col {
@@ -830,8 +836,7 @@ body {
      `top`/高度里的 24px 是 .ink-main 的上内边距——不减掉的话这一栏底部会有
      一截探到视口外面，随手记跟着看不见。 */
   .ink-rail-col {
-    border-right: 1px solid var(--rule);
-    padding-right: 24px;
+    padding-right: 12px;
     /* 高度由外壳给（上面 .ink-rail-col 那条 height: 100%），这里只管
        「里面怎么分」：导航那一段滚，搜索框和随手记钉在两头。 */
     display: flex;
@@ -1260,7 +1265,7 @@ body {
   line-height: 1.6;
   text-align: left;
   cursor: pointer;
-  border-radius: 2px;
+  border-radius: 7px;
 }
 
 .ink-nav-item:hover {
@@ -1271,8 +1276,8 @@ body {
    太重，而且会把石墨黑的字压成白色，等于让「当前」这件事去抢「谁写的」那个
    通道。 */
 .ink-nav-item[aria-current='page'] {
-  background: rgba(0, 0, 0, 0.05);
-  box-shadow: inset 2px 0 0 var(--ink-you);
+  background: var(--workspace-active);
+  box-shadow: inset 3px 0 0 var(--workspace-accent);
   font-weight: 600;
 }
 
@@ -1686,8 +1691,9 @@ body {
 
 .ink-view-title {
   margin: 0;
-  font-size: 15px;
-  font-weight: 600;
+  font-size: 30px;
+  font-weight: 700;
+  line-height: 1.2;
   color: var(--ink-you);
   /* 屏头挤的时候宁可让右边那组整体换行（下面 media 那段），也不能让标题
      自己断词——实测 768–880px 的平板宽度上「全部」被竖着折成两行。
@@ -1696,6 +1702,18 @@ body {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.ink-view-heading {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ink-view-date {
+  margin: 5px 0 0;
+  color: var(--dim);
+  font-size: 13px;
+  line-height: 1.4;
 }
 
 /* ── 收件箱输入框 ── */
@@ -1715,9 +1733,9 @@ body {
 }
 
 .ink-composer {
-  background: var(--sheet);
-  border: 1px solid var(--rule);
-  border-radius: 4px;
+  background: var(--workspace-panel);
+  border: 1px solid var(--workspace-line);
+  border-radius: 10px;
   padding: 12px 13px;
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
@@ -1898,25 +1916,23 @@ body {
 
 .ink-view-bar {
   display: flex;
-  align-items: flex-end;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
   margin-bottom: 20px;
-  padding-bottom: 6px;
-  border-bottom: 1px solid var(--rule);
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--workspace-line);
 }
 
-/* 窄屏下「打开清单侧栏」那颗（组件层只在窄屏渲染它，见 App.tsx）。
-   `margin-right: auto` 让它和标题贴在一起靠左，而不是被 space-between
-   推到标题和右边那组控件正中间——跟 .ink-view-actions 那条是同一个坑。 */
+/* 窄屏的清单侧栏入口与标题并排。 */
 .ink-view-nav {
   flex: 0 0 auto;
-  margin-right: auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: 40px;
+  height: 40px;
   padding: 0;
   border: 0;
   border-radius: 3px;
@@ -1929,8 +1945,9 @@ body {
 
 .ink-view-nav:hover { color: var(--ink-you); background: rgba(0, 0, 0, 0.04); }
 
-/* 标题跟着那颗按钮走：有它的时候标题别再吃掉 auto 的余量。 */
-.ink-view-nav + .ink-view-title { margin-right: auto; }
+@media (max-width: 767px) {
+  .ink-view-nav { background: var(--workspace-canvas); }
+}
 
 /* 抽屉里的侧栏。抽屉自己已经有 24px 的内边距，侧栏那套「贴着栏边」的
    留白在里面会显得离边太远；同时抽屉的 body 是 flex 容器，侧栏靠
@@ -1962,8 +1979,8 @@ body {
   z-index: 20;
   margin: 0;
   padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px));
-  background: var(--paper);
-  border-top: 1px solid var(--rule);
+  background: var(--workspace-canvas);
+  border-top: 1px solid var(--workspace-line);
   box-shadow: 0 -6px 16px rgba(0, 0, 0, 0.05);
 }
 
@@ -2001,6 +2018,7 @@ body {
   display: block;
   margin: 0;
   padding: 0;
+  border-top: 0;
 }
 
 /* 触屏上按得到：默认 32px 高对一根手指偏窄，抬到 40。 */
@@ -2037,8 +2055,7 @@ body {
     align-items: center;
   }
   .ink-view-title {
-    flex: 1 1 auto;
-    min-width: 0;
+    font-size: 26px;
   }
   .ink-view-actions {
     flex: 1 1 100%;
@@ -2071,6 +2088,7 @@ body {
    会把密度开关摆到标题和按钮正中间那条缝隙里，不像「跟新任务并排」。 */
 .ink-view-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
 }
@@ -2083,8 +2101,7 @@ body {
 .ink-density-switch {
   display: inline-flex;
   border: 1px solid var(--rule);
-  border-radius: 4px;
-  overflow: hidden;
+  border-radius: 6px;
 }
 
 .ink-density-btn {
@@ -2101,7 +2118,7 @@ body {
   white-space: nowrap;
   /* 12px 字号 + 3px 竖内边距，接近 24px 点击目标下限——跟
      .ink-nav-add 同一条教训，不赌那几像素。 */
-  min-height: 24px;
+  min-height: 30px;
 }
 
 .ink-density-btn + .ink-density-btn {
@@ -2112,6 +2129,9 @@ body {
   background: var(--ink-you);
   color: var(--sheet);
 }
+
+.ink-density-btn:first-child { border-radius: 5px 0 0 5px; }
+.ink-density-btn:last-child { border-radius: 0 5px 5px 0; }
 
 /* 新建表单展开时跟下面的列表拉开一点，别贴着看板第一张卡。
    **宽度跟着它所属那一列走，不是跟着卡片走。** 它借了 `.ink-task-card` 的视觉
@@ -2697,6 +2717,25 @@ body {
    `.ink-review-nudge` 的 `margin-top: 28px` 和 `padding-top: 14px` 叠在一起，
    实测从最后一行到那句提示的文字之间有 74px 空白。三个互不相干的决定加出来的
    数，比任何一个单独看都大得多。 */
+.ink-today-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  max-width: var(--row-measure);
+  margin-bottom: 8px;
+  padding: 10px 12px;
+  background: var(--workspace-canvas);
+  border-inline-start: 3px solid var(--workspace-accent);
+  border-radius: 0 6px 6px 0;
+}
+
+.ink-today-summary .ink-source-meta {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
 .ink-today-list {
   padding-bottom: 12px;
 }
@@ -4738,6 +4777,7 @@ textarea.ink-field-bare:focus {
    `--row-measure` 之后这里没跟上，1440 下这一行的 ⌄ 停在 884，下面的行却
    一直铺到 1210。 */
 .ink-quickadd-wrap {
+  container-type: inline-size;
   max-width: var(--row-measure);
   margin: 0 0 2px;
 }
@@ -4759,21 +4799,18 @@ textarea.ink-field-bare:focus {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 7px 4px;
-  border-bottom: 1px solid var(--rule);
-  transition: border-bottom-color 0.18s ease;
+  padding: 7px 9px;
+  border: 1px solid var(--workspace-line);
+  border-radius: 10px;
+  background: var(--workspace-canvas);
 }
 
-/* 加号占的位置跟任务行左边那个勾选圈一模一样宽，标题才落在同一条竖线上：
-   .ink-trow 是 padding 4px + .ink-trow-check 24px + gap 8px = 36px，这里
-   照抄这三个数。差几像素就会看出来这一行不属于下面那一列。
-   （「今天」那种能拖排序的行左边另留 28px 给抓手，对不齐——那是那个视图
-   自己的偏移，不为它把这一行也推过去。） */
+/* 加号与下方任务的完成控件共用 24px 列宽。 */
 .ink-quickadd-plus {
   width: 24px;
   text-align: center;
-  color: var(--dim);
-  font-size: 15px;
+  color: var(--workspace-accent);
+  font-size: 21px;
   line-height: 1;
   user-select: none;
 }
@@ -4799,35 +4836,45 @@ textarea.ink-field-bare:focus {
 
 .ink-quickadd-input::placeholder { color: var(--dim); }
 
-/* 加任务行右端那颗「新任务表单」。**跟加号一样淡**：这一行的主角是中间那条
-   输入框，两端各一个安静的记号，谁也不抢。
-   中间试过带上「完整表单」四个字（理由是「光一个 ⌄ 说不出下面是什么」），
-   看了实物之后撤掉：这一行本来就靠右端那一颗，多四个字把它顶成了一条带标签
-   的工具条，而 `title` 和读屏那份名字一直在说这是什么。撤的是**可见文字**，
-   不是入口——名字仍然叫「新任务表单」，跟快捷键表、设置里那两条说明一致。
-   开合状态由字形自己说（⌄ 收 ⌃ 开，见 QuickAdd.tsx）。 */
 .ink-quickadd-more {
   display: inline-flex;
   align-items: center;
   gap: 3px;
   flex: 0 0 auto;
-  height: 24px;
+  min-height: 32px;
   /* 字形窄，实测 20×24，够不到全站 24px 点击目标下限（同 `.ink-nav-add`、
      `.ink-trow-more` 那条教训）。只补宽度，不改字号与内边距——它看起来还是
      一个安静的记号，只是点得着了。 */
   min-width: 24px;
   padding: 0 6px;
   border: 0;
-  border-radius: 3px;
+  border-radius: 6px;
   background: none;
   color: var(--dim);
   font: inherit;
-  font-size: 14px;
+  font-size: 12px;
+  white-space: nowrap;
   line-height: 1;
   cursor: pointer;
 }
 
 .ink-quickadd-more:hover { color: var(--ink-you); background: rgba(0, 0, 0, 0.05); }
+
+.ink-quickadd-submit {
+  min-height: 32px;
+  flex: 0 0 auto;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--workspace-accent);
+  color: var(--workspace-panel);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.ink-quickadd-submit:hover { background: #194b41; }
+.ink-quickadd-submit:disabled { opacity: 0.55; cursor: default; }
 
 /* 输入框右端那一簇：日期 chip · 清单 chip · ⌄（batch9 I-4）。
    原来这一行右端只有一颗 ⌄，隐形、无边框、离输入框起点 798px（1280 卡档实测），
@@ -4836,11 +4883,12 @@ textarea.ink-field-bare:focus {
    **贴着行的右缘，不跟着文字跑**：输入框是 `flex: 1`，让 chip 跟着打出的字走
    的话，每敲一个字整簇就横向抖一次。 */
 .ink-quickadd-tools {
-  display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0;
+  display: inline-flex; align-items: center; gap: 4px; min-width: 0;
 }
 
 .ink-quickadd-chip {
-  display: inline-flex; align-items: center; min-height: 24px;
+  display: block; min-height: 24px; min-width: 0; max-width: 10em;
+  overflow: hidden; text-overflow: ellipsis;
   font: inherit; font-size: 12px; line-height: 1;
   color: var(--dim); background: none;
   border: 1px solid var(--rule); border-radius: 999px;
@@ -4862,46 +4910,24 @@ textarea.ink-field-bare:focus {
    两处都不把人写的字和规则算出的字混在同一个实线里。 */
 .ink-quickadd-chip-smart { border-style: dashed; }
 
-/* 窄屏（跟 `lib/narrow.ts` 的 NARROW_QUERY 同一个 767）：**只有带上值的 chip
-   才占位**。390 上实测那一簇把输入框挤到 106px——手机上打一句二十几个字，
-   看不见自己正在打的字，而这一行的全部意义就是「先把它记下来」。
-   空 chip（写着「日期」「清单」）在窄屏藏掉，⌄ 那条完整表单的路还在；
-   一旦有了值（挑过的、或者句子里认出来的）chip 就回来——那时候它说的是
-   「这条会排到哪天」，正是需要看见的一句。
-   宽屏不这么做：那一行有 886px，让一个人多点一下才看得到能挑什么，
-   比挤掉输入框更亏。 */
-@media (max-width: 767px) {
-  .ink-quickadd-chip:not(.ink-quickadd-chip-on) { display: none; }
+/* 按录入区的实际宽度换行，适用于手机和打开详情后的窄任务栏。 */
+@container (max-width: 480px) {
+  .ink-quickadd { flex-wrap: wrap; }
+  .ink-quickadd-indent { padding-left: 9px; }
+  .ink-quickadd:has(.ink-quickadd-tools) .ink-quickadd-input {
+    flex-basis: calc(100% - 32px);
+  }
+  .ink-quickadd-tools { margin-inline-end: auto; }
+  .ink-quickadd-more, .ink-quickadd-submit, .ink-quickadd-chip { min-height: 36px; }
 }
 
 
-/* 焦点：**加深下界线，不画一圈光晕。** 一圈 outline 又把它变回一个盒子；
-   一条变黑变粗的下界线是纸上「正在写这一行」的样子。仍然是看得见的焦点
-   提示（对比度从 --rule 跳到 --ink-you，不是只靠颜色微调）。 */
+/* 输入框聚焦时点亮整条录入区的边框。 */
 .ink-quickadd-input:focus { outline: none; }
-.ink-quickadd:focus-within { border-bottom-color: var(--ink-you); }
+.ink-quickadd:focus-within { border-color: var(--workspace-accent); }
 
-/* **整行的悬停反馈**——原来只有右端那两颗（`.ink-quickadd-more:hover`、
-   chip 自己）会对鼠标有反应，输入框本体那一大片**整条不响应**。
-   而 `.ink-quickadd-input` 是 `flex: 1`，点哪儿都能聚焦：也就是说**功能上
-   整行都是入口，视觉上只有 20px 宽的一颗 ⌄ 像是入口**。这就是「+ 添加任务」
-   那一行看着不像一个输入框的直接原因——不是缺边框，是缺「这儿可以点」的反馈。
-
-   **用 `color-mix` 而不是 `rgba(0,0,0,0.05)`**：同文件里那条一次性的半透明
-   墨色是被守卫盯着的（`theme.css.test.ts`「不许再往回写那种一次性的半透明
-   墨色」），而 `color-mix(in srgb, var(--ink-you) N%, transparent)` 是这一份
-   样式表现在的写法——墨色是变量，浓度是参数。
-
-   **只加背景，不加边框、不改圆角**：下划线式输入是这个仓库刻意的语言
-   （见上面 `.ink-quickadd:focus-within` 那条——一条变黑的下界线就是纸上
-   「正在写这一处」的样子），搜索框和 `.ink-field-bare` 走的是同一条。
-   在这一轮把它改成方框是重设计，不是打磨。
-
-   **`border-radius: 4px` 配在 wrap 上不行**：`.ink-quickadd` 自己有
-   `padding: 7px 4px`，背景要贴着下划线那一行的整条宽度，所以圆角给在这一层。 */
 .ink-quickadd:hover {
-  background: color-mix(in srgb, var(--ink-you) 4%, transparent);
-  border-radius: 4px 4px 0 0;
+  background: var(--workspace-active);
 }
 
 /* 识别提示占一条**常驻的带子**，带子自己在流里。这条带子要同时保住两件事，
@@ -5535,7 +5561,7 @@ textarea.ink-field-bare:focus {
    所以只要这一栏底下还有别的东西，中间那栏必定溢出。换行之后正是这种情形，
    文件末尾那个 `@container` 补的就是这一档，两条常数在那儿各减一次。 */
 .ink-cal-timegrid {
-  height: max(320px, min(calc(100vh - 203px), 960px));
+  height: max(320px, min(calc(100vh - 203px - var(--calendar-workspace-offset, 0px)), 960px));
   overflow: hidden;
 }
 
@@ -5625,7 +5651,7 @@ textarea.ink-field-bare:focus {
    才是滴答的样子。**不滚**（`overflow: hidden` 而不是 auto）：一格装不下的
    走 `+N`，那是月视图自己的溢出机制，再叠一层滚动条是两套溢出打架。 */
 .ink-cal-monthgrid {
-  height: max(320px, calc(100vh - 228px));
+  height: max(320px, calc(100vh - 228px - var(--calendar-workspace-offset, 0px)));
   overflow: hidden;
 }
 
@@ -5700,9 +5726,9 @@ textarea.ink-field-bare:focus {
    改另一个；`overflow-y: auto` 是因为它被压到 260 之后里面那份
    `.ink-sched`（`flex: 1; min-height: 0`）会缩，但内容不会自己滚。 */
 @container (max-width: 799.98px) {
-  .ink-cal-timegrid { height: max(200px, min(calc(100vh - 483px), 960px)); }
+  .ink-cal-timegrid { height: max(200px, min(calc(100vh - 483px - var(--calendar-workspace-offset, 0px)), 960px)); }
 
-  .ink-cal-monthgrid { height: max(200px, calc(100vh - 508px)); }
+  .ink-cal-monthgrid { height: max(200px, calc(100vh - 508px - var(--calendar-workspace-offset, 0px))); }
 
   .ink-cal-sched { max-height: 260px; overflow-y: auto; }
 }
@@ -6638,13 +6664,13 @@ textarea.ink-field-bare:focus {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 4px;
-  border-bottom: 1px solid var(--rule);
+  padding: 8px 4px;
+  border-bottom: 1px solid var(--workspace-line);
   transition: background-color 0.15s ease;
 }
 
 .ink-trow:hover {
-  background: rgba(0, 0, 0, 0.02);
+  background: var(--workspace-canvas);
 }
 
 /* 左边常驻留 28px 给排序抓手（修复轮 1 · M-1，整分支审查 D2 收窄射程）——
@@ -6817,6 +6843,22 @@ textarea.ink-field-bare:focus {
 @media (max-width: 767px) {
   .ink-trow {
     mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
+  }
+
+  .ink-view-panel-today .ink-trow {
+    min-height: 48px;
+    mask-image: none;
+  }
+
+  .ink-view-panel-today .ink-trow-open {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  .ink-view-panel-today .ink-trow-title {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 }
 

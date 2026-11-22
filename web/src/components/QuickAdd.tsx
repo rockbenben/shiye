@@ -158,6 +158,9 @@ export function QuickAdd({ onCreate, view, boardFilter, now, defaults, indent, l
       <form
         className={`ink-quickadd${indent ? ' ink-quickadd-indent' : ''}`}
         onSubmit={(e) => { e.preventDefault(); void submit(); }}
+        onBlur={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget)) setFocused(false);
+        }}
       >
         <span className="ink-quickadd-plus" aria-hidden="true">+</span>
         <input
@@ -169,7 +172,6 @@ export function QuickAdd({ onCreate, view, boardFilter, now, defaults, indent, l
           disabled={busy}
           onChange={(e) => setText(e.target.value)}
           onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
           // Esc 清空。**不 blur**：清掉打错的一句之后多半是接着重打，把焦点
           // 一起收走等于再点一次输入框。
           // **也不 stopPropagation**：全局那个 Esc 除了搜索框那一支，还负责
@@ -282,8 +284,13 @@ export function QuickAdd({ onCreate, view, boardFilter, now, defaults, indent, l
         title="新任务表单（备注、子任务、重复、附件…）"
         onClick={onToggleForm}
       >
-        <span aria-hidden="true">{formOpen ? '⌃' : '⌄'}</span>
+        新任务表单 <span aria-hidden="true">{formOpen ? '⌃' : '⌄'}</span>
       </button>
+      {text.trim() && (
+        <button type="submit" className="ink-quickadd-submit" disabled={!title || busy}>
+          添加
+        </button>
+      )}
       </form>
       {/* 识别到什么、原话里哪几个字被读走了。样式跟表单里那条共用
           `.ink-smart-hint`，渲染的是同一个组件——两处说的是同一件事，

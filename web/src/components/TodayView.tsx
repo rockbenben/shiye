@@ -467,8 +467,8 @@ export function TodayView({ tasks, preRead, now, onPatch, onEditTask, onDelete, 
                 每条看着都不大、加起来六小时这件事只有在有人加起来的时候才看得
                 见）。整句怎么拼在 lib/workload.ts，数的是跟这个列表完全同一批
                 任务，几个数字不会各说各的。 */}
-            <p className="ink-source-meta ink-mono">
-              {meta}
+            <div className="ink-today-summary">
+              <p className="ink-source-meta">{meta}</p>
               {/* **全站都叫「改到」，一颗「推到」都不留。**
                   同一个动作在确认框（「把 N 条过期的改到今天？」）、命令面板
                   （「把 N 条过期的改到今天」）、事后那句提示（「N 条过期的改到了
@@ -486,12 +486,11 @@ export function TodayView({ tasks, preRead, now, onPatch, onEditTask, onDelete, 
               {onDeferOverdue && overdueHere.length > 0 && (
                 <Button
                   size="small"
-                  type="text"
-                  style={{ marginInlineStart: 8 }}
+                  type="default"
                   onClick={() => onDeferOverdue(overdueHere)}
                 >{`${overdueHere.length} 条改到今天`}</Button>
               )}
-            </p>
+            </div>
             <DndContext
               sensors={sensors}
               collisionDetection={closestCenter}

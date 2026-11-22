@@ -454,6 +454,12 @@ body {
 /* 设置沉到底。 */
 .ink-modrail-foot { margin-top: auto; }
 
+.ink-worklog-report { margin-top: 16px; overflow-wrap: anywhere; }
+.ink-worklog-report h3 { margin: 16px 0 8px; }
+.ink-worklog-report details { border-top: 1px solid var(--rule); padding: 8px 0; }
+.ink-worklog-report summary { cursor: pointer; }
+.ink-worklog-report ul { padding-inline-start: 24px; }
+
 /* 竖栏上段与段之间的分隔（功能模块分两批：日历/四象限 是「换个界面看同一批
    任务」，习惯/专注统计/纪念日/回顾 是「另一件事」）。**一道短线，不是通栏**：
    通栏会把这条 56px 的窄栏切成两截，看着像两个东西。

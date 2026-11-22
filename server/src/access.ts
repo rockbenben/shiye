@@ -11,7 +11,7 @@ export interface ApiAccessOptions {
 const loopback = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 const localHost = new Set(['127.0.0.1', '[::1]', 'localhost']);
 const mobileOrigins = new Set(['http://localhost', 'capacitor://localhost']);
-const adminPaths = new Set(['/api/settings/export', '/api/export', '/api/import', '/api/ai/test', '/api/desktop/notify-failed']);
+const adminPaths = new Set(['/api/settings/export', '/api/export', '/api/import', '/api/ai/test', '/api/desktop/notify-failed', '/api/worklog']);
 
 function matches(token: string, saved?: string): boolean {
   if (!saved) return false;

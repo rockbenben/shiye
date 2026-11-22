@@ -24,6 +24,7 @@ import { agentWord } from './lib/agentWord.js';
 import { aiBlockedReason, apiMissingFields } from './lib/aiReady.js';
 import { setBaseTitle } from './lib/pageTitle.js';
 import { SettingsModal } from './components/SettingsModal.js';
+import { WorklogModal } from './components/WorklogModal.js';
 import { ShortcutHelp } from './components/ShortcutHelp.js';
 import { TaskBoard } from './components/TaskBoard.js';
 import { TaskComposer } from './components/TaskComposer.js';
@@ -345,6 +346,7 @@ export function App() {
   // 是 done，渲染时就把它滤掉。这是这个代码库的规矩：一个更新路径。
   const [due, setDue] = useState<string[]>([]);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [worklogOpen, setWorklogOpen] = useState(false);
   // 从失败横幅点「去设置」时直接落到 AI 那一页；gear 那条路清空，保持上次的分区。
   const [settingsSection, setSettingsSection] = useState<string | null>(null);
   // 离线记号（task-3-brief）。**这是「连不上服务端」在这个应用里唯一的
@@ -3604,6 +3606,7 @@ export function App() {
           // 任务去处」，别的原样导航过去。
           onSelect={(k) => navigate(k === TASKS_MODULE_KEY ? lastTaskViewRef.current : k)}
           onSearch={() => setSearching(true)}
+          onOpenWorklog={() => setWorklogOpen(true)}
           onOpenSettings={() => { setSettingsSection(null); setSettingsOpen(true); }}
         />
 
@@ -4664,6 +4667,7 @@ export function App() {
         initialSection={settingsSection}
       />
 
+      {worklogOpen && <WorklogModal onClose={() => setWorklogOpen(false)} />}
       <CommandPalette
         open={paletteOpen}
         commands={commands}

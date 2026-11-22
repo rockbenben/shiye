@@ -93,15 +93,14 @@ export const nowIso = (): string => new Date().toISOString();
  * 读到半个 JSON 的窗口是真实存在的。同目录 rename 在 POSIX 上原子，
  * Windows 上 Node 走的是 MoveFileEx + MOVEFILE_REPLACE_EXISTING，也会原子替换。
  *
- * 缩进 2 空格是有意的：这是接口文件，AI 要读、人要看 diff（现在唯一的调用方
- * 是 `writeSettings`，但格式约定不因为调用方只剩一个就该放松）。
+ * 缩进 2 空格，便于直接阅读和比较。
  *
  * **改名那一步带重试**（`entityStore.ts` 的 `renameIntoPlace`）：Windows 上
  * `MoveFileEx(REPLACE_EXISTING)` 会偶发 EPERM——目标文件刚写完、句柄还没完全
  * 释放。实测这台机器上每轮全量测试随机红 2~3 条，红的全是这一条；落在生产里
  * 就是「保存设置回 500、那次修改没落盘」。理由和退避表写在那儿。
  */
-function writeAtomic(file: string, value: unknown): void {
+export function writeAtomic(file: string, value: unknown): void {
   mkdirSync(dirname(file), { recursive: true });
   if (existsSync(file)) copyFileSync(file, `${file}.bak`);
   const tmp = `${file}.tmp`;
@@ -109,7 +108,7 @@ function writeAtomic(file: string, value: unknown): void {
   renameIntoPlace(tmp, file);
 }
 
-function readJson<T>(file: string, fallback: T): T {
+export function readJson<T>(file: string, fallback: T): T {
   if (!existsSync(file)) return fallback;
   const raw = readFileSync(file, 'utf8');
   try {

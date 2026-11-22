@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Context } from 'hono';
 import { createApp } from './app.js';
+import { runWorklogSchedule } from './worklog.js';
 import { Bus, watchData } from './events.js';
 import { renameIntoPlace } from './entityStore.js';
 import { toIcs } from './ics.js';
@@ -266,6 +267,10 @@ const server = serve({ fetch: app.fetch, port, hostname }, () => {
   // 而且没有任何信号。这里是兜底，不是主路径：内容没变（见 writeIcsFile 的比较）
   // 就是一次内存里的 toIcs + 一次字符串比较，零额外写盘。
   const everyMs = Number(process.env.REMIND_INTERVAL_MS) || 30_000;
+  const checkWorklog = () => {
+    void runWorklogSchedule().catch((e: Error) => console.warn('[工作回溯] 这一轮出错：', e.message));
+  };
+  checkWorklog();
   const reminders = setInterval(() => {
     // 顺延排在提醒**前面**：挪完之后提醒才落在新的一天上，判「到点没」用的
     // 才是挪过之后的位置。反过来先判提醒的话，昨天那一条会被当成「到点」
@@ -277,6 +282,7 @@ const server = serve({ fetch: app.fetch, port, hostname }, () => {
     // 发过没有）三十秒一次的精度绰绰有余，而多一个 setInterval 就多一处
     // 要在关服务时收拾的东西。
     void fireDailySummary(bus).catch((e: Error) => console.warn('[每日概览] 这一轮出错：', e.message));
+    checkWorklog();
     writeIcsFile();
   }, everyMs);
 

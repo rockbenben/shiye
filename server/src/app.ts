@@ -14,7 +14,9 @@ import {
   type AiEndpoint, type Countdown, type Folder, type InboxItem, type List, type Settings, type Task,
 } from './store.js';
 import type { Bus } from './events.js';
-import { todayProgress } from './dailySummary.js';
+import { localDay, todayProgress } from './dailySummary.js';
+import { analyzeWorklog, isWorklogDate, readWorklog, saveWorklogConfig, validateWorklogConfig } from './worklog.js';
+import { WORKLOG_PERIODS, type WorklogPeriod, type WorklogState, type WorklogView } from './worklogTypes.js';
 import { caseClashIn, isSafeId, writeConflictCopy } from './entityStore.js';
 import { checkPushEntries, decidePush, type PushEntry, type PushKind, type PushKindResult } from './push.js';
 import { applyImport, checkKeysAndIds, checkShapes, readBackupSnapshot, type ImportPayload } from './import.js';
@@ -1312,6 +1314,25 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
   });
 
   app.get('/api/settings', (c) => c.json(maskAiEndpoints(readSettings())));
+
+  const worklogView = (state: WorklogState): WorklogView => ({
+    ...state, today: localDay(new Date()), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  });
+  app.get('/api/worklog', (c) => c.json(worklogView(readWorklog()), 200, { 'Cache-Control': 'no-store' }));
+  app.put('/api/worklog', async (c) => {
+    const config = validateWorklogConfig(await jsonBody(c));
+    if (!config) return c.json({ error: '请输入绝对路径和有效的 24 小时时间（HH:MM）' }, 400);
+    return c.json(worklogView(saveWorklogConfig(config)));
+  });
+  app.post('/api/worklog', async (c) => {
+    const body = await jsonBody(c) as { period?: WorklogPeriod; date?: unknown } | null;
+    const now = new Date();
+    const today = localDay(now);
+    if (!body?.period || !WORKLOG_PERIODS.includes(body.period) || !isWorklogDate(body.date) || body.date > today) {
+      return c.json({ error: '请选择日、周或月，以及今天或更早的有效日期' }, 400);
+    }
+    return c.json(await analyzeWorklog(readWorklog().config.source, body.period, body.date, today, now));
+  });
 
   // 只读的 AI 可用性检查：首屏据此告诉用户「AI 还没接上」。不返回密钥，
   // 也不启动 CLI；检查 PATH 里的命令文件是否存在。

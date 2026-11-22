@@ -5,6 +5,7 @@ import type { AiReadiness, ConflictFile, Countdown, Folder, InboxItem, Insight, 
 // 有理由）。**从这里出发是两层**（`web/src/api.ts` → 仓库根），`lib/dataSource.ts`
 // 那种在 `lib/` 里的文件才是三层。
 import type { PushBody, PushResponse } from '../../server/src/push.js';
+import type { WorklogConfig, WorklogPeriod, WorklogReport, WorklogView } from '../../server/src/worklogTypes.js';
 import { deviceHeaders, getApiBase, getDeviceToken } from './lib/apiBase.js';
 import { subscribeSse } from '../../desktop/src/sse.js';
 import {
@@ -61,6 +62,15 @@ async function req<T>(path: string, init?: RequestInit, base = getApiBase()): Pr
 const body = (v: unknown) => JSON.stringify(v);
 
 export const api = {
+  worklog: () => route(() => req<WorklogView>('/api/worklog'), offlineUnsupported('工作回溯')),
+  saveWorklog: (config: WorklogConfig) => route(
+    () => req<WorklogView>('/api/worklog', { method: 'PUT', body: body(config) }),
+    offlineUnsupported('保存工作回溯设置'),
+  ),
+  analyzeWorklog: (period: WorklogPeriod, date: string) => route(
+    () => req<WorklogReport>('/api/worklog', { method: 'POST', body: body({ period, date }) }),
+    offlineUnsupported('分析工作记录'),
+  ),
   inbox: () => route(() => req<InboxItem[]>('/api/inbox'), () => localApi.inbox(), backfillInbox),
   addInbox: (text: string) => route(
     () => req<InboxItem>('/api/inbox', { method: 'POST', body: body({ text }) }),

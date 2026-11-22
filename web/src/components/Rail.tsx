@@ -1,3 +1,4 @@
+import { BarChartOutlined } from '@ant-design/icons';
 import { NavIcon } from './NavIcon.js';
 
 export interface RailItem {
@@ -28,7 +29,9 @@ interface Props {
    * 数字键、不进命令面板的视图那一批），跟「设置」一样单独摆一颗。
    */
   onSearch: () => void;
-  onOpenSettings: () => void;}
+  onOpenWorklog?: () => void;
+  onOpenSettings: () => void;
+}
 
 /**
  * 最左边那条竖图标栏（仿滴答清单）。
@@ -47,7 +50,7 @@ interface Props {
  * 读屏读 `aria-label`——两者都直接取注册表里那个名字，不另起一个短名：同一
  * 个东西有两个名字，是这个仓库反复记账的那类坑（见 `lib/statusLabel.guard.test.ts`）。
  */
-export function Rail({ items, current, onSelect, onSearch, onOpenSettings }: Props) {
+export function Rail({ items, current, onSelect, onSearch, onOpenWorklog, onOpenSettings }: Props) {
   return (
     <div className="ink-modrail">
       {/* 应用自己的记号（brand/mark.svg 那个「圈点」：三根竖条 + 一个群青的圈）。
@@ -110,6 +113,17 @@ export function Rail({ items, current, onSelect, onSearch, onOpenSettings }: Pro
       >
         <NavIcon name="search" />
       </button>
+      {onOpenWorklog && (
+        <button
+          type="button"
+          className="ink-modrail-btn"
+          aria-label="工作回溯"
+          title="工作回溯"
+          onClick={onOpenWorklog}
+        >
+          <BarChartOutlined />
+        </button>
+      )}
       {/* 设置沉到底（仿滴答清单：它那条栏底下是同步/通知/帮助）。它不是一个
           「去处」，是一个抽屉，所以不进上面那份 items、也不参与 aria-current。 */}
       <button

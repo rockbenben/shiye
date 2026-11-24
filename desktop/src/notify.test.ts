@@ -5,6 +5,10 @@ import { actionKindAt, actionUri, buildNotificationOptions, buildToastXml, NOTIF
 const task = (over: Record<string, unknown> = {}) => ({ id: 't1', title: '交房租', ...over });
 
 describe('toNotification：reminder 和 daily-summary 弹', () => {
+  it.each(['reminder', 'reminder-batch', 'daily-summary'])('%s respects the system notification preference', (event) => {
+    expect(toNotification(event, task({ desktopNotification: false }))).toBeNull();
+  });
+
   it('reminder → id + 标题 + 任务名', () => {
     expect(toNotification('reminder', task())).toEqual({ id: 't1', title: '该做了', body: '交房租' });
   });

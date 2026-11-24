@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
   HIDDEN_FLAG,
+  linuxLoginItem,
   loginItemReadOptions,
   loginItemWrite,
   shouldOpenHidden,
-  supportsLoginItem,
+  supportsNativeLoginItem,
 } from './loginItem.js';
 
 /**
@@ -12,23 +16,45 @@ import {
  * 读回来要配什么参数、这一次启动算不算开机那一次。main.ts 里剩下的只是
  * 把这几件接到 Electron 的 API 上，那边由 main.test.ts 用假 app 盯。
  */
-describe('supportsLoginItem：哪些形态能摆这颗勾', () => {
+describe('supportsNativeLoginItem：哪些形态使用 Electron 登录项', () => {
   it('打包的 Windows 和 macOS 都行——官方两条 API 就标了这两个平台', () => {
-    expect(supportsLoginItem('win32', true)).toBe(true);
-    expect(supportsLoginItem('darwin', true)).toBe(true);
+    expect(supportsNativeLoginItem('win32', true)).toBe(true);
+    expect(supportsNativeLoginItem('darwin', true)).toBe(true);
   });
 
-  it('Linux 不行：AppImage 那一份没有登录项可写，摆了就是颗点不动的勾', () => {
-    expect(supportsLoginItem('linux', true)).toBe(false);
+  it('Linux 使用文件登录项', () => {
+    expect(supportsNativeLoginItem('linux', true)).toBe(false);
   });
 
   // 这条是「未打包」那一半门的唯一证人：少了它，dev 形态（`process.execPath`
   // 是 node_modules/electron/dist/electron.exe）勾一下就把 Electron 本体注册成
   // 登录项，而且界面上看不出来注册的是什么。
   it('未打包一律不行，哪怕平台是 Windows：那会把 Electron 本体注册成登录项', () => {
-    expect(supportsLoginItem('win32', false)).toBe(false);
-    expect(supportsLoginItem('darwin', false)).toBe(false);
+    expect(supportsNativeLoginItem('win32', false)).toBe(false);
+    expect(supportsNativeLoginItem('darwin', false)).toBe(false);
   });
+});
+
+it('Linux 在 XDG 配置目录写登录项，识别旧路径和被禁用的条目', () => {
+  const root = mkdtempSync(join(tmpdir(), 'shiye-login-test-'));
+  try {
+    const path = join(root, 'autostart', 'com.rockbenben.shiye.desktop');
+    const item = linuxLoginItem('/opt/办事 师爷 100%.AppImage', root)!;
+    expect(item.read()).toBe(false);
+    item.write(true);
+    const contents = readFileSync(path, 'utf8');
+    expect(contents).toContain('Exec="/opt/办事 师爷 100%%.AppImage" --hidden');
+    expect(item.read()).toBe(true);
+    expect(linuxLoginItem('/opt/shiye-next.AppImage', root)!.read()).toBe(false);
+    writeFileSync(path, contents + 'Hidden=true\n');
+    expect(item.read()).toBe(false);
+    item.write(false);
+    expect(item.read()).toBe(false);
+    expect(linuxLoginItem('relative.AppImage', root)).toBeNull();
+    expect(linuxLoginItem('/opt/injected\nentry.AppImage', root)).toBeNull();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 describe('loginItemWrite：写进系统的那份参数', () => {

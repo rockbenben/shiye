@@ -13,7 +13,7 @@ import { decideLink } from './links.js';
 import { subscribeSse } from './sse.js';
 import { createUpdater, type Updater } from './updater.js';
 import { loadAutoCheck, saveAutoCheck } from './updatePrefs.js';
-import { loginItemReadOptions, loginItemWrite, shouldOpenHidden, supportsLoginItem } from './loginItem.js';
+import { linuxLoginItem, loginItemReadOptions, loginItemWrite, shouldOpenHidden, supportsNativeLoginItem } from './loginItem.js';
 import { fetchSummary, progressFraction } from './progress.js';
 
 // electron-updater 是 CJS、这个文件是 ESM——default import 拿到的是整个
@@ -162,13 +162,21 @@ let quitting = false;
 let serverReady = false;
 const pendingUris: string[] = [];
 
-// 原生通知失败（比如 AUMID 没注册好、系统通知被关）之前完全静默——弹不出来
-// 时没有任何痕迹。接上 'failed' 至少落一行日志，别让它无声消失。
-function showNotification(options: NotificationConstructorOptions): Notification {
+const activeNotifications = new Set<Notification>();
+
+function showNotification(
+  options: NotificationConstructorOptions,
+  configure?: (notification: Notification, forget: () => void) => void,
+): void {
   const notification = new Notification(options);
-  notification.on('failed', (_e, error) => console.error('原生通知发送失败：', error));
+  activeNotifications.add(notification);
+  const forget = () => { activeNotifications.delete(notification); };
+  notification.on('close', forget).on('failed', (_event, error) => {
+    forget();
+    console.error('原生通知发送失败：', error);
+  });
+  configure?.(notification, forget);
   notification.show();
-  return notification;
 }
 
 /**
@@ -413,28 +421,31 @@ function refreshTrayMenu(): void {
   tray.setContextMenu(Menu.buildFromTemplate(template));
 }
 
-/**
- * 托盘上那颗「开机自启」。不支持的形态返回 null，由调用处滤掉——门写在
- * loginItem.ts 的 `supportsLoginItem` 里（Linux 没有这条 API，未打包会把
- * Electron 本体注册成登录项），这里不再判第二遍。
- *
- * **状态只有系统那一份，没有第二份 prefs 文件。** 「自动检查更新」要在
- * `update-prefs.json` 里记一笔，是因为那个开关背后是一个我们自己的定时器，
- * 系统那边没地方存；开机自启不一样，它唯一的真相就是注册表 Run 键 /
- * SMAppService 那条登录项。再在 userData 里记一份「用户勾过」只会和系统那份
- * 漂开：在任务管理器里手动禁用、或者把应用挪了个目录，界面上那颗勾还会是
- * 勾着的，而实际开机起来的和屏幕说的不是一件事——那种谎比没有这份缓存更难查。
- *
- * 于是每次重开菜单现读一遍。读的时候那份参数不能漏，见 loginItem.ts 的
- * `loginItemReadOptions`——漏了不报错，表现为勾上去、菜单重开就自己弹回来。
- */
+/** 每次重建托盘菜单时直接读取系统登录项。 */
 function loginItemAt(): MenuItemConstructorOptions | null {
-  if (!supportsLoginItem(process.platform, app.isPackaged)) return null;
+  if (!app.isPackaged) return null;
+  const linux = process.platform === 'linux' ? linuxLoginItem() : null;
+  if (!linux && !supportsNativeLoginItem(process.platform, app.isPackaged)) return null;
+  let enabled: boolean;
+  try {
+    enabled = linux ? linux.read() : app.getLoginItemSettings(loginItemReadOptions(process.platform)).openAtLogin;
+  } catch (error) {
+    console.error('读取开机自启失败：', error);
+    return null;
+  }
   return {
     label: '开机自启',
     type: 'checkbox',
-    checked: app.getLoginItemSettings(loginItemReadOptions(process.platform)).openAtLogin,
-    click: (item) => app.setLoginItemSettings(loginItemWrite(item.checked, process.platform)),
+    checked: enabled,
+    click: (item) => {
+      try {
+        if (linux) linux.write(item.checked);
+        else app.setLoginItemSettings(loginItemWrite(item.checked, process.platform));
+      } catch (error) {
+        dialog.showErrorBox('无法更改开机自启', (error as Error).message);
+      }
+      refreshTrayMenu();
+    },
   };
 }
 
@@ -479,28 +490,22 @@ function subscribeReminders(): void {
     }
     const n = toNotification(event, data);
     if (!n) return;
-    const notification = showNotification(buildNotificationOptions(n, { fileUrl: ICON_FILE_URL, path: ICON_PATH }));
-    notification
-      // `n.id === null`（概览、成批提醒）没有可定位的那一条，开主窗口就是它该做的事。
-      // 上报那条路（`reportNotificationFailed`）对这两种照样成立：服务端只读
-      // title/body 去弹兜底 toast，`id` 它压根不看。
-      .on('click', () => { if (n.id === null) openWindow(); else openTask(n.id); })
-      .on('failed', () => reportNotificationFailed(n));
-    // **mac/Linux 那两颗按钮**（Windows 走 toast XML 里的协议 URI，那条路连
-    // 冷启动都成立）。这边是 Electron 的 `action` 事件，**只在应用活着的时候
-    // 送到**——这是它跟 Windows 那条路的唯一差别，别的都一样：认成「完成 /
-    // 推迟」之后，**拼出同一个协议 URI** 交给 applyProtocolAction，两边共用
-    // 一条处理链（解析、算 patch、PATCH 服务端，见 protocol.ts）。
-    if (n.id !== null) {
-      // **序号在 `details.actionIndex` 里**——Electron 把那两个位置参数
-      // （`actionIndex` / `selectionIndex`）标成了 deprecated，新写法是
-      // details 上那两个字段。读废弃的那份，将来 Electron 一改就没了。
-      notification.on('action', (details) => {
-        const kind = actionKindAt(details.actionIndex);
-        if (!kind) return;
-        void applyProtocolAction(actionUri(kind, n.id as string));
-      });
-    }
+    showNotification(buildNotificationOptions(n, { fileUrl: ICON_FILE_URL, path: ICON_PATH }), (notification, forget) => {
+      const id = n.id;
+      notification.on('click', () => {
+        forget();
+        if (id === null) openWindow(); else openTask(id);
+      }).on('failed', () => reportNotificationFailed(n));
+      // Windows uses protocol activation. macOS and Linux send actions to the running app.
+      if (process.platform !== 'win32' && id !== null) {
+        notification.on('action', (details) => {
+          const kind = actionKindAt(details.actionIndex);
+          if (!kind) return;
+          forget();
+          void applyProtocolAction(actionUri(kind, id));
+        });
+      }
+    });
   });
 }
 
@@ -562,7 +567,7 @@ async function bootstrap(): Promise<void> {
     // 未打包形态压根没注册过登录项，问了也是 false，但照样把系统调用关在门外，
     // 免得哪天有人在这条路上加副作用时把 dev 也带进去。
     const openedAtLogin =
-      supportsLoginItem(process.platform, app.isPackaged) &&
+      supportsNativeLoginItem(process.platform, app.isPackaged) &&
       app.getLoginItemSettings(loginItemReadOptions(process.platform)).wasOpenedAtLogin;
     createWindow(healthy, shouldOpenHidden(process.argv, openedAtLogin));
     createTray();
@@ -635,7 +640,7 @@ if (!app.requestSingleInstanceLock()) {
   // 和下面 applyProtocolAction() 的注释。开发模式（这个仓库明确禁止跑）下
   // Electron 官方文档建议额外传 process.execPath/argv 才能注册对路径，这里
   // 没做：打包后是固定的单文件 exe，不需要那份复杂度。
-  if (!app.setAsDefaultProtocolClient(PROTOCOL)) {
+  if (process.platform === 'win32' && !app.setAsDefaultProtocolClient(PROTOCOL)) {
     console.error(`注册协议 ${PROTOCOL}:// 失败——通知上「完成」「推迟 10 分钟」两个按钮点了不会有反应`);
   }
 

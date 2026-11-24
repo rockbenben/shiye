@@ -254,6 +254,7 @@ describe('fireReminders：一轮里到点的几条合成一条通知', () => {
     expect(batch).toHaveLength(1);
     expect(batch[0]).toEqual({
       count: 2,
+      desktopNotification: false,
       // 文案必须在这份载荷里，不能只发给 toast 和 webhook：桌面端拿这条事件
       // 之后用的是载荷里的 title，没有它 toNotification 直接返回 null
       // ——桌面端在线时服务端又不弹 PowerShell 兜底，成批提醒会一条都不出现。
@@ -267,17 +268,17 @@ describe('fireReminders：一轮里到点的几条合成一条通知', () => {
     expect(readTasks().every((t) => t.reminders[0].firedAt === NOW.toISOString())).toBe(true);
   });
 
-  it('成批时只起一个 PowerShell 进程，念的是「N 件事到点了」', async () => {
+  it('成批时只发一次本机通知，标题包含到点的件数', async () => {
     writeSettings({ ...DEFAULT_SETTINGS, webhookUrl: '', toastEnabled: true });
     writeTasks(two());
 
     await fireReminders(new Bus(), NOW);
 
     expect(execFile).toHaveBeenCalledTimes(1);
-    // 参数形状：['-NoProfile','-ExecutionPolicy','Bypass','-File',script,'-Title',t,'-Body',b]
-    const args = vi.mocked(execFile).mock.calls[0][1] as string[];
-    expect(args[6]).toBe('2 件事到点了');
-    expect(args[8]).toBe('交房租、买猫粮');
+    const [program, args] = vi.mocked(execFile).mock.calls[0];
+    expect(program).toBe(notifyCommand(process.platform, '', '', '')?.cmd);
+    expect(args?.join(' ')).toContain('2 件事到点了');
+    expect(args?.join(' ')).toContain('交房租、买猫粮');
   });
 
   it('成批时 webhook 也只发一条，带 kind 让人认得出这是一批', async () => {
@@ -516,14 +517,14 @@ describe('fireReminders：桌面端在线时不再另起 PowerShell', () => {
     expect(execFile).not.toHaveBeenCalled();
   });
 
-  it('桌面端不在线（从没连过）：照常起 PowerShell 兜底', async () => {
+  it('桌面端从未连接时，使用当前平台的本机通知兜底', async () => {
     writeTasks([at(JUST_NOW)]);
     const bus = new Bus(); // 没有任何一条 SSE 连接标记过自己是桌面端
 
     await fireReminders(bus, NOW);
 
     expect(execFile).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(execFile).mock.calls[0][0]).toBe('powershell');
+    expect(vi.mocked(execFile).mock.calls[0][0]).toBe(notifyCommand(process.platform, '', '', '')?.cmd);
   });
 
   it('桌面端心跳超过 TTL 窗口没刷新（模拟崩溃/被强杀），回落到「不在线」，重新起 PowerShell 兜底', async () => {

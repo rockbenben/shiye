@@ -1,4 +1,8 @@
 import type { LoginItemSettingsOptions, Settings } from 'electron';
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, isAbsolute, join, posix } from 'node:path';
 
 /**
  * 开机自启的全部判断，纯函数——main.ts 只做接线（读一次系统状态、写一次、
@@ -35,8 +39,46 @@ export const HIDDEN_FLAG = '--hidden';
  *   注册成登录项——开机拉起一个没有主程序的 Electron，而且没人知道是怎么来的。
  *   这一仓库的桌面版本来就禁止开发模式跑，但守卫不该依赖「没人会那么干」。
  */
-export function supportsLoginItem(platform: NodeJS.Platform, isPackaged: boolean): boolean {
+export function supportsNativeLoginItem(platform: NodeJS.Platform, isPackaged: boolean): boolean {
   return isPackaged && (platform === 'win32' || platform === 'darwin');
+}
+
+export function linuxLoginItem(
+  appImage = process.env.APPIMAGE,
+  configHome = process.env.XDG_CONFIG_HOME,
+  home = homedir(),
+): { read(): boolean; write(enabled: boolean): void } | null {
+  if (!appImage || !posix.isAbsolute(appImage) || /[\u0000-\u001f\u007f]/u.test(appImage)) return null;
+  const root = configHome && isAbsolute(configHome) ? configHome : join(home, '.config');
+  const file = join(root, 'autostart', 'com.rockbenben.shiye.desktop');
+  // Exec first escapes quoted arguments, then the desktop entry string syntax escapes those backslashes.
+  const executable = appImage.replace(/%/g, '%%').replace(/["`$\\]/g, (c) => `\\${c}`).replace(/\\/g, '\\\\');
+  const exec = `Exec="${executable}" ${HIDDEN_FLAG}`;
+  return {
+    read() {
+      try {
+        const lines = readFileSync(file, 'utf8').split(/\r?\n/);
+        return lines.includes(exec) && !lines.some((line) => /^(Hidden=true|X-GNOME-Autostart-enabled=false)\s*$/.test(line));
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        return false;
+      }
+    },
+    write(enabled) {
+      if (!enabled) {
+        rmSync(file, { force: true });
+        return;
+      }
+      mkdirSync(dirname(file), { recursive: true });
+      const temporary = `${file}.${randomUUID()}.tmp`;
+      try {
+        writeFileSync(temporary, `[Desktop Entry]\nType=Application\nName=办事师爷\n${exec}\n`, { flag: 'wx' });
+        renameSync(temporary, file);
+      } finally {
+        rmSync(temporary, { force: true });
+      }
+    },
+  };
 }
 
 /**

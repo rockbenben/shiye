@@ -35,6 +35,7 @@ export interface NotifyContent { id: string | null; title: string; body: string 
 export function toNotification(event: string, data: unknown): NotifyContent | null {
   if (event !== 'reminder' && event !== 'reminder-batch' && event !== 'daily-summary') return null;
   if (typeof data !== 'object' || data === null || Array.isArray(data)) return null;
+  if ((data as { desktopNotification?: unknown }).desktopNotification === false) return null;
 
   // 概览和成批提醒：标题和正文都是服务端拼好的（`dailySummary.ts` 的
   // `summaryText` / `reminder.ts` 的 `batchText`），这儿只做跟单条提醒同一套的

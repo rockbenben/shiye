@@ -347,6 +347,7 @@ export async function fireReminders(bus: Bus, now = new Date()): Promise<Task[]>
   // 桌面端在线时它自己会走 Electron 原生通知（订阅同一个 bus 的 'reminder' 事件）——
   // PowerShell 只在桌面端不在线时当兜底，两条路同时开会让同一条提醒弹两次。
   const desktopOnline = bus.isDesktopOnline(now);
+  const desktopPreference = settings.toastEnabled ? {} : { desktopNotification: false };
 
   // **一轮扫描里到点的几条算一批，一批只发一条通知。**
   //
@@ -360,7 +361,7 @@ export async function fireReminders(bus: Bus, now = new Date()): Promise<Task[]>
   // `n.id === null` 那段）。
   if (fresh.length === 1) {
     const t = fresh[0];
-    bus.emit('reminder', t);
+    bus.emit('reminder', { ...t, ...desktopPreference });
     if (settings.toastEnabled && !desktopOnline) await toast(t);
     await webhook(settings.webhookUrl, t, bus);
     return fresh;
@@ -369,7 +370,8 @@ export async function fireReminders(bus: Bus, now = new Date()): Promise<Task[]>
   const items: ReminderBatchItem[] = fresh.map((t) => ({ id: t.id, title: t.title }));
   const text = batchText(items);
   // `...text` 不是可选的：桌面端那条路要用载荷里拼好的文案，见 `ReminderBatch` 上那段。
-  bus.emit('reminder-batch', { count: items.length, ...text, items } satisfies ReminderBatch);
+  const batch = { count: items.length, ...text, items } satisfies ReminderBatch;
+  bus.emit('reminder-batch', { ...batch, ...desktopPreference });
   if (settings.toastEnabled && !desktopOnline) await toastRaw(text.title, text.body);
   // webhook 也聚合：接收端（自动化、自建脚本）在同一秒收到 N 条 POST，跟人被 N 条
   // 通知糊一脸是同一件事，而且它从那 N 条里看不出「这是一批」。**单条那一路的
@@ -401,7 +403,7 @@ export async function fireDailySummary(bus: Bus, now = new Date()): Promise<{ ti
   if (due.length === 0) return null;
 
   const text = summaryText(due, now);
-  bus.emit('daily-summary', text);
+  bus.emit('daily-summary', { ...text, ...(settings.toastEnabled ? {} : { desktopNotification: false }) });
   // 桌面端在线时它自己会弹（订阅同一个 bus），PowerShell 只在它不在线时兜底
   // ——两条路同时开会让同一条概览弹两次。跟 fireReminders 那行同一条。
   if (settings.toastEnabled && !bus.isDesktopOnline(now)) await toastRaw(text.title, text.body);

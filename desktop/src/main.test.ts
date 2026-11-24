@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, afterAll, describe, expect, it, vi } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -49,18 +49,6 @@ describe('desktop/src/main.ts 源文本', () => {
     expect(url.searchParams.get('client')).toBe('desktop');
   });
 
-  // I2：桌面端「在线」（SSE 连接活着）不等于 Electron 通知真的弹出来了——
-  // 弹失败时要上报给服务端，服务端才能就地补发一条 PowerShell
-  // （POST /api/desktop/notify-failed，见 server/src/app.ts）。server 端
-  // `/api/desktop/notify-failed` 路由本身的行为在 app.test.ts 里有完整覆盖
-  // （收到就补发、title 缺失就 400）。
-  it('Notification 的 \'failed\' 事件接了上报，不是只落一行 console.error 就完事', () => {
-    expect(mainSrc).toContain("on('failed', () => reportNotificationFailed(n))");
-  });
-
-  it('上报打的是 /api/desktop/notify-failed 这条路由', () => {
-    expect(mainSrc).toContain('/api/desktop/notify-failed');
-  });
 });
 
 // ============================================================================
@@ -374,7 +362,7 @@ describe('main.ts 真行为：应用已经在跑时收到的 second-instance', (
     // 断的是「注册过」这个事实（记在 `state.protocols` 上），不是 mock 的调用
     // 记录——注册发生在 `beforeAll` 那次 import 里，Vitest 5 默认每个用例前
     // 清一次 mock 历史，断调用记录的话这里永远是 0 次。
-    expect(state.protocols).toContain('todo-desktop');
+    expect(state.protocols).toEqual(process.platform === 'win32' ? ['todo-desktop'] : []);
   });
 
   it('second-instance 收到协议 URI（完成按钮）→ PATCH 任务，不开窗口——A 那种「多弹一次窗口」的坏法现在能测出来', async () => {
@@ -408,13 +396,23 @@ describe('main.ts 真行为：应用已经在跑时收到的 second-instance', (
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  function sendReminderOn(platform: NodeJS.Platform, id = 't1'): void {
+    const original = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    Object.defineProperty(process, 'platform', { ...original, value: platform });
+    try {
+      state.sseCallback!('reminder', { id, title: '交房租' });
+    } finally {
+      Object.defineProperty(process, 'platform', original);
+    }
+  }
+
   it('reminder 事件 → toastXml 通知（带图标、不带 actions 字段），点击 → 打开窗口并安全转义 id 派发事件', () => {
     expect(state.sseCallback, '没找到 subscribeSse 的回调').toBeTypeOf('function');
     state.notifications.length = 0;
     // id 里带一个单引号——main.ts 拼的模板字符串外层是 `detail: '${id}'`
     // 这种裸插值遇到单引号会被直接拆断（双引号在这个位置反而不算危险，
     // 单引号字符串里的字面双引号不需要转义，写夹具时踩过这个坑）。
-    state.sseCallback!('reminder', { id: `t'1`, title: '交房租' });
+    sendReminderOn('win32', `t'1`);
 
     expect(state.notifications).toHaveLength(1);
     const n = state.notifications[0];
@@ -468,7 +466,7 @@ describe('main.ts 真行为：应用已经在跑时收到的 second-instance', (
   // 的时候送到**。
   it('点「完成」→ 拼出协议 URI、PATCH 那条任务（跟 Windows 那条同一个处理链）', async () => {
     state.notifications.length = 0;
-    state.sseCallback!('reminder', { id: 't1', title: '交房租' });
+    sendReminderOn('linux');
     expect(state.notifications).toHaveLength(1);
     const n = state.notifications[0];
     expect(n.handlers['action']).toBeTypeOf('function');
@@ -484,9 +482,22 @@ describe('main.ts 真行为：应用已经在跑时收到的 second-instance', (
     expect((init as RequestInit).method).toBe('PATCH');
   });
 
+  it('关闭系统通知时不会创建原生通知，发送失败时会上报给本机服务', () => {
+    state.notifications.length = 0;
+    state.sseCallback!('reminder', { id: 't1', title: '交房租', desktopNotification: false });
+    expect(state.notifications).toHaveLength(0);
+
+    state.sseCallback!('reminder', { id: 't1', title: '交房租' });
+    const [notice] = state.notifications;
+    vi.mocked(fetch).mockClear();
+    notice.handlers['failed']({}, 'permission denied');
+    expect(fetch).toHaveBeenCalledWith(expect.stringContaining('/api/desktop/notify-failed'),
+      expect.objectContaining({ method: 'POST', body: expect.stringContaining('交房租') }));
+  });
+
   it('点「推迟」→ 同一个处理链，但走的是 snooze（**先取回那条任务**再改提醒）', async () => {
     state.notifications.length = 0;
-    state.sseCallback!('reminder', { id: 't1', title: '交房租' });
+    sendReminderOn('linux');
     const n = state.notifications[0];
     vi.mocked(fetch).mockClear();
     n.handlers['action']({ actionIndex: 1 });
@@ -840,13 +851,14 @@ describe('main.ts 真行为：打包的 macOS（更新门挡住、登录项门�
   });
 });
 
-// Linux 那一份 AppImage 没有登录项这条 API（Electron 官方两处都只标
-// `@platform darwin,win32`），所以菜单上不能出现这颗勾，连读都不该读一次。
-// 和 mac/win 两个形态同一个 harness：钉住「门挡着」，而不是「碰巧没跑到」。
-describe('main.ts 真行为：打包的 Linux（登录项门挡住）', () => {
+describe('main.ts 真行为：Linux AppImage 使用 XDG 登录项', () => {
   let restore: () => void;
+  let configHome: string;
 
   beforeAll(async () => {
+    configHome = mkdtempSync(join(tmpdir(), 'shiye-main-xdg-'));
+    vi.stubEnv('XDG_CONFIG_HOME', configHome);
+    vi.stubEnv('APPIMAGE', '/opt/办事 师爷.AppImage');
     const prevPlatform = process.platform;
     const prevResources = Object.getOwnPropertyDescriptor(process, 'resourcesPath');
     Object.defineProperty(process, 'platform', { value: 'linux', configurable: true });
@@ -878,11 +890,20 @@ describe('main.ts 真行为：打包的 Linux（登录项门挡住）', () => {
 
   afterAll(() => {
     restore();
+    vi.unstubAllEnvs();
+    rmSync(configHome, { recursive: true, force: true });
     state.isPackaged = false;
   });
 
-  it('菜单只有「打开 / 退出」，登录项一次都没被读过、也没被写过', () => {
-    expect(lastMenuLabels()).toEqual(['打开', '退出']);
+  it('从托盘启用后读取实际 XDG 登录项，不调用 Electron 原生登录项', () => {
+    expect(lastMenuLabels()).toEqual(['打开', '开机自启', '退出']);
+    const menu = state.menuTemplates.at(-1)!;
+    const autostart = menu.find((item) => item.label === '开机自启')!;
+    expect(autostart.checked).toBe(false);
+    (autostart.click as (item: { checked: boolean }) => void)({ checked: true });
+    expect(readFileSync(join(configHome, 'autostart', 'com.rockbenben.shiye.desktop'), 'utf8'))
+      .toContain('Exec="/opt/办事 师爷.AppImage" --hidden');
+    expect(state.menuTemplates.at(-1)!.find((item) => item.label === '开机自启')!.checked).toBe(true);
     expect(state.loginItemReads).toEqual([]);
     expect(state.loginItemWrites).toEqual([]);
   });

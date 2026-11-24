@@ -1,8 +1,7 @@
 # 办事师爷桌面版发布：tag 是版本源；validate → 三平台打包 → 单一 publish。
 #
 # 重要约定（改之前先读）：
-# - **tag 必须和 desktop/package.json 的 version 一致**。产物名和 latest.yml 里的
-#   版本号都来自后者；对不上时 Release 看着正常，但 Windows 更新会永远看不到新版本。
+# - tag 提供版本，测试和构建前注入 npm 清单与锁文件。
 # - **每个平台一个 job，同一 OS 的全部架构在同一 job 里打**；mac 配置里已经是
 #   arm64 + x64 两份，分别出 dmg 和 zip。
 # - **build 只上传 Actions Artifacts，不直接发 Release**；publish 是唯一写 Release
@@ -107,7 +106,11 @@ jobs:
       # Linux 固定 ubuntu-22.04（较旧 glibc，AppImage 兼容面更广）；跟 ci.yml 的
       # 测试矩阵同一档，别用 ubuntu-latest 漂到更新 glibc 上。
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-22.04]
+        include:
+          - { os: windows-latest, args: '--win --x64 --arm64' }
+          - { os: macos-latest, args: '--mac --x64 --arm64' }
+          - { os: ubuntu-22.04, args: '--linux --x64' }
+          - { os: ubuntu-22.04-arm, args: '--linux --arm64' }
     runs-on: ${{ matrix.os }}
     name: ${{ matrix.os }}
 
@@ -149,9 +152,47 @@ jobs:
       # `--publish never` 在 workflow 里直接看得见（审计与人工核对都靠这一眼；
       # dist:desktop 仍留给本机用，两边的 --publish never 由 identity-literals
       # 守卫钉着）。
+      - name: Test on the native Linux ARM64 runner
+        if: matrix.os == 'ubuntu-22.04-arm'
+        run: npm test
       - run: npm run build
       - run: npm run build -w desktop
-      - run: npx electron-builder --config desktop/electron-builder.yml --publish never
+      - run: npx electron-builder --config desktop/electron-builder.yml ${{ matrix.args }} --publish never
+      - name: Verify Windows package architectures
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $targets = @{ 'win-unpacked' = 0x8664; 'win-arm64-unpacked' = 0xaa64 }
+          foreach ($target in $targets.GetEnumerator()) {
+            $file = Join-Path "desktop/release/$($target.Key)" '办事师爷.exe'
+            $reader = [IO.BinaryReader]::new([IO.File]::OpenRead($file))
+            try {
+              $reader.BaseStream.Position = 0x3c
+              $reader.BaseStream.Position = $reader.ReadInt32()
+              if ($reader.ReadUInt32() -ne 0x4550 -or $reader.ReadUInt16() -ne $target.Value) {
+                throw "Unexpected Windows executable architecture: $file"
+              }
+            } finally {
+              $reader.Dispose()
+            }
+          }
+
+
+
+      - name: Verify Linux AppImage architecture
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cpu=$(uname -m)
+          case "$cpu" in
+            x86_64) machine='Advanced Micro Devices X86-64'; suffix=x86_64 ;;
+            aarch64) machine='AArch64'; suffix=arm64 ;;
+            *) echo "::error::Unexpected Linux runner architecture: $cpu"; exit 1 ;;
+          esac
+          version=$(node -p "require('./desktop/package.json').version")
+          image="desktop/release/shiye-$version-linux-$suffix.AppImage"
+          LC_ALL=C readelf -h "$image" | grep -F "$machine"
 
       # 只捞最终产物，不要 win-unpacked / mac 的 .app 目录。
       # latest.yml 和 .exe.blockmap 只有 Windows NSIS 那趟产出；mac/ubuntu 的空匹配
@@ -210,15 +251,16 @@ jobs:
             compgen -G "$1" >/dev/null || { echo "::error::missing asset pattern: $1"; exit 1; }
           }
 
-          # 当前矩阵：Windows x64、macOS arm64+x64、Linux x64；格式跟
-          # .desktop-policy.json 的 platforms/deviations 保持一致。
+          # Every supported Windows, macOS and Linux architecture must be present.
           require 'shiye-*-win-setup.exe'
-          require 'shiye-*-win.zip'
+          require 'shiye-*-win-x64.zip'
+          require 'shiye-*-win-arm64.zip'
           require 'shiye-*-mac-arm64.dmg'
           require 'shiye-*-mac-x64.dmg'
           require 'shiye-*-mac-arm64.zip'
           require 'shiye-*-mac-x64.zip'
-          require 'shiye-*-linux.AppImage'
+          require 'shiye-*-linux-x86_64.AppImage'
+          require 'shiye-*-linux-arm64.AppImage'
           require 'latest.yml'
           require 'shiye-*-win-setup.exe.blockmap'
 

@@ -334,10 +334,12 @@ it('README 和冒烟清单写的产物名不带中文，跟 artifactName 那套�
   // 现在的名字得真的写进去——上面那条 not.toMatch 单独成立时，文档把这一节
   // 整个删掉也是绿的，而删掉就是「照文档装的人找不到包」。
   for (const want of [
-    'shiye-<版本号>-win.zip',
+    'shiye-<版本号>-win-x64.zip',
+    'shiye-<版本号>-win-arm64.zip',
     'shiye-<版本号>-win-setup.exe',
     'shiye-<版本号>-mac-arm64.dmg',
-    'shiye-<版本号>-linux.AppImage',
+    'shiye-<版本号>-linux-x86_64.AppImage',
+    'shiye-<版本号>-linux-arm64.AppImage',
   ]) {
     expect(both, `文档里没写到 ${want} 这个名字`).toContain(want);
   }
@@ -345,7 +347,7 @@ it('README 和冒烟清单写的产物名不带中文，跟 artifactName 那套�
   // Windows 两份的名字都得在 README 里真的写出来。上面的 toContain 只保证「出现过」，
   // 单独留着免安装那份、把安装那份删掉也还是绿的，而删掉就是照 README 装的人
   // 找不到安装器。
-  expect(readme).toContain('shiye-<版本号>-win.zip');
+  expect(readme).toContain('shiye-<版本号>-win-x64.zip');
   expect(readme).toContain('shiye-<版本号>-win-setup.exe');
 });
 

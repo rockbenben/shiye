@@ -1,5 +1,7 @@
 import { expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -411,26 +413,32 @@ it('应用版本号：根 / server / web / desktop 四个 package.json 写的是
   }
 });
 
-/**
- * 第八对：**发版那一步真的会拿 tag 和版本号对账。**
- *
- * 上面那条守的是仓库里四个版本号一致；这一条守的是**打 tag 的那一刻有没有人
- * 去对**。两者是不同的事：仓库一致、tag 打错（`v0.1.7` 打在 0.1.6 上）一样
- * 会让自动更新废掉，而 workflow 里少写一个步骤，**不会有人发现**——它只是
- * 「不发版了」这么安静地过掉。
- *
- * 匹配的是 workflow 里那句**读 desktop/package.json** 的代码：那份才是产物名
- * 的出处（electron-builder 的 `app: desktop`），拿根 package.json 对是错位的。
- */
-it('release.yml 在出包前拿 tag 和 desktop/package.json 的版本对账', () => {
-  const rel = read('.github', 'workflows', 'release.yml');
-  // 匹配的是**代码里那一行**，不是注释和步骤名里提到的那几个字——只 match
-  // 「desktop/package.json」的话，把对账改成读根 package.json 照样绿（那
-  // 份不是产物名的出处），这条守卫就在它最该说话的那一刻变哑。
-  expect(rel, 'release.yml 里没找到读 desktop/package.json 版本号的那一行——tag 打在错的版本上会让自动更新静默失效')
-    .toMatch(/require\('\.\/desktop\/package\.json'\)/);
-  // 对得上：把 tag 的 v 前缀去掉之后跟 version 比。
-  expect(rel, 'release.yml 里没找到「去 v 前缀」的写法').toMatch(/\$\{GITHUB_REF_NAME#v\}/);
-  // 对不上就红：没有这条，错版本照样出包。
-  expect(rel, 'release.yml 里没找到「对不上就退出」的判据').toMatch(/exit 1/);
-});
+it('injects the tag version into the Electron workspace and its lockfile before packaging', () => {
+  const release = read('.github', 'workflows', 'release.yml').replace(/\r\n/g, '\n');
+  for (const name of ['validate', 'build']) {
+    const job = release.split('\n  ' + name + ':\n')[1].split(/\n  \w+:/)[0];
+    const apply = job.indexOf('run: node .github/scripts/release-version.mjs apply electron desktop');
+    expect(apply).toBeGreaterThan(-1);
+    expect(apply).toBeLessThan(job.indexOf('run: npm ci'));
+  }
+
+  const fixture = mkdtempSync(join(tmpdir(), 'shiye-release-version-'));
+  try {
+    mkdirSync(join(fixture, 'desktop'));
+    writeFileSync(join(fixture, 'package.json'), JSON.stringify({name: 'fixture', version: '1.0.0', workspaces: ['desktop']}));
+    writeFileSync(join(fixture, 'desktop', 'package.json'), JSON.stringify({name: 'fixture-desktop', version: '1.0.0'}));
+    writeFileSync(join(fixture, 'package-lock.json'), JSON.stringify({
+      name: 'fixture', version: '1.0.0', lockfileVersion: 3,
+      packages: {'': {version: '1.0.0'}, desktop: {version: '1.0.0'}},
+    }));
+    execFileSync(process.execPath, [join(repoRoot, '.github/scripts/release-version.mjs'), 'apply', 'electron', 'desktop'], {
+      cwd: fixture, env: {...process.env, APP_VERSION: '9.8.7'},
+    });
+    const pkg = JSON.parse(readFileSync(join(fixture, 'desktop/package.json'), 'utf8'));
+    const lock = JSON.parse(readFileSync(join(fixture, 'package-lock.json'), 'utf8'));
+    expect(pkg.version).toBe('9.8.7');
+    expect(lock.packages.desktop.version).toBe(pkg.version);
+  } finally {
+    rmSync(fixture, {recursive: true, force: true});
+  }
+}, 20_000);

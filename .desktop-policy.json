@@ -19,7 +19,7 @@
     "macos": "unsigned; Gatekeeper warning and manual-open instructions documented in README",
     "linux": "no OS signing; SHA256SUMS and attestation are produced by the release workflow"
   },
-  "versionSource": "git tag vX.Y.Z; desktop/package.json version is asserted equal before packaging",
+  "versionSource": "稳定 Git tag vX.Y.Z，在测试和打包前同步根及 desktop 的 npm 清单和锁文件",
   "release": "validate (tests) -> build matrix (--publish never) -> single publish job; the `release` environment has required reviewer rockbenben (configured 2026-10-25)",
   "actionPins": "major tags; no Dependabot",
   "immutableReleases": "not enabled yet",

@@ -34,27 +34,60 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  queue: max
 
 on:
   push:
     tags:
       - 'v*'
-  # 手动跑只做打包演练：没有 tag，publish job 会被 if 收住，只留 Artifacts。
   workflow_dispatch:
+
+env:
+  TAG: ${{ github.ref_name }}
 
 jobs:
   validate:
     runs-on: windows-latest
+    outputs:
+      commit: ${{ steps.version.outputs.commit }}
+      version: ${{ steps.version.outputs.version }}
     steps:
+      - name: Require the release tag ref
+        if: github.ref_type != 'tag'
+        shell: bash
+        run: echo '::error::Dispatch this workflow on the target tag ref' && exit 1
       - uses: actions/checkout@v7
+        with: { ref: '${{ github.sha }}' }
 
       - uses: actions/setup-node@v7
         with:
           node-version: '26'
           cache: npm
 
+      - id: version
+        run: node .github/scripts/release-version.mjs resolve electron
+      - name: Check the remote tag and published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_COMMIT: ${{ steps.version.outputs.commit }}
+        run: node .github/scripts/release-state.mjs guard
+      - name: Apply the release version
+        env:
+          APP_VERSION: ${{ steps.version.outputs.version }}
+        run: node .github/scripts/release-version.mjs apply electron desktop
       - run: npm ci
+      - name: Verify installed Electron release majors
+        shell: bash
+        run: |
+          node <<'NODE'
+          const targets = require('./.github/desktop-version-targets.json').npm;
+          for (const name of ['electron', 'electron-builder', 'electron-updater']) {
+            const version = require(name + '/package.json').version;
+            if (!/^\d+\.\d+\.\d+$/.test(version) || Number(version.split('.')[0]) !== targets[name]) {
+              throw new Error(name + ': expected stable ' + targets[name] + '.x, installed ' + version);
+            }
+          }
+          NODE
 
       # NSIS 安装/卸载向导必须固定英文（house style）。静态审计只能报「未验证」，
       # 这一步在装好依赖的环境里解析 electron-builder.yml，核对
@@ -62,20 +95,6 @@ jobs:
       # 脚本只读、无第三方依赖，复用 electron-builder 自带的 js-yaml。
       - name: 校验 NSIS 安装界面语言
         run: npm run check:installer
-
-      # 手动演练没有 tag，这一步跳过；tag 发布必须过版本对账。
-      - name: tag 与 desktop/package.json 的版本对账
-        if: github.ref_type == 'tag'
-        shell: bash
-        run: |
-          TAG_VERSION="${GITHUB_REF_NAME#v}"
-          PKG_VERSION="$(node -p "require('./desktop/package.json').version")"
-          if [ "$TAG_VERSION" != "$PKG_VERSION" ]; then
-            echo "::error::version mismatch: tag $GITHUB_REF_NAME != desktop/package.json $PKG_VERSION"
-            echo "::error::产物会按 $PKG_VERSION 命名却挂在 $GITHUB_REF_NAME 上，electron-updater 读的是前者，用户会一直收不到更新。"
-            exit 1
-          fi
-          echo "tag $GITHUB_REF_NAME 与 desktop/package.json 的 $PKG_VERSION 一致 ✓"
 
       # 发布门禁跟 CI 用同一条 `npm test`（typecheck + 全量 vitest）。
       - run: npm test -- --reporter=verbose
@@ -94,12 +113,17 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+        with: { ref: '${{ needs.validate.outputs.commit }}' }
 
       - uses: actions/setup-node@v7
         with:
           node-version: '26'
           cache: npm
 
+      - name: Apply the release version
+        env:
+          APP_VERSION: ${{ needs.validate.outputs.version }}
+        run: node .github/scripts/release-version.mjs apply electron desktop
       - run: npm ci
 
       # Electron 42 起没有 postinstall 下载；显式装一次，让任何读
@@ -134,6 +158,7 @@ jobs:
       # 不会让 if-no-files-found: error 变红（至少会命中 dmg/zip/AppImage）。
       - uses: actions/upload-artifact@v7
         with:
+          overwrite: true
           name: desktop-${{ matrix.os }}
           if-no-files-found: error
           path: |
@@ -145,6 +170,9 @@ jobs:
             desktop/release/*.exe.blockmap
 
   publish:
+    concurrency:
+      group: desktop-release-publication
+      queue: max
     needs: [validate, build]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
@@ -157,11 +185,16 @@ jobs:
       attestations: write
       artifact-metadata: write
     env:
+      SOURCE_COMMIT: ${{ needs.validate.outputs.commit }}
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
       TAG: ${{ github.ref_name }}
 
     steps:
+      - uses: actions/checkout@v7
+        with: { ref: '${{ needs.validate.outputs.commit }}' }
+      - uses: actions/setup-node@v7
+        with: { node-version: 26 }
       - uses: actions/download-artifact@v8
         with:
           pattern: desktop-*
@@ -195,6 +228,22 @@ jobs:
             [ -f "$url" ] || { echo "::error::latest.yml references missing $url"; exit 1; }
           done < <(grep -E '^\s*-?\s*url:' latest.yml | awk '{print $NF}')
 
+      - name: Verify updater payload hashes
+        shell: bash
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          for manifest in latest.yml; do
+            yq -o=json '.' "$manifest" > "$RUNNER_TEMP/feed.json"
+            jq -e --arg version "${TAG#v}" '.version == $version and (.files | type == "array" and length > 0)' "$RUNNER_TEMP/feed.json" >/dev/null
+            jq -er '.files[] | [.url, .sha512] | @tsv' "$RUNNER_TEMP/feed.json" > "$RUNNER_TEMP/feed.tsv"
+            while IFS=$'\t' read -r name digest; do
+              [[ -n "$name" && "$name" != */* && -f "$name" && -n "$digest" ]]
+              actual=$(openssl dgst -sha512 -binary < "$name" | openssl base64 -A)
+              [[ "$actual" == "$digest" ]] || { echo "::error::$manifest SHA512 mismatch: $name"; exit 1; }
+            done < "$RUNNER_TEMP/feed.tsv"
+          done
+
       - name: SHA256SUMS（Linux 上生成，LF）
         working-directory: dist
         run: |
@@ -207,6 +256,8 @@ jobs:
         with:
           subject-checksums: dist/SHA256SUMS
 
+      - name: Check the remote tag and published release
+        run: node .github/scripts/release-state.mjs guard
       - name: 建草稿并上传全部资产
         shell: bash
         run: |
@@ -219,29 +270,23 @@ jobs:
                  --title "$TAG" --generate-notes
           gh release upload "$TAG" -R "$REPO" dist/* --clobber
 
-      - name: 发布并设为 latest
+      - name: Publish the verified draft
         shell: bash
         run: |
-          id=$(gh api "repos/$REPO/releases?per_page=100" \
-            --jq ".[] | select(.tag_name==\"$TAG\" and .draft) | .id")
-          [ -n "$id" ] || { echo "::error::no draft found for $TAG"; exit 1; }
-          latest=true
-          case "$TAG" in *-*) latest=false;; esac
-          gh api -X PATCH "repos/$REPO/releases/$id" \
-            -F draft=false -f make_latest=$latest >/dev/null
-
+          set -euo pipefail
+          RELEASE_ID=$(gh release view "$TAG" --repo "$REPO" --json databaseId --jq .databaseId)
+          export RELEASE_ID
+          node .github/scripts/release-state.mjs publish dist
       - name: 发布后匿名核验（只对稳定版）
         if: ${{ !contains(env.TAG, '-') }}
         shell: bash
         run: |
-          [ "$(gh api "repos/$REPO/releases/latest" --jq .tag_name)" = "$TAG" ] \
-            || { echo "::error::releases/latest is not $TAG"; exit 1; }
           VERSION="${TAG#v}"
           ok=
           for _ in $(seq 1 10); do
-            if curl -fsSL "https://github.com/$REPO/releases/latest/download/latest.yml" \
+            if curl -fsSL "https://github.com/$REPO/releases/download/$TAG/latest.yml" \
               | grep -q "^version: ${VERSION}$"; then ok=1; break; fi
             sleep 60
           done
           [ -n "$ok" ] || { echo "::error::public latest.yml is still stale after 10 minutes"; exit 1; }
-          echo "releases/latest 和公开 latest.yml 都指向 $TAG ✓"
+          echo "公开更新清单与 $TAG 一致 ✓"

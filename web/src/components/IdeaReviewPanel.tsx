@@ -11,9 +11,10 @@ interface Props {
   blocked: string | null;
   busy: boolean;
   offline: boolean;
+  revision?: number;
 }
 
-export function IdeaReviewPanel({ records, openRecord, lastResult, weekly, blocked, busy, offline }: Props) {
+export function IdeaReviewPanel({ records, openRecord, lastResult, weekly, blocked, busy, offline, revision }: Props) {
   const { message } = App.useApp();
   const [reviews, setReviews] = useState<IdeaReview[]>([]);
   const [error, setError] = useState('');
@@ -26,7 +27,7 @@ export function IdeaReviewPanel({ records, openRecord, lastResult, weekly, block
       if (!disposed) { setReviews(result); setError(''); }
     }).catch((err: Error) => { if (!disposed) setError(err.message); });
     return () => { disposed = true; };
-  }, [lastResult, offline]);
+  }, [lastResult, offline, revision]);
 
   async function start() {
     setStarting(true);

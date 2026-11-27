@@ -797,7 +797,10 @@ export function App() {
     // 让及时到达的首次建连承担首屏加载。SSE 不可用时，150 ms 后照常读取。
     const initialRefresh = setTimeout(refreshSnapshot, 150);
     const off = subscribe({
-      onChange: (file) => void reload(file),
+      onChange: (file) => {
+        if (file === 'reviewHistory') setBriefingRevision((revision) => revision + 1);
+        else void reload(file);
+      },
       onBriefing: (notice) => {
         if (notice.briefingId.startsWith('recovery-')) {
           if (lastRecoveryNotice.current === notice.briefingId) return;
@@ -2917,7 +2920,7 @@ export function App() {
         </div>
         {reviewTab === 'briefings' ? <BriefingsPanel records={inbox} tasks={tasks} openRecord={openRecord}
           openTask={openTask} selectedId={briefingId} select={setBriefingId} revision={briefingRevision} offline={offline} />
-          : reviewTab === 'ideas' ? <IdeaReviewPanel records={inbox} openRecord={openRecord}
+          : reviewTab === 'ideas' ? <IdeaReviewPanel records={inbox} openRecord={openRecord} revision={briefingRevision}
           lastResult={agentResult?.kind === 'ideas' ? agentResult : undefined}
           weekly={settings?.weeklyIdeaReview ?? false} blocked={aiBlocked}
           busy={agent?.state === 'running'} offline={offline} /> : <ReviewView

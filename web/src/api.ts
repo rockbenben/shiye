@@ -201,7 +201,7 @@ export const api = {
    * 服务端 `LAN_WARNING`。整表导出走下面的 `exportData()`，两条路由都要求
    * 管理员权限（`access.ts` 的 `adminPaths`）。 */
   settingsExport: () => route(() => req<Settings>('/api/settings/export'), offlineUnsupported('导出数据')),
-  /** 整表导出：`/api/export` 回九键快照（`import.ts` 的 `readBackupSnapshot()`），
+  /** 整表导出：`/api/export` 返回含回顾历史的快照（`import.ts` 的 `readBackupSnapshot()`），
    * 形状跟「导入数据」收的那份、以及导入前的回滚备份一模一样。 */
   exportData: () => route(() => req<unknown>('/api/export'), offlineUnsupported('导出数据')),
   saveSettings: (s: Settings) => route(

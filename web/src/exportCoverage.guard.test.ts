@@ -41,7 +41,7 @@ describe('导出数据的覆盖面', () => {
 
   it('导出与导入复用服务端表名单，导入界面确认所有字段', () => {
     const expected = sorted([...importKeys(), 'settings']);
-    expect(sorted(Object.keys(readBackupSnapshot()))).toEqual(expected);
+    expect(sorted(Object.keys(readBackupSnapshot()))).toEqual(sorted([...expected, 'reviewHistory']));
     expect(sorted(requiredKeys()), 'REQUIRED_KEYS ≠ IMPORT_KEYS ∪ {settings}').toEqual(expected);
   });
 });

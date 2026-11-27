@@ -1,6 +1,9 @@
 import { isSafeId, caseClashIn } from './entityStore.js';
 import { checkTaskPatch, isIsoOrNull, STATUSES } from './task.js';
-import type { Settings } from './model.js';
+import type { Briefing, Settings } from './model.js';
+import { isDateString } from './dateOnly.js';
+import { readIdeaReviewArchive, replaceIdeaReviewArchive, type IdeaReviewArchive } from './ideaReview.js';
+import { readBriefings, replaceBriefings } from './briefings.js';
 import {
   readInbox, writeInbox, readTasks, writeTasks, readProposals, writeProposals,
   readLists, writeLists, readFolders, writeFolders, readInsights, writeInsights,
@@ -16,7 +19,15 @@ import {
  */
 export const IMPORT_KEYS = ['inbox', 'tasks', 'proposals', 'lists', 'folders', 'countdowns', 'insights', 'trash'] as const;
 export type DataTableKey = (typeof IMPORT_KEYS)[number];
-export type ImportPayload = Record<DataTableKey, unknown[]> & { settings: Record<string, unknown> };
+interface ReviewHistory {
+  ideaReview: IdeaReviewArchive;
+  briefings: Briefing[];
+}
+
+export type ImportPayload = Record<DataTableKey, unknown[]> & {
+  settings: Record<string, unknown>;
+  reviewHistory?: ReviewHistory;
+};
 
 export type CheckOk = { ok: true; counts: Record<DataTableKey, number> };
 export type CheckFail = { ok: false; error: string };
@@ -148,7 +159,46 @@ export function checkShapes(payload: unknown): { ok: true } | CheckFail {
       if (why) return { ok: false, error: `${k}[${i}] ${why}` };
     }
   }
+  const history = (payload as { reviewHistory?: unknown }).reviewHistory;
+  if (history !== undefined) {
+    const why = checkReviewHistory(history);
+    if (why) return { ok: false, error: '回顾历史：' + why };
+  }
   return { ok: true };
+}
+
+const validTime = (value: unknown) => isStr(value) && isIsoOrNull(value);
+const validIds = (value: unknown) => Array.isArray(value) && value.every(isSafeId);
+
+function checkReviewHistory(value: unknown): string | null {
+  if (!isPlainObject(value) || !isPlainObject(value.ideaReview) || !Array.isArray(value.briefings)) {
+    return '需要包含想法回顾和简报';
+  }
+  const { reports, versions } = value.ideaReview;
+  if (!isPlainObject(versions) || !Object.entries(versions).every(([id, hash]) => isSafeId(id) && isStr(hash) && /^[a-f0-9]{64}$/.test(hash))) {
+    return '想法回顾的记录版本无效';
+  }
+  if (!Array.isArray(reports) || !reports.every((report) => isPlainObject(report) && validTime(report.createdAt)
+    && Array.isArray(report.observations) && report.observations.every((item) => isPlainObject(item)
+      && isStr(item.text) && validIds(item.recordIds) && (item.followsUpOn === undefined || isStr(item.followsUpOn))))) {
+    return '想法回顾报告或原文引用无效';
+  }
+  const ids = new Set<string>();
+  for (const brief of value.briefings) {
+    if (!isPlainObject(brief) || !isSafeId(brief.id) || (brief.kind !== 'daily' && brief.kind !== 'weekly' && brief.kind !== 'recovery')
+      || !validTime(brief.createdAt) || !isDateString(brief.from) || !isDateString(brief.through)
+      || !Array.isArray(brief.sections) || !brief.sections.every((section) => isPlainObject(section)
+        && isStr(section.title) && Array.isArray(section.items) && section.items.every((item) => isPlainObject(item)
+          && isStr(item.text) && (item.detail === undefined || isStr(item.detail))
+          && (item.taskId === undefined || isSafeId(item.taskId))
+          && (item.recordIds === undefined || validIds(item.recordIds))))) {
+      return '简报或其中的引用无效';
+    }
+    const key = brief.id.toLowerCase();
+    if (ids.has(key)) return '简报 ID 重复';
+    ids.add(key);
+  }
+  return null;
 }
 
 /**
@@ -166,6 +216,12 @@ export interface ApplyDeps {
   readSettings: () => Settings;
   writeSettings: (s: Settings) => void;
   writeBackup: (json: string) => string;
+  history?: {
+    readIdeaReview: () => IdeaReviewArchive;
+    writeIdeaReview: (archive: IdeaReviewArchive) => void;
+    readBriefings: () => Briefing[];
+    writeBriefings: (briefings: Briefing[]) => void;
+  };
 }
 
 /** 表名 → store 的读写对。**名单只在这两处出现，遍历驱动，别手抄第三份。** */
@@ -186,12 +242,25 @@ export const defaultDeps = (): ApplyDeps => ({
   readSettings,
   writeSettings,
   writeBackup: writeImportBackup,
+  history: {
+    readIdeaReview: readIdeaReviewArchive,
+    writeIdeaReview: replaceIdeaReviewArchive,
+    readBriefings,
+    writeBriefings: replaceBriefings,
+  },
 });
 
-/** 「导出数据」的快照：八张表 + settings，形状跟 `applyImport` 接受的一致（导出/导入对账用）。 */
-export function readBackupSnapshot(deps: ApplyDeps = defaultDeps()): Record<DataTableKey, AnyRow[]> & { settings: Settings } {
+/** 导出和回滚共用的快照，包含业务表、设置和可恢复的回顾历史。 */
+export function readBackupSnapshot(deps: ApplyDeps = defaultDeps()): Record<DataTableKey, AnyRow[]> & {
+  settings: Settings;
+  reviewHistory?: ReviewHistory;
+} {
   const tables = Object.fromEntries(IMPORT_KEYS.map((key) => [key, deps.readTable(key)])) as Record<DataTableKey, AnyRow[]>;
-  return { ...tables, settings: deps.readSettings() };
+  const history = deps.history;
+  return {
+    ...tables, settings: deps.readSettings(),
+    ...(history && { reviewHistory: { ideaReview: history.readIdeaReview(), briefings: history.readBriefings() } }),
+  };
 }
 
 /**
@@ -221,6 +290,10 @@ export function applyImport(payload: ImportPayload, deps: ApplyDeps = defaultDep
   }
 
   const touched: DataTableKey[] = [];
+  const history = deps.history;
+  const previous = snapshot.reviewHistory;
+  let ideaReviewTouched = false;
+  let briefingsTouched = false;
   let settingsTouched = false;
   try {
     for (const k of IMPORT_KEYS) {
@@ -230,10 +303,24 @@ export function applyImport(payload: ImportPayload, deps: ApplyDeps = defaultDep
       touched.push(k);
       deps.writeTable(k, payload[k] as AnyRow[]);
     }
+    if (payload.reviewHistory && history) {
+      ideaReviewTouched = true;
+      history.writeIdeaReview(payload.reviewHistory.ideaReview);
+      briefingsTouched = true;
+      history.writeBriefings(payload.reviewHistory.briefings);
+    }
     settingsTouched = true;
     deps.writeSettings(payload.settings as unknown as Settings);
   } catch (e) {
     const rollbackFailures: string[] = [];
+    if (history && previous) {
+      if (briefingsTouched) {
+        try { history.writeBriefings(previous.briefings); } catch { rollbackFailures.push('briefings'); }
+      }
+      if (ideaReviewTouched) {
+        try { history.writeIdeaReview(previous.ideaReview); } catch { rollbackFailures.push('ideaReview'); }
+      }
+    }
     for (const k of touched.reverse()) {
       try { deps.writeTable(k, snapshot[k]); } catch { rollbackFailures.push(k); }
     }

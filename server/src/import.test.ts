@@ -4,10 +4,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApp } from './app.js';
 import { writeImportBackup, ensureDataFiles, newTask, readTasks, readSettings, writeInbox, writeLists, writeSettings, writeTasks } from './store.js';
-import { IMPORT_KEYS, checkKeysAndIds, checkShapes, applyImport } from './import.js';
+import { IMPORT_KEYS, checkKeysAndIds, checkShapes, applyImport, defaultDeps } from './import.js';
 import type { DataTableKey } from './import.js';
 import type { Settings } from './model.js';
 import { DEFAULT_SETTINGS } from './model.js';
+import { ideaReviewInput, readIdeaReviewArchive, replaceIdeaReviewArchive, saveIdeaReview } from './ideaReview.js';
+import { replaceBriefings, saveBriefing } from './briefings.js';
 
 let dir: string;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'todo-import-')); process.env.DATA_DIR = dir; ensureDataFiles(); });
@@ -313,5 +315,87 @@ describe('POST /api/import（真 app）', () => {
     expect(Object.values(s.aiEndpoints)).toEqual([{ baseUrl: 'https://旧.test/v1', key: 'sk-旧的', model: 'm-旧' }]);
     expect(s.aiEndpointId).toBe(Object.keys(s.aiEndpoints)[0]);
     expect(s.aiMode).toBe('api');
+  });
+});
+
+describe('回顾历史随备份恢复', () => {
+  it('首轮按批次读取，未读项保留给后续回顾，相关旧原文数量也有上限', () => {
+    const records = Array.from({ length: 28 }, (_, i) => ({
+      id: 'note-' + i, text: '独立租房预算条目 ' + i,
+      createdAt: new Date(Date.UTC(2026, 8, i + 1)).toISOString(), processed: true, taskIds: [],
+    }));
+    writeInbox(records);
+    const first = ideaReviewInput()!;
+    expect(first.changed).toHaveLength(24);
+    expect(first.context).toEqual([]);
+    saveIdeaReview(first, []);
+
+    const next = ideaReviewInput()!;
+    expect(next.changed.map(({ id }) => id)).toEqual(['note-3', 'note-2', 'note-1', 'note-0']);
+    expect(next.context).toHaveLength(12);
+    const excluded = records.find(({ id }) => !next.changed.some((record) => record.id === id)
+      && !next.context.some((record) => record.id === id))!;
+    expect(() => saveIdeaReview(next, [{ text: '范围外的引用', recordIds: [next.changed[0].id, excluded.id] }]))
+      .toThrow('本轮范围外');
+    saveIdeaReview(next, []);
+    expect(ideaReviewInput()).toBeNull();
+  });
+
+  it('恢复所有报告、引用与已回顾版本，旧备份仍可导入', async () => {
+    const at = '2026-11-25T02:00:00.000Z';
+    const record = { id: 'source', text: '记录租房预算的变化', createdAt: at, processed: true, taskIds: [] };
+    writeInbox([record]);
+    saveIdeaReview(ideaReviewInput()!, [{ text: '房租值得继续对比', recordIds: [record.id] }]);
+    const second = { ...record, id: 'source-2', text: '租房预算需要包括通勤' };
+    writeInbox([record, second]);
+    saveIdeaReview(ideaReviewInput()!, [{
+      text: '用总成本记租房预算', recordIds: [record.id, second.id], previousRef: 1,
+    }]);
+    saveBriefing({
+      id: 'weekly-2026-11-16', kind: 'weekly', from: '2026-11-16', through: '2026-11-22', createdAt: at,
+      sections: [{ title: '想法', items: [{ text: '预算值得重看', recordIds: [record.id] }] }],
+    });
+    const app = createApp();
+    const exported = await (await app.request('/api/export')).json();
+    const importData = (payload: unknown) => app.request('/api/import', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload),
+    });
+    writeInbox([]);
+    replaceIdeaReviewArchive({ reports: [], versions: {} });
+    replaceBriefings([]);
+    expect((await importData(exported)).status).toBe(200);
+    expect(await (await app.request('/api/idea-review')).json()).toEqual(exported.reviewHistory.ideaReview.reports);
+    expect(await (await app.request('/api/briefings')).json()).toEqual(exported.reviewHistory.briefings);
+    expect(await (await app.request('/api/inbox')).json()).toEqual(expect.arrayContaining([record, second]));
+    expect(ideaReviewInput()).toBeNull();
+
+    const { reviewHistory, ...older } = exported;
+    expect((await importData(older)).status).toBe(200);
+    expect(readIdeaReviewArchive()).toEqual(reviewHistory.ideaReview);
+    expect(await (await app.request('/api/briefings')).json()).toEqual(reviewHistory.briefings);
+
+    const defaults = defaultDeps();
+    const history = defaults.history!;
+    let failed = false;
+    expect(() => applyImport({
+      ...exported,
+      reviewHistory: { ideaReview: { reports: [], versions: {} }, briefings: [] },
+    }, {
+      ...defaults,
+      history: {
+        ...history,
+        writeBriefings: (briefings) => {
+          history.writeBriefings(briefings);
+          if (!failed) { failed = true; throw new Error('briefing storage failed'); }
+        },
+      },
+    })).toThrow('briefing storage failed');
+    expect(readIdeaReviewArchive()).toEqual(reviewHistory.ideaReview);
+    expect(await (await app.request('/api/briefings')).json()).toEqual(reviewHistory.briefings);
+
+    const corrupt = structuredClone(exported);
+    corrupt.reviewHistory.briefings[0].sections[0].items[0].recordIds = ['../bad'];
+    expect((await importData(corrupt)).status).toBe(400);
+    expect(readIdeaReviewArchive()).toEqual(reviewHistory.ideaReview);
   });
 });

@@ -392,7 +392,7 @@ export function SettingsModal({ open, value, onClose, onSave, navOptions, navMod
             }}
           />
           <Typography.Paragraph type="secondary" style={{ marginTop: 8, fontSize: 12 }}>
-            把 data/ 下的 {TABLE_LABELS.length} 张表——{TABLE_LABELS.join('、')}——连同这里的设置，一起打进一个 JSON 文件下载。
+            把 data/ 下的 {TABLE_LABELS.length} 张表——{TABLE_LABELS.join('、')}——连同设置、想法回顾和简报，一起导出为 JSON。
             data/ 下现在没有 .bak 这层保险了（历史版本交给同步服务），这份导出就是自己给自己多买一层。导入是把这 {REQUIRED_KEYS.length} 张表整表换回去——选一份导出文件，确认框里先看数。这份文件里的 AI 密钥是明文（换机才带得动），别把它发到聊天里。
           </Typography.Paragraph>
 
@@ -429,6 +429,9 @@ export function SettingsModal({ open, value, onClose, onSave, navOptions, navMod
             {importPreview && (
               <>
                 <p style={{ marginBottom: 8 }}>{importCountsLine(importPreview)}</p>
+                <p>{'reviewHistory' in importPreview
+                  ? '备份中的想法回顾、原文引用和简报也会恢复。'
+                  : '这份备份没有回顾历史，当前的想法回顾和简报会保留。'}</p>
                 <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginBottom: 0 }}>
                   ① 当前 {REQUIRED_KEYS.length} 张表会被整表替换。<br />
                   ② 附件文件不会被恢复——换到新机器时旧任务的附件会缺。<br />

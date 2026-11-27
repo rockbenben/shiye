@@ -111,9 +111,15 @@ describe('从记录整理行动和回顾想法', () => {
 
   it('回顾可以接着旧观察继续，引用新旧原文并保留历史', async () => {
     writeSettings(configured);
-    pendingInbox();
+    writeInbox([
+      { id: 'i-pending', text: '上回出差忘带充电线', createdAt: nowIso(), processed: false, taskIds: [] },
+      { id: 'i-unrelated', text: '阳台种植的薄荷需要修剪', createdAt: nowIso(), processed: false, taskIds: [] },
+    ]);
     const fetcher = vi.fn()
-      .mockResolvedValueOnce(answer([{ text: '出差准备值得回顾', recordIds: ['i-pending'] }]))
+      .mockResolvedValueOnce(answer([
+        { text: '出差准备值得回顾', recordIds: ['i-pending'] },
+        { text: '阳台植物可以分盆', recordIds: ['i-unrelated'] },
+      ]))
       .mockResolvedValueOnce(answer([{ text: '这次又忘了带线，可以试做检查表', previousRef: 1, recordIds: ['i-pending', 'i-new'] }]));
     const instance = createApp(undefined, undefined, fetcher);
     const run = () => instance.request('/api/idea-review', { method: 'POST' });
@@ -125,6 +131,11 @@ describe('从记录整理行动和回顾想法', () => {
     writeInbox([...readInbox(), { id: 'i-new', text: '这次又忘带了充电线', createdAt: nowIso(), processed: false, taskIds: [] }]);
     expect((await run()).status).toBe(202);
     await vi.waitFor(async () => expect(await reports()).toHaveLength(2));
+    const request = JSON.parse(String(fetcher.mock.calls[1][1]?.body));
+    const context = JSON.parse(request.messages[1].content);
+    expect(context.context.map(({ id }: { id: string }) => id)).toEqual(['i-pending']);
+    expect(context.previous.map(({ recordIds }: { recordIds: string[] }) => recordIds)).toEqual([['i-pending']]);
+    expect(request.messages[1].content).not.toContain('i-unrelated');
     expect((await reports())[0].observations).toEqual([{
       text: '这次又忘了带线，可以试做检查表', recordIds: ['i-pending', 'i-new'], followsUpOn: '出差准备值得回顾',
     }]);

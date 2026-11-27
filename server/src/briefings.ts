@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { isTaskOverdue, parseHhmm, summaryTasks } from './dailySummary.js';
 import { localDay } from './dateOnly.js';
-import { readAll, readOne, writeOne } from './entityStore.js';
+import { readAll, readOne, syncAll, writeOne } from './entityStore.js';
 import { readIdeaReviews } from './ideaReview.js';
 import type { Briefing, BriefingItem, Task } from './model.js';
 import { dataDir, readInbox, readTasks } from './store.js';
@@ -15,6 +15,7 @@ function dayOffset(date: Date, offset: number): Date {
 
 export const readBriefing = (id: string) => readOne<Briefing>(directory(), id);
 export const saveBriefing = (briefing: Briefing) => writeOne(directory(), briefing);
+export const replaceBriefings = (briefings: Briefing[]) => syncAll(directory(), briefings);
 export const readBriefings = () => readAll<Briefing>(directory())
   .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 

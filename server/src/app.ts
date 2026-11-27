@@ -1143,7 +1143,7 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
 
   /**
    * 导出/导入这一对共用一种形状：`GET /api/export` 吐「导出数据」的快照
-   * （`import.ts` 的 `readBackupSnapshot`：八张表 + settings），`POST /api/import`
+   * （`import.ts` 的 `readBackupSnapshot`：业务表、设置与回顾历史），`POST /api/import`
    * 接的请求体就是这份原样 JSON——导出的形状就是导入接受的形状，中间不换形状。
    *
    * 导入这边：**先全量校验、后动手**——校验不过 400，`data/` 一字节不碰、连回滚快照都不写
@@ -1182,6 +1182,7 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
       // 八张 data/ 表的变化由文件监听器广播（events.ts），settings 不在监听
       // 范围——照 PUT /api/settings 由这条路由自己补发。
       bus?.emit('data-changed', { file: 'settings' });
+      if ('reviewHistory' in (body as object)) bus?.emit('data-changed', { file: 'reviewHistory' });
       return c.json({ ok: true, counts, backupFile });
     } catch (e) {
       // 三种失败三句话（spec §3 的措辞纪律）：applyImport 给「备份都没写下」

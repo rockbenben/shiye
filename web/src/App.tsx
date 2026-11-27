@@ -3582,6 +3582,218 @@ export function App() {
         className="ink-skip"
         onClick={() => document.getElementById('ink-tasks')?.focus()}
       >跳到任务列表</button>
+      {(dueTasks.length > 0 || Object.keys(webhookStatuses).length > 0) && (
+        <aside className="ink-notification-float" aria-label="通知">
+          {/* **只有一条时才是这个样子**（`dueTasks.length === 1`）：一条提醒卡、
+              三个动作，跟以前一字不差。绝大多数提醒就是一条，为了「多条时好看」
+              把它也改掉，是把最常见的那种情况变差。两条起走下面那条聚合提醒卡。 */}
+          {dueTasks.length === 1 && dueTasks.map((t) => (
+            <Alert
+              key={t.id}
+              type="warning"
+              showIcon
+              closable
+              closeText={BANNER_CLOSE}
+              message={`该做了：${t.title}`}
+              description={t.notes || undefined}
+              /* 提醒弹出来的那一刻，人想做的事就那么几件：现在就去做、做完了、
+                 待会儿再说、知道了。
+
+                 仿滴答清单的提醒弹窗。**它那边是四个**——「忽略」「开始专注」
+                 「完成」「稍后提醒」（原文见《超强大的提醒功能》；
+                 这段注释上一版写的是「完成 / 稍后提醒 / 忽略」三个，漏掉的正是
+                 「开始专注」那一颗）。
+
+                 这里摆三颗，「忽略」就是右边那颗 × ，不另摆一颗：
+
+                 - **「去做」** 对应它那颗「开始专注」。这个应用的番茄钟长在任务
+                   卡里（`TaskCard` 里那个 `FocusTimer`，而且带一把全局锁），
+                   提醒卡里当场起一个计时器既不合适也不对——所以这一颗做的是把那条
+                   任务打开，专注按钮就在那儿，一步之遥。
+                 - 完成 / 稍后：**桌面版的原生通知早就有这两颗**
+                   （`desktop/src/main.ts` 的协议激活）。
+
+                 「去做」补的是同一个形状的另一处：**桌面通知点本体会打开那条任务**
+                 （下面那个 `desktop-open-task` 事件 → `openTask`），而网页提醒卡在这
+                 之前只能「完成」或「稍后」——想真去做它，得先把提醒卡关掉再自己去
+                 找。同一条提醒在两个壳里能做的事不一样，没有道理，这句话上一版
+                 就写在这儿，只是当时只兑现了一半。 */
+              action={(
+                <Space size={4}>
+                  <Button
+                    size="small"
+                    onClick={() => {
+                      patchOne(t.id, { status: 'done' });
+                      dismissDue(t.id);
+                    }}
+                  >完成</Button>
+                  {/* 分钟数读同一个常量，不写死。`desktop/src/notify.ts` 顶上
+                      为这件事留了一整段注释（「按钮文案和实际改的提醒时间必须
+                      读同一个常量」），桌面端照做了，网页端这一颗恰恰没有：
+                      文案写死 10、改的却是 SNOOZE_MIN，改常量的人不会想到这里
+                      还有一份，而按钮说的话会当场变成假的。 */}
+                  {/* 走 `openTask` 而不是 `openDetail`：那个会先切到装得下任意
+                      一条任务的去处（「全部」/「已完成」）再开面板，也会在任务
+                      已经被删掉时说一声。桌面通知点本体走的是同一个函数。
+                      顺手把提醒卡摘掉——面板已经开着那条任务了，提醒卡再堆在上面
+                      是在挡自己。`dismissDue` 只摘提醒卡，不动任务也不动提醒。 */}
+                  <Button
+                    size="small"
+                    onClick={() => {
+                      openTask(t.id);
+                      dismissDue(t.id);
+                    }}
+                  >去做</Button>
+                  {/* 主按钮是第一档（十分钟），其余收在小箭头里——一个正在被
+                      打断的人不该为「推多久」多做一次选择，而 10 分钟是绝大多数
+                      情况要的那一下。三档的名单和文案都在 `lib/reschedule.ts`，
+                      这儿不写死任何一个数（桌面端那颗按钮为「文案和实际偏移
+                      必须读同一个常量」栽过一次，见 `desktop/src/notify.ts`）。 */}
+                  <Space.Compact size="small">
+                    <Button size="small" onClick={() => snoozeDue(t, SNOOZE_MIN)}>
+                      稍后 {snoozeLabel(SNOOZE_MIN)}
+                    </Button>
+                    <Dropdown
+                      trigger={['click']}
+                      menu={{
+                        items: SNOOZE_CHOICES.filter((m) => m !== SNOOZE_MIN)
+                          .map((m) => ({ key: String(m), label: `稍后 ${snoozeLabel(m)}` })),
+                        onClick: ({ key }) => snoozeDue(t, Number(key)),
+                      }}
+                    >
+                      <Button size="small" aria-label="换一个推迟时长">⌄</Button>
+                    </Dropdown>
+                  </Space.Compact>
+                </Space>
+              )}
+              onClose={() => dismissDue(t.id)}
+            />
+          ))}
+          {/* **两条起：这一摞合成一条提醒卡。**
+
+              在这之前是「最多摆三条、每条各占一个 Alert、摆不下的报个数」，
+              于是同时到点五条时屏幕上摔下三个警告框、三条都得各自去点一下
+              （每条还要点两次才推得走），下面再挂一行「还有 2 条到点了」。
+              **同时到点本来是一件「一批」的事**，摊成五个交互点是把一件事说成
+              五件——而人此刻要做的判断只有一个：「现在就处理哪一条，还是全都
+              待会儿再说」。
+
+              所以这一条给的是那个判断本身：
+
+              - 标题报**总数**，一眼知道积了多少；
+              - 正文列出是哪几件（最多 `DUE_LIST_MAX` 条，超出的折成「等 N 条」）。
+                每条标题点得动，点了打开那条任务——这是单条提醒卡上那颗「去做」
+                在这一档的对应物。**列出来本身就是价值**：以前摆不下的那几条
+                只报个数，人得先逐条关掉上面三个提醒卡才看得见它们是什么；
+              - 动作是**批量**的：一颗「全部稍后 N 分钟」加一颗「全部知道了」。
+                「全部稍后」的理由见 `snoozeAllDue` 上面那段（为什么敢批量稍后、
+                却坚决不做批量完成）。
+
+              「全部知道了」这一颗在这儿是**常驻**的，跟以前「只在摆不下时才出现」
+              不一样：以前它清的是「一屏之外那十几条我看不见的」，误点代价大；
+              现在它清的就是眼前这一摞——任务和提醒一个字节都不动，只是这一批
+              不再占着屏幕。右上角那颗 × 是同一件事，两颗都留着是因为这一摞
+              可能有五条、覆盖大半个屏幕，右侧那颗 × 离得远。 */}
+          {dueTasks.length > 1 && (
+            <Alert
+              type="warning"
+              showIcon
+              closable
+              closeText={BANNER_CLOSE}
+              message={`有 ${dueTasks.length} 件事到点了`}
+              description={(
+                <div className="ink-due-list">
+                  {dueTasks.slice(0, DUE_LIST_MAX).map((t) => (
+                    <div key={t.id} className="ink-due-item">
+                      {/* **逐条「完成」这一颗不能因为聚合就没了。**
+                          单条那条提醒卡上有「完成」，而这一摞里的每一条都是同一
+                          种事——只是恰好跟别人撞在同一刻到点。聚合要是把这条
+                          路砍掉，「五条都做完了」这种情形反而比以前更费事
+                          （得先去列表里把它们找出来），那是拿一个退步换一个
+                          进步。
+                          形状照抄行档那颗勾选圈（`TaskRow` 的
+                          `.ink-trow-check`，包括 `aria-label` 那句一模一样的
+                          说法）：同一个动作在整个应用里该长同一个样子、说同
+                          一句话。**只有批量那一档不做「全部完成」**——理由见
+                          `snoozeAllDue` 上面那段：一颗误点会一次造出一串假
+                          数据，而逐条点错只错一条，还有撤销提示兜着。 */}
+                      <button
+                        type="button"
+                        className="ink-due-check"
+                        aria-label={`把「${t.title}」标记完成`}
+                        onClick={() => {
+                          patchOne(t.id, { status: 'done' });
+                          dismissDue(t.id);
+                        }}
+                      />
+                      {/* 跟单条提醒卡那颗「去做」同一件事、同一个去处：打开那条
+                          任务（`openTask` 会先切到装得下它的那一屏再开面板），
+                          顺手把这一条从提醒卡里摘掉——面板已经开着它了，再挂在
+                          列表里是在挡自己。**只摘它一个**，这一摞里的别的照旧
+                          留着等人处理。
+                          用裸 `<button>` 而不是 antd 那颗 link 按钮：跟行档的
+                          `.ink-trow-open`、日历的 `.ink-agenda-title` 同一个
+                          形状，长标题自己折行、不撑宽提醒卡。 */}
+                      <button
+                        type="button"
+                        className="ink-due-open"
+                        onClick={() => {
+                          openTask(t.id);
+                          dismissDue(t.id);
+                        }}
+                      >{t.title}</button>
+                    </div>
+                  ))}
+                  {dueTasks.length > DUE_LIST_MAX && (
+                    <span className="ink-due-more">等 {dueTasks.length} 条</span>
+                  )}
+                </div>
+              )}
+              action={(
+                <Space size={4}>
+                  {/* 跟单条那颗一样：主按钮是第一档（十分钟），其余收在小箭头里。
+                      分钟数和文案都读 `lib/reschedule.ts` 那一份，不写死。 */}
+                  <Space.Compact size="small">
+                    <Button size="small" onClick={() => snoozeAllDue(SNOOZE_MIN)}>
+                      全部稍后 {snoozeLabel(SNOOZE_MIN)}
+                    </Button>
+                    <Dropdown
+                      trigger={['click']}
+                      menu={{
+                        items: SNOOZE_CHOICES.filter((m) => m !== SNOOZE_MIN)
+                          .map((m) => ({ key: String(m), label: `全部稍后 ${snoozeLabel(m)}` })),
+                        onClick: ({ key }) => snoozeAllDue(Number(key)),
+                      }}
+                    >
+                      <Button size="small" aria-label="换一个推迟时长">⌄</Button>
+                    </Dropdown>
+                  </Space.Compact>
+                  <Button size="small" onClick={() => setDue([])}>全部知道了</Button>
+                </Space>
+              )}
+              onClose={() => setDue([])}
+            />
+          )}
+          {Object.values(webhookStatuses).reverse().map((status) => (
+            <Alert key={status.id} type={status.state === 'failed' ? 'error' : 'warning'} showIcon
+              closable={status.state === 'failed'}
+              closeText={BANNER_CLOSE}
+              onClose={() => setWebhookStatuses((previous) => {
+                const next = { ...previous };
+                delete next[status.id];
+                return next;
+              })}
+              message={status.state === 'failed' ? 'Webhook 通知发送失败' : 'Webhook 通知正在重试'}
+              description={status.message}
+              action={status.state === 'failed' && (
+                <Button size="small" onClick={() => { setSettingsSection('notify'); setSettingsOpen(true); }}>
+                  通知设置
+                </Button>
+              )}
+            />
+          ))}
+        </aside>
+      )}
       {/* 最左那条竖图标栏（仿滴答清单第一栏）。**模块从顶栏搬到了这儿**——
           理由整段在 Rail.tsx 顶部。它在 .ink-page 这一层，跟「顶栏 + 内容」
           那一整块并排，所以是整屏通高的，不是挤在某一栏里面。
@@ -3751,11 +3963,6 @@ export function App() {
             />
           )}
 
-          {Object.values(webhookStatuses).map((status) => (
-            <Alert key={status.id} type={status.state === 'failed' ? 'error' : 'warning'} showIcon
-              message={status.state === 'failed' ? 'Webhook 通知发送失败' : 'Webhook 通知正在重试'}
-              description={`${status.label}：${status.message}（第 ${status.attempt} 次）`} />
-          ))}
           {notifCoverage && (
             <div className="ink-notif-banner" role="status" aria-label="手机提醒覆盖">
               <strong>{notifCoverage.count > 0 ? `已排 ${notifCoverage.count} 组手机提醒，覆盖到 ${new Date(notifCoverage.through!).toLocaleString()}` : '当前没有待排的手机提醒'}</strong>
@@ -3771,199 +3978,8 @@ export function App() {
             </div>
           )}
 
-          {/* **只有一条时才是这个样子**（`dueTasks.length === 1`）：一条横幅、
-              三个动作，跟以前一字不差。绝大多数提醒就是一条，为了「多条时好看」
-              把它也改掉，是把最常见的那种情况变差。两条起走下面那条聚合横幅。 */}
-          {dueTasks.length === 1 && dueTasks.map((t) => (
-            <Alert
-              key={t.id}
-              type="warning"
-              showIcon
-              closable
-              closeText={BANNER_CLOSE}
-              message={`该做了：${t.title}`}
-              description={t.notes || undefined}
-              /* 提醒弹出来的那一刻，人想做的事就那么几件：现在就去做、做完了、
-                 待会儿再说、知道了。
-
-                 仿滴答清单的提醒弹窗。**它那边是四个**——「忽略」「开始专注」
-                 「完成」「稍后提醒」（原文见《超强大的提醒功能》；
-                 这段注释上一版写的是「完成 / 稍后提醒 / 忽略」三个，漏掉的正是
-                 「开始专注」那一颗）。
-
-                 这里摆三颗，「忽略」就是右边那颗 × ，不另摆一颗：
-
-                 - **「去做」** 对应它那颗「开始专注」。这个应用的番茄钟长在任务
-                   卡里（`TaskCard` 里那个 `FocusTimer`，而且带一把全局锁），
-                   横幅里当场起一个计时器既不合适也不对——所以这一颗做的是把那条
-                   任务打开，专注按钮就在那儿，一步之遥。
-                 - 完成 / 稍后：**桌面版的原生通知早就有这两颗**
-                   （`desktop/src/main.ts` 的协议激活）。
-
-                 「去做」补的是同一个形状的另一处：**桌面通知点本体会打开那条任务**
-                 （下面那个 `desktop-open-task` 事件 → `openTask`），而网页横幅在这
-                 之前只能「完成」或「稍后」——想真去做它，得先把横幅关掉再自己去
-                 找。同一条提醒在两个壳里能做的事不一样，没有道理，这句话上一版
-                 就写在这儿，只是当时只兑现了一半。 */
-              action={(
-                <Space size={4}>
-                  <Button
-                    size="small"
-                    onClick={() => {
-                      patchOne(t.id, { status: 'done' });
-                      dismissDue(t.id);
-                    }}
-                  >完成</Button>
-                  {/* 分钟数读同一个常量，不写死。`desktop/src/notify.ts` 顶上
-                      为这件事留了一整段注释（「按钮文案和实际改的提醒时间必须
-                      读同一个常量」），桌面端照做了，网页端这一颗恰恰没有：
-                      文案写死 10、改的却是 SNOOZE_MIN，改常量的人不会想到这里
-                      还有一份，而按钮说的话会当场变成假的。 */}
-                  {/* 走 `openTask` 而不是 `openDetail`：那个会先切到装得下任意
-                      一条任务的去处（「全部」/「已完成」）再开面板，也会在任务
-                      已经被删掉时说一声。桌面通知点本体走的是同一个函数。
-                      顺手把横幅摘掉——面板已经开着那条任务了，横幅再堆在上面
-                      是在挡自己。`dismissDue` 只摘横幅，不动任务也不动提醒。 */}
-                  <Button
-                    size="small"
-                    onClick={() => {
-                      openTask(t.id);
-                      dismissDue(t.id);
-                    }}
-                  >去做</Button>
-                  {/* 主按钮是第一档（十分钟），其余收在小箭头里——一个正在被
-                      打断的人不该为「推多久」多做一次选择，而 10 分钟是绝大多数
-                      情况要的那一下。三档的名单和文案都在 `lib/reschedule.ts`，
-                      这儿不写死任何一个数（桌面端那颗按钮为「文案和实际偏移
-                      必须读同一个常量」栽过一次，见 `desktop/src/notify.ts`）。 */}
-                  <Space.Compact size="small">
-                    <Button size="small" onClick={() => snoozeDue(t, SNOOZE_MIN)}>
-                      稍后 {snoozeLabel(SNOOZE_MIN)}
-                    </Button>
-                    <Dropdown
-                      trigger={['click']}
-                      menu={{
-                        items: SNOOZE_CHOICES.filter((m) => m !== SNOOZE_MIN)
-                          .map((m) => ({ key: String(m), label: `稍后 ${snoozeLabel(m)}` })),
-                        onClick: ({ key }) => snoozeDue(t, Number(key)),
-                      }}
-                    >
-                      <Button size="small" aria-label="换一个推迟时长">⌄</Button>
-                    </Dropdown>
-                  </Space.Compact>
-                </Space>
-              )}
-              onClose={() => dismissDue(t.id)}
-            />
-          ))}
-          {/* **两条起：这一摞合成一条横幅。**
-              
-              在这之前是「最多摆三条、每条各占一个 Alert、摆不下的报个数」，
-              于是同时到点五条时屏幕上摔下三个警告框、三条都得各自去点一下
-              （每条还要点两次才推得走），下面再挂一行「还有 2 条到点了」。
-              **同时到点本来是一件「一批」的事**，摊成五个交互点是把一件事说成
-              五件——而人此刻要做的判断只有一个：「现在就处理哪一条，还是全都
-              待会儿再说」。
-
-              所以这一条给的是那个判断本身：
-
-              - 标题报**总数**，一眼知道积了多少；
-              - 正文列出是哪几件（最多 `DUE_LIST_MAX` 条，超出的折成「等 N 条」）。
-                每条标题点得动，点了打开那条任务——这是单条横幅上那颗「去做」
-                在这一档的对应物。**列出来本身就是价值**：以前摆不下的那几条
-                只报个数，人得先逐条关掉上面三个横幅才看得见它们是什么；
-              - 动作是**批量**的：一颗「全部稍后 N 分钟」加一颗「全部知道了」。
-                「全部稍后」的理由见 `snoozeAllDue` 上面那段（为什么敢批量稍后、
-                却坚决不做批量完成）。
-
-              「全部知道了」这一颗在这儿是**常驻**的，跟以前「只在摆不下时才出现」
-              不一样：以前它清的是「一屏之外那十几条我看不见的」，误点代价大；
-              现在它清的就是眼前这一摞——任务和提醒一个字节都不动，只是这一批
-              不再占着屏幕。右上角那颗 × 是同一件事，两颗都留着是因为这一摞
-              可能有五条、覆盖大半个屏幕，右侧那颗 × 离得远。 */}
-          {dueTasks.length > 1 && (
-            <Alert
-              type="warning"
-              showIcon
-              closable
-              closeText={BANNER_CLOSE}
-              message={`有 ${dueTasks.length} 件事到点了`}
-              description={(
-                <div className="ink-due-list">
-                  {dueTasks.slice(0, DUE_LIST_MAX).map((t) => (
-                    <div key={t.id} className="ink-due-item">
-                      {/* **逐条「完成」这一颗不能因为聚合就没了。**
-                          单条那条横幅上有「完成」，而这一摞里的每一条都是同一
-                          种事——只是恰好跟别人撞在同一刻到点。聚合要是把这条
-                          路砍掉，「五条都做完了」这种情形反而比以前更费事
-                          （得先去列表里把它们找出来），那是拿一个退步换一个
-                          进步。
-                          形状照抄行档那颗勾选圈（`TaskRow` 的
-                          `.ink-trow-check`，包括 `aria-label` 那句一模一样的
-                          说法）：同一个动作在整个应用里该长同一个样子、说同
-                          一句话。**只有批量那一档不做「全部完成」**——理由见
-                          `snoozeAllDue` 上面那段：一颗误点会一次造出一串假
-                          数据，而逐条点错只错一条，还有撤销提示兜着。 */}
-                      <button
-                        type="button"
-                        className="ink-due-check"
-                        aria-label={`把「${t.title}」标记完成`}
-                        onClick={() => {
-                          patchOne(t.id, { status: 'done' });
-                          dismissDue(t.id);
-                        }}
-                      />
-                      {/* 跟单条横幅那颗「去做」同一件事、同一个去处：打开那条
-                          任务（`openTask` 会先切到装得下它的那一屏再开面板），
-                          顺手把这一条从横幅里摘掉——面板已经开着它了，再挂在
-                          列表里是在挡自己。**只摘它一个**，这一摞里的别的照旧
-                          留着等人处理。
-                          用裸 `<button>` 而不是 antd 那颗 link 按钮：跟行档的
-                          `.ink-trow-open`、日历的 `.ink-agenda-title` 同一个
-                          形状，长标题自己折行、不撑宽横幅。 */}
-                      <button
-                        type="button"
-                        className="ink-due-open"
-                        onClick={() => {
-                          openTask(t.id);
-                          dismissDue(t.id);
-                        }}
-                      >{t.title}</button>
-                    </div>
-                  ))}
-                  {dueTasks.length > DUE_LIST_MAX && (
-                    <span className="ink-due-more">等 {dueTasks.length} 条</span>
-                  )}
-                </div>
-              )}
-              action={(
-                <Space size={4}>
-                  {/* 跟单条那颗一样：主按钮是第一档（十分钟），其余收在小箭头里。
-                      分钟数和文案都读 `lib/reschedule.ts` 那一份，不写死。 */}
-                  <Space.Compact size="small">
-                    <Button size="small" onClick={() => snoozeAllDue(SNOOZE_MIN)}>
-                      全部稍后 {snoozeLabel(SNOOZE_MIN)}
-                    </Button>
-                    <Dropdown
-                      trigger={['click']}
-                      menu={{
-                        items: SNOOZE_CHOICES.filter((m) => m !== SNOOZE_MIN)
-                          .map((m) => ({ key: String(m), label: `全部稍后 ${snoozeLabel(m)}` })),
-                        onClick: ({ key }) => snoozeAllDue(Number(key)),
-                      }}
-                    >
-                      <Button size="small" aria-label="换一个推迟时长">⌄</Button>
-                    </Dropdown>
-                  </Space.Compact>
-                  <Button size="small" onClick={() => setDue([])}>全部知道了</Button>
-                </Space>
-              )}
-              onClose={() => setDue([])}
-            />
-          )}
-
           {/* 拆解失败必须显眼——这个仓库已经栽过好几次静默失败：条目静静躺在收件箱里，
-              用户以为在处理。跟到期提醒共用同一套 Alert 横幅，不另起一套机制。
+              用户以为在处理。结果直接显示在看板的状态区。
               'skipped'（outbox 里的条目全都已经处理过、或者本来就没有要拆的、
               或者 AI 判断都不算任务，总之这次没有新增任务）是同一个道理：没出错，
               但也没有新卡片出现，用户一样得知道为什么——只是不该用「失败」这个词

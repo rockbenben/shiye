@@ -7202,9 +7202,39 @@ textarea.ink-field-bare:focus {
   color: var(--dim);
 }
 
-/* 两条起的那条聚合提醒横幅里的任务清单（App.tsx 的 dueTasks 聚合）。
-   一行一条，标题点得动（打开那条任务）。不上群青——提醒是任务自己的时间
-   事实，不是 AI 产出。 */
+.ink-notification-float {
+  position: fixed;
+  box-sizing: border-box;
+  z-index: 120;
+  inset-inline-end: 16px;
+  bottom: max(16px, env(safe-area-inset-bottom, 0px));
+  width: min(460px, calc(100vw - 32px));
+  max-height: min(65dvh, 480px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  display: grid;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid var(--workspace-line);
+  border-radius: 12px;
+  background: var(--workspace-panel);
+  box-shadow: 0 8px 24px rgb(33 31 29 / 18%);
+}
+
+.ink-notification-float .ant-alert-section {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 767px) {
+  .ink-notification-float {
+    inset-inline-end: 8px;
+    bottom: calc(var(--ink-dock-height) + 8px);
+    width: calc(100vw - 16px);
+    max-height: min(55dvh, calc(100dvh - var(--ink-dock-height) - 16px));
+  }
+}
+
 .ink-due-list {
   display: flex;
   flex-direction: column;

@@ -592,6 +592,9 @@ describe('App：同时到点的几条合成一条横幅', () => {
   it('两条就合成一条——不是两条各占一个横幅', async () => {
     await raiseMany(2);
     expect(banners()).toHaveLength(1);
+    const notifications = screen.getByRole('complementary', { name: '通知' });
+    expect(notifications.contains(screen.getByText('有 2 件事到点了'))).toBe(true);
+    expect(notifications.closest('main')).toBeNull();
   });
 
   it('**只有一条时还是老样子**——一条横幅、写着「该做了：」、三个动作都在', async () => {
@@ -617,7 +620,7 @@ describe('App：同时到点的几条合成一条横幅', () => {
 
     fireEvent.click(title);
 
-    const panel = await screen.findByRole('complementary');
+    const panel = await screen.findByRole('complementary', { name: '任务详情' });
     await waitFor(() => expect(within(panel).getByText('提醒1')).toBeDefined());
   });
 
@@ -816,7 +819,7 @@ describe('App：提醒横幅上能直接处理这条提醒', () => {
     fireEvent.click(btnIn(banner(), '去做'));
 
     // 详情面板那一栏出现，里面是这条任务。
-    const panel = await screen.findByRole('complementary');
+    const panel = await screen.findByRole('complementary', { name: '任务详情' });
     await waitFor(() => expect(within(panel).getByText('交房租')).toBeDefined());
     await waitFor(() => expect(screen.queryByText('该做了：交房租')).toBeNull());
     // **不改任何东西**：打开一条任务不是处理它，一个 PATCH 都不该发。
@@ -8313,6 +8316,9 @@ it('webhook success clears only its delivery, keeping another failed delivery vi
   });
   expect(screen.getByText(/First failed/)).toBeDefined();
   expect(screen.getByText(/Second retry/)).toBeDefined();
+  const notifications = screen.getByRole('complementary', { name: '通知' });
+  expect(notifications.contains(screen.getByText('First failed'))).toBe(true);
+  expect(notifications.contains(screen.getByRole('button', { name: '通知设置' }))).toBe(true);
   act(() => handlers.onWebhookStatus!({ id: 'b', state: 'ok', attempt: 2, label: 'Second reminder', message: 'ok' }));
   expect(screen.queryByText(/Second retry/)).toBeNull();
   expect(screen.getByText(/First failed/)).toBeDefined();

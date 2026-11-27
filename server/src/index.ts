@@ -107,7 +107,7 @@ const app = createApp(bus, undefined, undefined, {
   remoteAddress: (c) => getConnInfo(c).remote.address,
   deviceToken: process.env.SHIYE_DEVICE_TOKEN,
   adminToken: process.env.SHIYE_ADMIN_TOKEN,
-  instanceId: loadInstanceId(`${deviceConfigPath()}.instance`),
+  instanceId: loadInstanceId(dataDir(), `${deviceConfigPath()}.instance`),
 });
 
 /**

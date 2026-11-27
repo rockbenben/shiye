@@ -34,22 +34,24 @@ export function BriefingsPanel({ records, tasks, openRecord, openTask, selectedI
   const byRecord = new Map(records.map((record) => [record.id, record]));
   const taskIds = new Set(tasks.map((task) => task.id));
   return (
-    <section className="ink-idea-review" aria-label="简报历史">
+    <section className="ink-idea-review ink-briefing" aria-label="简报历史">
       {error && <Alert type="error" title={error} />}
       {offline && <p className="ink-hint">连接服务后可刷新简报。</p>}
       {!reports && !offline && !error && <p className="ink-hint">正在读取简报。</p>}
       {reports?.length === 0 && !offline && <p className="ink-hint">在「设置 → 通知」填写每日概览或每周简报的时刻，生成后可在这里回查。</p>}
       {selected && (
         <>
-          <Select aria-label="选择简报" value={selected.id} onChange={select}
-            popupMatchSelectWidth={false}
-            options={reports!.map((report) => ({ value: report.id, label: labelFor(report) }))} />
+          <div className="ink-briefing-bar">
+            <Select aria-label="选择简报" value={selected.id} onChange={select}
+              popupMatchSelectWidth={false}
+              options={reports!.map((report) => ({ value: report.id, label: labelFor(report) }))} />
+          </div>
           {selected.sections.map(({ title, items }) => (
-            <section key={title}>
+            <section className="ink-briefing-section" key={title}>
               <h3>{title}（{items.length}）</h3>
-              {items.length > 0 && <ul>
+              {items.length > 0 && <ul className="ink-briefing-list">
                 {items.map(({ text, detail, taskId, recordIds }, index) => (
-                  <li key={taskId ?? index}>
+                  <li className="ink-briefing-item" key={taskId ?? index}>
                     {taskId && taskIds.has(taskId)
                       ? <button type="button" className="ink-review-link" onClick={() => openTask(taskId)}>{text}</button>
                       : <span>{text}</span>}

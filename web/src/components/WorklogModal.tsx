@@ -18,11 +18,17 @@ function Report({ report, timeZone }: { report: WorklogReport; timeZone: string 
   const generated = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short', timeZone })
     .format(new Date(report.generatedAt));
 
+  const activeDays = available.filter((day) => day.count > 0).length;
+
   return (
     <section className="ink-worklog-report">
       <strong>{report.since === report.until ? report.since : `${report.since} 至 ${report.until}`}</strong>
       <div className="ink-hint">分析于 {generated} · {available.length}/{report.days.length} 天有归档</div>
-      <p>{total} 条提交 · {report.projects.length} 个项目 · {available.filter((day) => day.count > 0).length} 天有提交</p>
+      <div className="ink-worklog-stats">
+        <div className="ink-worklog-stat">{total} 条提交</div>
+        <div className="ink-worklog-stat">{report.projects.length} 个项目</div>
+        <div className="ink-worklog-stat">{activeDays} 天有提交</div>
+      </div>
       {(missing > 0 || invalid > 0 || partial) && (
         <Alert type="warning" showIcon title={[
           missing > 0 && `${missing} 天的归档尚不可用`,
@@ -43,7 +49,7 @@ function Report({ report, timeZone }: { report: WorklogReport; timeZone: string 
           <ul>
             {project.commits.map((commit, i) => (
               <li key={`${commit.hash}-${i}`}>
-                <span className="ink-hint">{commit.date} · {commit.hash.slice(0, 8)} </span>{commit.subject}
+                <span className="ink-worklog-meta">{commit.date} · {commit.hash.slice(0, 8)}</span>{commit.subject}
               </li>
             ))}
           </ul>

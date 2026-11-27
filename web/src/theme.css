@@ -56,11 +56,14 @@
      现在这个值三个面都过：页面 5.71 / 侧栏 5.11 / 卡片 6.30。
      判据和量法见 `theme.css.test.ts` 里「对比度」那一节。 */
   --dim: #635B50;
-  --workspace-canvas: #f7f9f8;
-  --workspace-panel: #fff;
-  --workspace-line: #dce4e0;
-  --workspace-accent: #215e52;
-  --workspace-active: #e0eee8;
+  --rail-surface: #E3E1DC;
+  --workspace-canvas: #EFEDE8;
+  --workspace-panel: #FAF8F5;
+  --workspace-subtle: #F3EFE8;
+  --workspace-hover: #ECE7DF;
+  --workspace-line: #E2DDD4;
+  --workspace-accent: #211F1D;
+  --workspace-active: #E6E1D8;
 
   /* 优先级三档的填充色（高=砖红/中=琥珀/低=灰）。不进 LIST_COLORS（App.tsx
      顶部那盘）、不落在群青 #2E3ED4 邻域——重了就分不清「这是它的优先级」
@@ -333,7 +336,7 @@ body {
    sticky + 100vh：整页滚动时这条栏不动。它回答的是「用哪个模块」，跟你滚到
    哪儿无关。 */
 .ink-modrail {
-  background: var(--workspace-active);
+  background: var(--rail-surface);
   flex: 0 0 56px;
   /* 不用 sticky、也不用 100vh：外壳自己就是一屏高（.ink-page），这一栏被
      stretch 拉满就行。 */  display: flex;
@@ -404,18 +407,19 @@ body {
   height: 36px;
   padding: 0;
   border: 0;
-  border-radius: 3px;
+  border-radius: 8px;
   background: transparent;
   /* 次要态用 --dim，选中/悬停才是墨色。整条栏都满黑会跟旁边那列真正要读的
      东西抢，而多数时候人并不在这几个模块里。 */
   color: var(--dim);
   cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
   /* **不许被压扁**，横竖两根轴都是：放不下时该滚的是整条栏，不是把按钮
      压小——36px 是这个应用所有图标按钮的统一尺寸。理由整段在窄屏那节。 */
   flex-shrink: 0;
 }
 
-.ink-modrail-btn:hover { color: var(--ink-you); background: rgba(0, 0, 0, 0.04); }
+.ink-modrail-btn:hover { color: var(--ink-you); background: color-mix(in srgb, var(--ink-you) 6%, transparent); }
 
 /* 选中：**整块填成墨色、记号反白**。这条栏上一次只有一个「当前」，而它旁边
    没有文字可以加粗——只靠一点浅底在余光里看不出来。填色是这一屏最重的一档
@@ -423,6 +427,7 @@ body {
 .ink-modrail-btn[aria-current='page'] {
   background: var(--ink-you);
   color: var(--sheet);
+  box-shadow: 0 1px 3px rgba(33, 31, 29, 0.16);
 }
 
 /* 角标：记号右上角一个小数字。不上群青——它数的是任务，不是 AI 产出。 */
@@ -455,10 +460,46 @@ body {
 .ink-modrail-foot { margin-top: auto; }
 
 .ink-worklog-report { margin-top: 16px; overflow-wrap: anywhere; }
-.ink-worklog-report h3 { margin: 16px 0 8px; }
-.ink-worklog-report details { border-top: 1px solid var(--rule); padding: 8px 0; }
-.ink-worklog-report summary { cursor: pointer; }
-.ink-worklog-report ul { padding-inline-start: 24px; }
+.ink-worklog-report h3 { margin: 16px 0 8px; font-size: 13px; font-weight: 600; color: var(--ink-you); }
+.ink-worklog-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 10px;
+  margin: 12px 0 14px;
+}
+.ink-worklog-stat {
+  padding: 10px 12px;
+  background: var(--workspace-subtle);
+  border: 1px solid var(--workspace-line);
+  border-radius: 8px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-you);
+}
+.ink-worklog-report details {
+  margin-top: 8px;
+  padding: 10px 12px;
+  background: var(--sheet);
+  border: 1px solid var(--workspace-line);
+  border-radius: 8px;
+}
+.ink-worklog-report summary { cursor: pointer; font-size: 13px; color: var(--ink-you); }
+.ink-worklog-report ul {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 8px 0 0;
+  border-top: 1px solid var(--workspace-line);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ink-worklog-report li { font-size: 13px; line-height: 1.5; }
+.ink-worklog-meta {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--dim);
+  margin-right: 6px;
+}
 
 /* 竖栏上段与段之间的分隔（功能模块分两批：日历/四象限 是「换个界面看同一批
    任务」，习惯/专注统计/纪念日/回顾 是「另一件事」）。**一道短线，不是通栏**：
@@ -509,6 +550,8 @@ body {
     min-width: 0;
     padding: 4px;
     overflow-x: auto;
+    scrollbar-width: none;
+    mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent);
   }
   .ink-modrail-mark { margin: 0 4px 0 0; flex-shrink: 0; }
   .ink-modrail-list { flex-direction: row; gap: 1px; }
@@ -533,17 +576,18 @@ body {
 }
 
 .ink-inbox-shortcut {
-  min-height: 32px;
-  padding: 4px 9px;
+  min-height: 30px;
+  padding: 4px 11px;
   border: 1px solid var(--workspace-line);
-  border-radius: 7px;
-  background: var(--workspace-canvas);
+  border-radius: 999px;
+  background: var(--workspace-subtle);
   color: var(--ink-you);
   font: inherit;
   cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
 }
 
-.ink-inbox-shortcut:hover { background: var(--workspace-active); }
+.ink-inbox-shortcut:hover { background: var(--workspace-active); border-color: var(--rule); }
 
 /* 数字用群青——它数的是 AI 产出的东西（还没拆的、还没确认的），跟收件箱那个
    计数同一个语义。 */
@@ -738,13 +782,14 @@ body {
   .ink-cols > .ink-board-col {
     /* 日历按视口高度排格，扣掉工作区内边距和加高后的页头。 */
     --calendar-workspace-offset: 56px;
-    padding: 16px clamp(12px, 2vw, 32px) 24px;
+    padding: 18px clamp(16px, 2.2vw, 32px) 24px;
     border: 1px solid var(--workspace-line);
-    border-radius: 14px;
+    border-radius: 12px;
+    box-shadow: 0 1px 3px rgba(60, 48, 32, 0.05);
   }
 
   .ink-cols:has(> .ink-detail-col) > .ink-board-col {
-    padding-inline: 12px;
+    padding-inline: 16px;
   }
 }
 
@@ -908,16 +953,20 @@ body {
     height: 100%;
     min-height: 0;
     overflow-y: auto;
+    background: var(--sheet);
+    border: 1px solid var(--workspace-line);
+    border-radius: 12px;
+    padding: 0 18px 18px;
+    box-shadow: 0 1px 3px rgba(60, 48, 32, 0.05);
   }
 }
 
 @media (min-width: 1000px) {
   .ink-detail-col {
-    border-left: 1px solid var(--rule);
-    padding-left: 24px;
+    padding-left: 14px;
   }
   /* **滚动不在这一列上**，在里面的 `.ink-detail`（上面那条）——列一滚就会把
-     骑在它左缘上的可拖界线裁掉。这里只管那条 1px 界行和内边距。 */
+     骑在它左缘上的可拖界线裁掉。这里只管内边距。 */
 }
 
 /* **放不下三栏的时候（< 1000px）：整屏浮层，不是接在列表下面。**
@@ -932,13 +981,13 @@ body {
    ——点一条任务，屏幕上什么都不动，得往下滚过整份列表才看得见详情，那正是这个仓库
    最不想制造的「写成功了界面没反应」。铺满一屏是「打开一条任务」本来该有的样子
    （滴答清单手机版也是推一整页）。
-   底色写实心 --paper，不写透明：下面那份列表透上来会让两层文字叠在一起。 */
+   底色写实心 --sheet，不写透明：下面那份列表透上来会让两层文字叠在一起。 */
 @media (max-width: 999px) {
   .ink-detail-col {
     position: fixed;
     inset: 0;
     z-index: 30;
-    background: var(--paper);
+    background: var(--sheet);
     padding: 16px;
     overflow-y: auto;
   }
@@ -955,10 +1004,10 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 8px;
-  padding-bottom: 4px;
-  background: var(--paper);
-  border-bottom: 1px solid var(--rule);
+  margin-bottom: 10px;
+  padding: 12px 0 8px;
+  background: var(--sheet);
+  border-bottom: 1px solid var(--workspace-line);
 }
 
 .ink-detail-title {
@@ -1003,7 +1052,7 @@ body {
   border-radius: 999px;
 }
 
-.ink-dt-date:hover { background: var(--paper); }
+.ink-dt-date:hover { background: var(--workspace-subtle); }
 
 /* **这个 `<h2>` 是 flex 子项**（`.ink-card-titlerow` 是 `display: flex`），
    不给 `flex: 1` 它就按内容收边——而它里面那颗按钮写着 `width: 100%` 又带
@@ -1045,7 +1094,7 @@ body {
   overflow-wrap: anywhere;
 }
 
-.ink-dt-title:hover { background: var(--paper); }
+.ink-dt-title:hover { background: var(--workspace-subtle); }
 
 .ink-dt-title-done {
   text-decoration: line-through;
@@ -1074,7 +1123,7 @@ body {
   cursor: text;
 }
 
-.ink-dt-notes:hover { background: var(--paper); }
+.ink-dt-notes:hover { background: var(--workspace-subtle); }
 
 .ink-dt-notes-empty { color: var(--dim); }
 
@@ -1272,10 +1321,11 @@ body {
   text-align: left;
   cursor: pointer;
   border-radius: 7px;
+  transition: background-color 0.14s ease, color 0.14s ease;
 }
 
 .ink-nav-item:hover {
-  background: rgba(0, 0, 0, 0.04);
+  background: color-mix(in srgb, var(--ink-you) 5%, transparent);
 }
 
 /* 当前那一项。用左边一条竖线加浅底，不用整行反白——反白在这个安静的纸面上
@@ -1283,7 +1333,7 @@ body {
    通道。 */
 .ink-nav-item[aria-current='page'] {
   background: var(--workspace-active);
-  box-shadow: inset 3px 0 0 var(--workspace-accent);
+  box-shadow: inset 3px 0 0 var(--ink-you);
   font-weight: 600;
 }
 
@@ -1653,7 +1703,8 @@ body {
   width: auto;
   padding: 1px 7px;
   font-size: 12px;
-  background: rgba(0, 0, 0, 0.05);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--ink-you) 5%, transparent);
   /* 12px 字号 + 1px 竖内边距只够 21px 高，够不到 24px 这条全站点击目标下限
      （量测夹具在六个宽度下都会逮到，跟 .ink-move-btn 是同一条规矩）。
      min-height 不改视觉上的胶囊矮扁感——.ink-nav-item 的 flex + align-items:
@@ -1697,9 +1748,10 @@ body {
 
 .ink-view-title {
   margin: 0;
-  font-size: 30px;
-  font-weight: 700;
-  line-height: 1.2;
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
   color: var(--ink-you);
   /* 屏头挤的时候宁可让右边那组整体换行（下面 media 那段），也不能让标题
      自己断词——实测 768–880px 的平板宽度上「全部」被竖着折成两行。
@@ -1716,10 +1768,11 @@ body {
 }
 
 .ink-view-date {
-  margin: 5px 0 0;
+  margin: 4px 0 0;
   color: var(--dim);
   font-size: 13px;
   line-height: 1.4;
+  font-variant-numeric: tabular-nums;
 }
 
 /* ── 收件箱输入框 ── */
@@ -1739,16 +1792,17 @@ body {
 }
 
 .ink-composer {
-  background: var(--workspace-panel);
-  border: 1px solid var(--workspace-line);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
   border-radius: 10px;
   padding: 12px 13px;
+  box-shadow: 0 1px 2px rgba(60, 48, 32, 0.04);
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .ink-composer:focus-within {
-  border-color: color-mix(in srgb, var(--ink-you) 35%, var(--rule));
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.03);
+  border-color: var(--ink-you);
+  box-shadow: 0 2px 8px rgba(60, 48, 32, 0.07);
 }
 
 .ink-composer textarea {
@@ -1804,7 +1858,7 @@ body {
    跟它同优先级的选择器谁赢要看插入顺序，不保险，这里多叠一个类把优先级
    稳稳压过去。 */
 .ink-note-list.ant-list .ant-list-item {
-  border-block-end-style: dotted;
+  border-block-end: 1px dotted var(--rule);
   padding-block: 11px;
   /* antd List.Item 默认是 flex-wrap: nowrap：正文和操作按钮（编辑|删除）挤
      在同一行，操作区自己不换行、还带 48px 的 margin-inline-start（假设有
@@ -1813,6 +1867,10 @@ body {
      正文下面一行，而不是抢正文的宽度。 */
   flex-wrap: wrap;
   align-items: flex-start;
+}
+
+.ink-note-list.ant-list .ant-list-item:last-child {
+  border-block-end: 0;
 }
 
 /* 正文（.ink-note-text + .ink-note-meta 那个 div，编辑态则是 TextArea）
@@ -2061,7 +2119,7 @@ body {
     align-items: center;
   }
   .ink-view-title {
-    font-size: 26px;
+    font-size: 21px;
   }
   .ink-view-actions {
     flex: 1 1 100%;
@@ -2106,8 +2164,11 @@ body {
    同一条视觉语言。 */
 .ink-density-switch {
   display: inline-flex;
-  border: 1px solid var(--rule);
-  border-radius: 6px;
+  gap: 2px;
+  padding: 2px;
+  background: var(--workspace-subtle);
+  border: 1px solid var(--workspace-line);
+  border-radius: 7px;
 }
 
 .ink-density-btn {
@@ -2117,18 +2178,19 @@ body {
   font: inherit;
   font-size: 12px;
   color: var(--dim);
-  padding: 3px 10px;
+  padding: 2px 10px;
   /* 两个字的按钮不许竖着断行。390px 下这一行挤着标题、两句状态和两组开关，
      「列表」「看板」会被折成上下两个字——实测就是那样，两颗方块各占两行高，
      看着像坏了。 */
   white-space: nowrap;
-  /* 12px 字号 + 3px 竖内边距，接近 24px 点击目标下限——跟
+  /* 12px 字号 + 2px 竖内边距，接近 24px 点击目标下限——跟
      .ink-nav-add 同一条教训，不赌那几像素。 */
-  min-height: 30px;
+  min-height: 26px;
+  transition: background-color 0.14s ease, color 0.14s ease;
 }
 
 .ink-density-btn + .ink-density-btn {
-  border-left: 1px solid var(--rule);
+  border-left: 0;
 }
 
 .ink-density-btn-active {
@@ -2136,8 +2198,8 @@ body {
   color: var(--sheet);
 }
 
-.ink-density-btn:first-child { border-radius: 5px 0 0 5px; }
-.ink-density-btn:last-child { border-radius: 0 5px 5px 0; }
+.ink-density-btn:first-child { border-radius: 5px; }
+.ink-density-btn:last-child { border-radius: 5px; }
 
 /* 新建表单展开时跟下面的列表拉开一点，别贴着看板第一张卡。
    **宽度跟着它所属那一列走，不是跟着卡片走。** 它借了 `.ink-task-card` 的视觉
@@ -2506,12 +2568,10 @@ body {
 .ink-task-card {
   /* 一张纸放在桌上，边上有一点点影——这是「暖」的另一半，光靠色相转不出来。
      影子是**暖的**（rgba 里那三个数偏红），冷影压在暖纸上会把纸重新拉回灰。
-     只给卡片，不动 `borderRadius: 0` 那个全局 token：控件保持直角，只有承载
-     内容的那张「纸」有软边——这是一层区分，不是把整套都磨圆。
      两层阴影：1px 的贴地投影给厚度，0 扩散的那层顶替原来那道 1px 描边，
      免得描边 + 阴影叠成两条边。 */
-  border-radius: 3px;
-  box-shadow: 0 1px 2px rgba(60, 48, 32, 0.10), 0 0 0 1px rgba(60, 48, 32, 0.05);
+  border-radius: 8px;
+  box-shadow: 0 1px 2px rgba(60, 48, 32, 0.08), 0 0 0 1px rgba(60, 48, 32, 0.07);
   max-width: var(--measure);
   /* 序号绝对定位在右上角，靠这个做定位上下文；右内边距留出它的位置，
      免得长标题跑到数字底下。 */
@@ -2520,7 +2580,7 @@ body {
 }
 
 .ink-task-card:hover {
-  box-shadow: 0 2px 6px rgba(60, 48, 32, 0.12), 0 0 0 1px rgba(60, 48, 32, 0.06);
+  box-shadow: 0 3px 10px rgba(60, 48, 32, 0.10), 0 0 0 1px rgba(60, 48, 32, 0.11);
 }
 
 .ink-task-card:has(.ink-rank) .ant-card-body {
@@ -2625,7 +2685,7 @@ body {
    碰到。 */
 .ink-list-bar {
   position: absolute; left: 0; top: 0; bottom: 0; width: 3px;
-  border-radius: 3px 0 0 3px;
+  border-radius: 8px 0 0 8px;
 }
 .ink-list-name {
   display: inline-flex; align-items: center; gap: 4px;
@@ -2729,11 +2789,13 @@ body {
   flex-wrap: wrap;
   gap: 6px 12px;
   max-width: var(--row-measure);
-  margin-bottom: 8px;
-  padding: 10px 12px;
-  background: var(--workspace-canvas);
-  border-inline-start: 3px solid var(--workspace-accent);
-  border-radius: 0 6px 6px 0;
+  margin-bottom: 10px;
+  padding: 9px 14px;
+  background: var(--workspace-subtle);
+  border: 1px solid var(--workspace-line);
+  border-inline-start: 3px solid var(--ink-you);
+  border-radius: 0 8px 8px 0;
+  font-variant-numeric: tabular-nums;
 }
 
 .ink-today-summary .ink-source-meta {
@@ -3717,9 +3779,9 @@ body {
      看不出边界。 */
   background: var(--sheet);
   border: 1px solid var(--rule);
-  border-radius: 4px;
+  border-radius: 8px;
   box-sizing: border-box;
-  padding: 10px 12px 12px;
+  padding: 12px 12px 14px;
   /* 空格子的地板。实测（1280/1920 两个宽度）没有这条时，一个 0 条任务的格子
      只剩标题那一行、整根列塌成 20px 高：看板上「进行中/已完成/搁置」三列全是
      这个样子，而它们正是拖拽最常见的目的地——一条 20px 的缝几乎瞄不准，
@@ -4805,18 +4867,19 @@ textarea.ink-field-bare:focus {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 7px 9px;
+  padding: 7px 10px;
   border: 1px solid var(--workspace-line);
   border-radius: 10px;
-  background: var(--workspace-canvas);
+  background: var(--workspace-subtle);
+  transition: background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 /* 加号与下方任务的完成控件共用 24px 列宽。 */
 .ink-quickadd-plus {
   width: 24px;
   text-align: center;
-  color: var(--workspace-accent);
-  font-size: 21px;
+  color: var(--ink-you);
+  font-size: 20px;
   line-height: 1;
   user-select: none;
 }
@@ -4864,7 +4927,7 @@ textarea.ink-field-bare:focus {
   cursor: pointer;
 }
 
-.ink-quickadd-more:hover { color: var(--ink-you); background: rgba(0, 0, 0, 0.05); }
+.ink-quickadd-more:hover { color: var(--ink-you); background: var(--workspace-active); }
 
 .ink-quickadd-submit {
   min-height: 32px;
@@ -4872,14 +4935,16 @@ textarea.ink-field-bare:focus {
   padding: 0 12px;
   border: 0;
   border-radius: 6px;
-  background: var(--workspace-accent);
-  color: var(--workspace-panel);
+  background: var(--ink-you);
+  color: var(--sheet);
   font: inherit;
   font-size: 13px;
+  font-weight: 500;
   cursor: pointer;
+  transition: background-color 0.14s ease;
 }
 
-.ink-quickadd-submit:hover { background: #194b41; }
+.ink-quickadd-submit:hover { background: color-mix(in srgb, var(--ink-you) 84%, var(--sheet)); }
 .ink-quickadd-submit:disabled { opacity: 0.55; cursor: default; }
 
 /* 输入框右端那一簇：日期 chip · 清单 chip · ⌄（batch9 I-4）。
@@ -4930,10 +4995,15 @@ textarea.ink-field-bare:focus {
 
 /* 输入框聚焦时点亮整条录入区的边框。 */
 .ink-quickadd-input:focus { outline: none; }
-.ink-quickadd:focus-within { border-color: var(--workspace-accent); }
+.ink-quickadd:focus-within {
+  background: var(--sheet);
+  border-color: var(--ink-you);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ink-you) 6%, transparent);
+}
 
 .ink-quickadd:hover {
-  background: var(--workspace-active);
+  background: var(--workspace-hover);
+  border-color: var(--rule);
 }
 
 /* 识别提示占一条**常驻的带子**，带子自己在流里。这条带子要同时保住两件事，
@@ -6672,11 +6742,12 @@ textarea.ink-field-bare:focus {
   gap: 8px;
   padding: 8px 4px;
   border-bottom: 1px solid var(--workspace-line);
-  transition: background-color 0.15s ease;
+  border-radius: 6px;
+  transition: background-color 0.14s ease;
 }
 
 .ink-trow:hover {
-  background: var(--workspace-canvas);
+  background: var(--workspace-subtle);
 }
 
 /* 左边常驻留 28px 给排序抓手（修复轮 1 · M-1，整分支审查 D2 收窄射程）——
@@ -6700,6 +6771,7 @@ textarea.ink-field-bare:focus {
    可以同时成立（勾了三条、又打开了其中一条看详情），长得像就分不清哪条线索
    对应右边那一栏。inset 阴影不占布局，不会把这一行的文字推歪一像素。 */
 .ink-trow-current {
+  background: var(--workspace-subtle);
   box-shadow: inset 2px 0 0 var(--ink-you);
 }
 
@@ -7009,10 +7081,12 @@ textarea.ink-field-bare:focus {
   align-items: center;
   justify-content: center;
   border: 0;
+  border-radius: 5px;
   background: none;
   cursor: pointer;
   color: var(--dim);
   font-size: 13px;
+  transition: background-color 0.14s ease, color 0.14s ease;
 }
 
 /* 排序抓手（task-5）：圆圈左边，只有它自己是拖拽激活节点——不是整行，
@@ -7446,32 +7520,169 @@ textarea.ink-field-bare:focus {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px 16px;
-  margin-block: 8px 16px;
+  gap: 10px 12px;
+  margin-block: 4px 16px;
+  padding: 10px 12px;
+  background: var(--workspace-subtle);
+  border: 1px solid var(--workspace-line);
+  border-radius: 10px;
 }
 .ink-record-toolbar > .ant-input-search { flex: 1 1 240px; }
+.ink-record-toolbar button[aria-pressed='true'] {
+  background: var(--ink-you);
+  border-color: var(--ink-you);
+  color: var(--sheet);
+  font-weight: 500;
+}
 .ink-record-action {
   display: grid;
   gap: 6px;
-  padding: 10px 12px;
+  padding: 12px 14px;
   margin-block: 10px;
-  border-inline-start: 2px solid currentColor;
+  border: 1px solid color-mix(in srgb, var(--ink-ai) 20%, var(--rule));
+  border-inline-start: 3px dotted var(--ink-ai);
+  border-radius: 0 8px 8px 0;
+  background: color-mix(in srgb, var(--ink-ai) 3%, var(--sheet));
   overflow-wrap: anywhere;
 }
+.ink-note-list details {
+  margin-top: 8px;
+  padding: 6px 10px;
+  background: var(--workspace-subtle);
+  border: 1px solid var(--workspace-line);
+  border-radius: 6px;
+  font-size: 12px;
+}
+.ink-note-list details summary {
+  cursor: pointer;
+  color: var(--dim);
+}
+.ink-note-list details summary:hover { color: var(--ink-you); }
 .ink-note-list .ant-list-item:focus-visible { outline-offset: 2px; }
 .ink-record-desktop-composer {
-  position: sticky;
-  bottom: 0;
-  z-index: 2;
-  padding-block: 6px;
+  margin-top: 24px;
+  padding-top: 16px;
   max-width: var(--measure);
-  background: var(--paper);
+  border-top: 1px solid var(--workspace-line);
 }
-.ink-review-tabs { display: flex; gap: 8px; margin-block: 8px 16px; }
-.ink-review-tabs [aria-pressed='true'] { font-weight: 600; border-color: currentColor; }
-.ink-idea-review { max-width: var(--measure); }
-.ink-idea-review li { margin-block: 12px; overflow-wrap: anywhere; }
 
-.ink-record-preview-fields { display: grid; gap: 4px; margin: 0; }
+.ink-review-tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  padding: 3px;
+  margin-block: 4px 20px;
+  background: var(--workspace-subtle);
+  border: 1px solid var(--workspace-line);
+  border-radius: 8px;
+}
+.ink-review-tabs .ant-btn {
+  border: 0;
+  background: transparent;
+  color: var(--dim);
+  border-radius: 6px;
+  box-shadow: none;
+}
+.ink-review-tabs .ant-btn:hover {
+  color: var(--ink-you);
+  background: color-mix(in srgb, var(--ink-you) 5%, transparent);
+}
+.ink-review-tabs [aria-pressed='true'] {
+  background: var(--sheet);
+  color: var(--ink-you);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(60, 48, 32, 0.12);
+}
+
+.ink-idea-review { max-width: var(--measure); }
+.ink-idea-card {
+  margin-top: 14px;
+  border: 1px solid var(--workspace-line);
+  border-radius: 10px;
+  background: var(--sheet);
+  overflow: hidden;
+}
+.ink-idea-card > summary {
+  padding: 10px 14px;
+  background: var(--workspace-subtle);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-you);
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+.ink-idea-obs {
+  list-style: none;
+  margin: 0;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.ink-idea-obs > li {
+  margin: 0;
+  padding: 6px 0 6px 12px;
+  border-left: 2px dotted var(--ink-ai);
+  overflow-wrap: anywhere;
+}
+.ink-idea-obs > li > p {
+  margin: 0 0 6px;
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--ink-ai);
+}
+.ink-idea-followup {
+  margin: 6px 0;
+  padding: 6px 10px;
+  background: var(--workspace-subtle);
+  border-radius: 6px;
+  font-size: 12px;
+}
+.ink-idea-followup > summary { cursor: pointer; color: var(--dim); }
+.ink-idea-followup > p { margin: 6px 0 0; color: var(--ink-you); line-height: 1.55; }
+
+.ink-briefing-bar { margin-bottom: 16px; }
+.ink-briefing-section {
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  background: var(--workspace-subtle);
+  border: 1px solid var(--workspace-line);
+  border-radius: 10px;
+}
+.ink-briefing-section h3 {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-you);
+}
+.ink-briefing-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ink-briefing-item {
+  padding: 8px 10px;
+  background: var(--sheet);
+  border: 1px solid var(--workspace-line);
+  border-radius: 7px;
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.ink-record-preview-fields {
+  display: grid;
+  gap: 4px;
+  margin: 4px 0;
+  padding: 8px 10px;
+  background: var(--sheet);
+  border: 1px solid var(--workspace-line);
+  border-radius: 6px;
+}
 .ink-record-preview-fields > div { display: grid; grid-template-columns: 5em 1fr; gap: 8px; }
-.ink-record-preview-fields dd { margin: 0; white-space: pre-wrap; }
+.ink-record-preview-fields dt { font-size: 12px; color: var(--dim); }
+.ink-record-preview-fields dd { margin: 0; font-size: 13px; color: var(--ink-you); white-space: pre-wrap; }

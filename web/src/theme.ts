@@ -164,7 +164,9 @@ export const theme: ThemeConfig = {
     colorInfo: ink.you,
     colorInfoBg: ink.sheet,
     colorInfoBorder: ink.rule,
-    borderRadius: 0,
+    borderRadius: 6,
+    borderRadiusLG: 10,
+    borderRadiusSM: 4,
     fontFamily: FONT_CJK,
     fontFamilyCode: FONT_MONO,
     wireframe: false,
@@ -196,6 +198,9 @@ export const theme: ThemeConfig = {
       // 上下多出两条空隙，token 会把轨道和滑块一起等比放大。
       trackHeight: 24,
       handleSize: 20,
+    },
+    Modal: {
+      borderRadiusLG: 12,
     },
   },
 };

@@ -43,6 +43,12 @@ export class Bus {
   // 这个功能存在的场景，不能让用户永远看不到。刷新页面丢掉「正在拆解」也是
   // 同一个道理：新连上的订阅者应该立刻看到「当下是什么状态」，不是从零开始。
   private lastAgentStatus: unknown = null;
+  private recoveryNotice: { at: number; data: unknown } | null = null;
+
+  get recentRecoveryNotice(): unknown {
+    return this.recoveryNotice && Date.now() - this.recoveryNotice.at < 15 * 60_000
+      ? this.recoveryNotice.data : null;
+  }
   private lastAgentStatusAt = 0;
 
   /**
@@ -87,6 +93,9 @@ export class Bus {
   }
 
   emit(event: string, data: unknown): void {
+    if (event === 'daily-summary' && (data as { briefingId?: string } | null)?.briefingId?.startsWith('recovery-')) {
+      this.recoveryNotice = { at: Date.now(), data };
+    }
     if (event === 'webhook-status') {
       const status = data as WebhookStatus;
       if (status.state === 'ok') this.webhookStatuses.delete(status.id);

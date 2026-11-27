@@ -15,7 +15,7 @@ import { logLanWarningIfNeeded, resolveBindHost } from './lanBind.js';
 import { registerLauncher } from './launcherControl.js';
 import { loadInstanceId } from './instanceId.js';
 import { mergeOutbox } from './outbox.js';
-import { fireDailySummary, fireReminders, fireWeeklySummary } from './reminder.js';
+import { fireDailySummary, fireRecoverySummary, fireReminders, fireWeeklySummary, prepareRecoverySummary } from './reminder.js';
 import { rollOverDailyTasks } from './rollover.js';
 import { dataDir, deviceConfigPath, ensureDataFiles, readCountdowns, readInbox, readProposals, readSettings, readTasks } from './store.js';
 
@@ -244,9 +244,18 @@ const server = serve({ fetch: app.fetch, port, hostname }, () => {
   // 这一次扫描也顺带重试了上次因为校验失败而留在磁盘上的坏文件。
   mergeOutbox(bus);
 
+  const recoveryCutoff = new Date();
+  let recovery: ReturnType<typeof prepareRecoverySummary> | undefined;
+  let recoverySent = false;
+  const collectRecovery = () => {
+    try { recovery = prepareRecoverySummary(recoveryCutoff); }
+    catch (e) { console.warn('[恢复摘要] 读取旧提醒失败：', (e as Error).message); }
+  };
+  collectRecovery();
+
   // 每天重复的任务：补一次顺延。服务停着的这几天里没做过的，第一次扫到就
   // 一次推到今天——「当天没完成也不要紧」跨关机也成立。
-  runRollover();
+  if (recovery !== undefined) runRollover();
 
   // 办事师爷.ics：启动时先按当前任务写一份（上面这次补合并如果真的合并了新任务，
   // 这里已经能看到最新状态），之后任务变了就重写——挂在已经在发的
@@ -272,6 +281,15 @@ const server = serve({ fetch: app.fetch, port, hostname }, () => {
   };
   checkWorklog();
   const reminders = setInterval(() => {
+    if (recovery === undefined) collectRecovery();
+    if (recovery === undefined) return;
+    if (recovery && !recoverySent) {
+      recoverySent = true;
+      void fireRecoverySummary(bus, recovery).catch((e: Error) => {
+        recoverySent = false;
+        console.warn('[恢复摘要] 这一轮出错：', e.message);
+      });
+    }
     // 顺延排在提醒**前面**：挪完之后提醒才落在新的一天上，判「到点没」用的
     // 才是挪过之后的位置。反过来先判提醒的话，昨天那一条会被当成「到点」
     // 先盖了章（`CATCH_UP_MS` 之外只盖章不响），挪过去之后今天的这一次

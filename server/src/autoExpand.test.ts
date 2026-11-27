@@ -8,7 +8,7 @@ import { createAutoExpand } from './autoExpand.js';
 import { invalidate } from './entityStore.js';
 import { Bus } from './events.js';
 import { createAgentRunner, type Spawner } from './expand.js';
-import { DEFAULT_SETTINGS, deviceConfigPath, ensureDataFiles, paths, writeInbox, writeSettings, type InboxItem } from './store.js';
+import { DEFAULT_SETTINGS, deviceConfigPath, ensureDataFiles, paths, readInbox, writeInbox, writeSettings, type InboxItem } from './store.js';
 
 /** 假子进程：只实现测试用得到的三样——'exit' 事件、kill()，跟 expand.test.ts 同款。 */
 function fakeProc(): ChildProcess & { emitExit: (code: number) => void } {
@@ -141,6 +141,57 @@ describe('createAutoExpand：去抖', () => {
 });
 
 describe('createAutoExpand：重试限制（这个任务存在的理由）', () => {
+  it('临时接口错误用完两次退避后保留原文，新批次跳过这条记录', async () => {
+    writeSettings({
+      ...DEFAULT_SETTINGS, aiMode: 'api', aiEndpointId: 'test',
+      aiEndpoints: { test: { baseUrl: 'https://test.invalid/v1', model: 'test', key: '' } },
+    });
+    writeInbox([inboxItem({ id: 'old', text: '遇到临时错误的记录' })]);
+    const bus = new Bus();
+    const seen: string[] = [];
+    const fetcher = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      seen.push(String(init?.body));
+      return new Response('temporarily unavailable', { status: 503 });
+    });
+    const auto = createAutoExpand(bus, createAgentRunner(bus, undefined, undefined, fetcher));
+    try {
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(59_999);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(fetcher).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(300_000);
+      expect(fetcher).toHaveBeenCalledTimes(3);
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(fetcher).toHaveBeenCalledTimes(3);
+      expect(readInbox()).toMatchObject([{ id: 'old', processed: false }]);
+
+      writeInbox([...readInbox(), inboxItem({ id: 'new', text: '刚进入收件箱的记录' })]);
+      inboxChanged(bus);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(fetcher).toHaveBeenCalledTimes(4);
+      expect(seen[3]).toContain('刚进入收件箱的记录');
+      expect(seen[3]).not.toContain('遇到临时错误的记录');
+    } finally { auto.dispose(); }
+  });
+
+  it('接口鉴权错误等待用户修正设置', async () => {
+    writeSettings({
+      ...DEFAULT_SETTINGS, aiMode: 'api', aiEndpointId: 'test',
+      aiEndpoints: { test: { baseUrl: 'https://test.invalid/v1', model: 'test', key: '' } },
+    });
+    writeInbox([inboxItem()]);
+    const bus = new Bus();
+    const fetcher = vi.fn(async () => new Response('unauthorized', { status: 401 }));
+    const auto = createAutoExpand(bus, createAgentRunner(bus, undefined, undefined, fetcher));
+    try {
+      await vi.advanceTimersByTimeAsync(900_000);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      expect(readInbox()[0].processed).toBe(false);
+    } finally { auto.dispose(); }
+  });
+
   it('自动尝试失败一次之后，同一条不会再被自动排期——不然就是每分钟烧一次订阅额度', () => {
     const { bus, spawnFn, procs, seen, autoExpand, runner } = setup();
     const item = inboxItem();

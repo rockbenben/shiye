@@ -11,7 +11,7 @@ import { isSafeId } from './entityStore.js';
 import { agentCwd, agentDataDir, aiSeesSameData, dataDir, readInbox, readLastOutboxError, readLists, readSettings, readTasks, takeBoardReport, writeOutboxFile, OUTBOX_RE } from './store.js';
 import { registerCliOutbox, removeCliOutboxScope } from './cliScopedOutbox.js';
 import { inboxVersion } from './inboxVersion.js';
-import { chat, extractJson, configProblem, clockLine, captureClockLine, runBoardViaApi, runViaApi, scopeLine, type AgentScope, type Fetcher, type ReviewScope } from './aiApi.js';
+import { chat, extractJson, configProblem, clockLine, captureClockLine, TransientAiError, runBoardViaApi, runViaApi, scopeLine, type AgentScope, type Fetcher, type ReviewScope } from './aiApi.js';
 import { activeAi } from './aiEndpoints.js';
 
 export type { AgentScope, ReviewScope };
@@ -264,6 +264,11 @@ function spawnStaged(spawn: Spawner, invocation: CliInvocation, cwd: string, cli
   });
 }
 
+function isTransientLaunchError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  return code === 'EAGAIN' || code === 'EINTR' || code === 'EBUSY' || code === 'ETIMEDOUT';
+}
+
 export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Spawner, timeoutMs = TEN_MINUTES, fetchFn: Fetcher = fetch) {
   // 存着 kind 而不只是进程：单飞被拒时要说清「正在跑的是哪件事」——「上一次回顾
   // 还在跑」和「上一次拆解还在跑」，对着一颗刚点的按钮是两种完全不同的解释。
@@ -272,7 +277,7 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
   // 不一样，一个 kill、一个 abort，但**单飞锁必须是同一把**——两条路读写的是
   // 同一份 `data/`、同一批 outbox 文件，各锁各的等于没锁。
   let child: { kind: AgentKind; stop: () => void } | null = null;
-  let onSettled: (() => void) | undefined;
+  let onSettled: ((transient?: boolean) => void) | undefined;
   // 这次（或最近一次）运行是三件事里的哪一件。runner 自己的每条状态都经
   // `emit()` 发出、自动带上它；mergeOutbox 拿不到 runner 闭包，走的是另一条
   // 路：它在文件监听器里触发时 `bus.lastStatus` 还是这条运行的 running（带着
@@ -296,7 +301,7 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
    * 就是一个真的运行时循环依赖。让文件监听器去触发，跟 AI 自己写文件时走的是
    * 同一条路，一个分支都不多。
    */
-  function startApi(kind: Exclude<AgentKind, 'ideas' | 'redo'>, scope?: AgentScope): { ok: true } | { ok: false; error: string } {
+  function startApi(kind: Exclude<AgentKind, 'ideas' | 'redo'>, scope?: AgentScope, inboxIds?: ReadonlySet<string>): { ok: true } | { ok: false; error: string } {
     const s = readSettings();
     // 当前选中那条记录解析成三样（地址、它的密钥、它的模型名）。没选中就是全空，
     // 下面 `configProblem` 会如实说「接口地址还没填」。
@@ -317,19 +322,19 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
     child = { kind, stop: () => ac.abort() };
 
     let settled = false;
-    const finish = (emitStatus?: () => void): void => {
+    const finish = (emitStatus?: () => void, transient = false): void => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       child = null;
       emitStatus?.();
-      onSettled?.();
+      onSettled?.(transient);
     };
 
     const timer = setTimeout(() => {
       if (settled) return;
       ac.abort();
-      finish(() => emit({ state: 'failed', message: `${WORD[kind]}超过 10 分钟没结束，已经中止` }));
+      finish(() => emit({ state: 'failed', message: `${WORD[kind]}超过 10 分钟没结束，已经中止` }), true);
     }, timeoutMs);
     timer.unref?.();
 
@@ -338,14 +343,14 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
     // expand/review 走 `runViaApi`：写 outbox 文件、交给 mergeOutbox 判断。
     const run = kind === 'board'
       ? runBoardViaApi(cfg, fetchFn, ac.signal, (msg) => emit({ state: 'ok', message: msg }))
-      : runViaApi(kind, cfg, fetchFn, ac.signal, scope);
+      : runViaApi(kind, cfg, fetchFn, ac.signal, scope, inboxIds);
     void run
       // wrote === false：模型明确回了空数组，等价于 CLI 那条路「跑完了什么都
       // 没写出来」。true 的话一个字都不发，等合并去说。board 路的 runBoardViaApi
       // 内部已经 emit 完了，这里 wrote 恒为 true、不重复发。
       .then((wrote) => finish(wrote ? undefined : () => emit({ state: 'skipped', message: NOTHING[kind] })))
       // 超时那条已经自己发过 failed 了，`finish` 的幂等挡住第二次。
-      .catch((e: Error) => finish(() => emit({ state: 'failed', message: `${WORD[kind]}失败：${e.message}` })));
+      .catch((e: Error) => finish(() => emit({ state: 'failed', message: `${WORD[kind]}失败：${e.message}` }), e instanceof TransientAiError));
 
     return { ok: true };
   }
@@ -355,7 +360,7 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
   // `scope` 只有回顾和拆细用得上（拆解的对象是收件箱、总览是全局，两者都不属于
   // 任何清单/单条任务）。默认 undefined 就是老行为：扫全部任务。
   // 拆细那条路上 `scope` 是**必须**的——没有它就没有要拆的对象，路由保证一定带上。
-  function start(kind: Exclude<AgentKind, 'ideas' | 'redo'> = 'expand', scope?: AgentScope): { ok: true } | { ok: false; error: string } {
+  function start(kind: Exclude<AgentKind, 'ideas' | 'redo'> = 'expand', scope?: AgentScope, inboxIds?: ReadonlySet<string>): { ok: true } | { ok: false; error: string } {
     if (child) {
       return { ok: false, error: `上一次${WORD[child.kind]}还在跑，等它跑完或者超时（最多 10 分钟）再试一次` };
     }
@@ -377,7 +382,7 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
     // 存在这个岔口（AI 是另一个进程，有自己的 cwd）。调接口这条路上模型
     // 没有文件系统，读盘写盘从头到尾都是这个服务自己干的，压根不存在
     // 「两边看的不是同一份数据」这回事，拿那道守卫拦它是拦错了对象。
-    if (readSettings().aiMode === 'api') return startApi(kind, scope);
+    if (readSettings().aiMode === 'api') return startApi(kind, scope, inboxIds);
 
     // spawnFn 还是默认那个真 `spawn` 的时候，接下来会真的起一个 claude 进程，
     // 而它读的是 agentCwd() 下的 `data/`（AGENTS.md 里全是相对路径）。这时候
@@ -400,7 +405,7 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
 
     const s = readSettings();
     // 和接口模式一样，拆解按本轮各条记录的写入时间解释相对时间。
-    const versions = kind === 'expand' ? readInbox().filter((item) => !item.processed) : [];
+    const versions = kind === 'expand' ? readInbox().filter((item) => !item.processed && (!inboxIds || inboxIds.has(item.id))) : [];
     const revisionLine = versions.length
       ? `\n本轮仅处理这些收件箱 ID，每项 tasks 必须写与 ID 对应的 inboxVersion：${JSON.stringify(
         Object.fromEntries(versions.map((item) => [item.id, inboxVersion(item)])),
@@ -460,6 +465,7 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
       cleanStaging();
       const message = `没能启动 AI：${(e as Error).message}——命令行工具路径对不对、登录着没有，都在设置「AI 拆解」那页`;
       emit({ state: 'failed', message });
+      onSettled?.(isTransientLaunchError(e));
       return { ok: false, error: message };
     }
 
@@ -473,7 +479,7 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
       proc.kill();
       cleanStaging();
       emit({ state: 'failed', message: `${WORD[kind]}超过 10 分钟没结束，已经中止` });
-      onSettled?.();
+      onSettled?.(true);
     }, timeoutMs);
     timer.unref?.();
 
@@ -492,7 +498,7 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
         ? `AI 命令行工具没找到，确认 ${invocation.displayName} 在 PATH 里；或者去设置 → AI 拆解，改成「调接口」。不想配 AI 的话，收件箱每条下面的「变成任务」也能直接建任务。`
         : `启动 AI 失败：${e.message}`;
       emit({ state: 'failed', message });
-      onSettled?.();
+      onSettled?.(isTransientLaunchError(e));
     });
 
     proc.on('exit', (code) => {
@@ -681,6 +687,6 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
     /** autoExpand.ts 用来在「这次运行彻底结束」（正常退出/非零退出/spawn 报错/
      * 超时被杀，四种情况都算）时重新评估要不要排下一次——见上面 'exit' 里的
      * 长注释。只需要最后设置的这一个回调，不用支持多个订阅者。 */
-    setOnSettled: (fn: () => void) => { onSettled = fn; },
+    setOnSettled: (fn: (transient?: boolean) => void) => { onSettled = fn; },
   };
 }

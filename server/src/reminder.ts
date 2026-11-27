@@ -1,9 +1,10 @@
 import { execFile } from 'node:child_process';
+import type { Briefing } from './model.js';
 import { deliverWebhook } from './webhookDelivery.js';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Bus } from './events.js';
-import { readSettings, readTasks, writeSettings, writeTasks, type Reminder, type Task } from './store.js';
+import { readInbox, readSettings, readTasks, writeSettings, writeTasks, type Reminder, type Task } from './store.js';
 import { buildDailyBriefing, buildWeeklyBriefing, readBriefing, recentSuggestions, saveBriefing, weeklyPeriod } from './briefings.js';
 import { localDay, shouldSendSummary, summaryTasks, summaryText } from './dailySummary.js';
 import { isSettled } from './task.js';
@@ -441,10 +442,60 @@ function summarizeTitles(items: { text: string }[]): string {
 
 async function publishBriefing(
   bus: Bus, settings: ReturnType<typeof readSettings>, now: Date, briefingId: string,
-  kind: 'daily-summary' | 'weekly-summary', text: { title: string; body: string },
+  kind: 'daily-summary' | 'weekly-summary' | 'recovery-summary', text: { title: string; body: string },
 ): Promise<{ title: string; body: string }> {
   bus.emit('daily-summary', { ...text, briefingId, ...(settings.toastEnabled ? {} : { desktopNotification: false }) });
   if (settings.toastEnabled && !bus.isDesktopOnline(now)) await toastRaw(text.title, text.body);
-  await postJson(settings.webhookUrl, { kind, ...text }, kind === 'daily-summary' ? '每日概览' : '每周简报', bus);
+  await postJson(settings.webhookUrl, { kind, ...text }, kind === 'daily-summary' ? '每日概览' : text.title, bus);
   return text;
+}
+
+/** 启动时先保存恢复记录，再登记旧提醒并让重复任务顺延。 */
+export function prepareRecoverySummary(cutoff: Date): Briefing | null {
+  const important: Task[] = [];
+  const stamp = cutoff.toISOString();
+  let changed = false;
+  const tasks = readTasks().map((task) => {
+    if (isSettled(task.status)) return task;
+    const missed = task.reminders.some((reminder) => isDue(reminder, cutoff));
+    if (missed && (task.priority >= 2 || task.persistentReminder || (task.due && Date.parse(task.due) <= cutoff.getTime()))) {
+      important.push(task);
+    }
+    const reminders = task.reminders.map((reminder) => {
+      if (!isDue(reminder, cutoff) && !isDueAgain(task, reminder, cutoff)) return reminder;
+      changed = true;
+      return { ...reminder, firedAt: stamp };
+    });
+    return { ...task, reminders };
+  });
+  const pending = readInbox().filter((item) => !item.processed);
+  const day = localDay(cutoff);
+  const id = 'recovery-' + cutoff.getTime();
+  let report = readBriefing(id);
+  if (!report && (pending.length || important.length)) {
+    report = {
+      id, kind: 'recovery', from: day, through: day, createdAt: stamp,
+      sections: [
+        { title: '仍待拆解', items: pending.map((item) => ({
+          text: item.text.trim().slice(0, 120), recordIds: [item.id],
+        })) },
+        { title: '错过的重要提醒', items: important.map((task) => ({ text: task.title, taskId: task.id })) },
+      ],
+    };
+    saveBriefing(report);
+  }
+  if (changed) writeTasks(tasks);
+  return report;
+}
+
+export async function fireRecoverySummary(bus: Bus, report: Briefing, now = new Date()): Promise<void> {
+  const settings = readSettings();
+  const [pending, reminders] = report.sections;
+  const lines = [
+    pending.items.length ? pending.items.length + ' 条记录仍待拆解' : '',
+    reminders.items.length ? '错过 ' + reminders.items.length + ' 项重要提醒：' + summarizeTitles(reminders.items) : '',
+  ];
+  await publishBriefing(bus, settings, now, report.id, 'recovery-summary', {
+    title: '服务恢复摘要', body: lines.filter(Boolean).join('\n'),
+  });
 }

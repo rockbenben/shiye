@@ -16,7 +16,7 @@ interface Props {
 
 const labelFor = (report: Briefing) => report.kind === 'daily'
   ? '日报 ' + report.from
-  : '周报 ' + report.from + ' 至 ' + report.through;
+  : report.kind === 'weekly' ? '周报 ' + report.from + ' 至 ' + report.through : '恢复摘要 ' + new Date(report.createdAt).toLocaleString('zh-CN');
 
 export function BriefingsPanel({ records, tasks, openRecord, openTask, selectedId, select, revision, offline }: Props) {
   const [reports, setReports] = useState<Briefing[]>();

@@ -420,6 +420,11 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
           void stream.writeSSE({ event, data: JSON.stringify(data) });
         });
 
+        const recoveryNotice = bus.recentRecoveryNotice;
+        if (!isDesktop && recoveryNotice) {
+          void stream.writeSSE({ event: 'daily-summary', data: JSON.stringify(recoveryNotice) });
+        }
+
         // 心跳：长时间一个字节不发的连接会被浏览器和中间层掐掉。桌面端连接顺带
         // 拿它刷新在线时间戳（isDesktopOnline 的 TTL 靠它续命）——unref 是为了
         // 它别把进程钉住，正常情况下 onAbort 会清掉它，但客户端消失得不干净时

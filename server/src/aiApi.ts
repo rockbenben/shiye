@@ -342,6 +342,8 @@ interface ChatResponse {
  * 不足时回的都是 4xx + 一段各不相同的 JSON，只报状态码的话用户在界面上看到
  * 「AI 失败：401」，既不知道是钥匙错还是没充值，也不知道该改哪一格。
  */
+export class TransientAiError extends Error {}
+
 export async function chat(cfg: AiConfig, messages: ChatMessage[], fetchFn: Fetcher, signal: AbortSignal): Promise<string> {
   const url = chatUrl(cfg.baseUrl);
   let res: Response;
@@ -361,12 +363,25 @@ export async function chat(cfg: AiConfig, messages: ChatMessage[], fetchFn: Fetc
     // 的内部措辞，而不是「我该改哪一格」。地址原样报出来——他能一眼看出是不是
     // 少了 `/v1`、端口写错了，或者本机那个模型压根没起。
     const name = (e as Error).name;
-    if (name === 'TimeoutError' || name === 'AbortError') throw new Error(`连 ${url} 超时了——确认那个地址上的服务还活着；本机跑的模型先看它是不是没启动`);
-    throw new Error(`连不上 ${url}（${(e as Error).message}）——检查地址有没有写错；本机跑的模型确认它已经启动`);
+    const code = (e as { cause?: { code?: string } })?.cause?.code;
+    const Failure = code === 'ENOTFOUND' || code === 'ERR_INVALID_ARG_VALUE' || code?.includes('CERT')
+      ? Error : TransientAiError;
+    if (name === 'TimeoutError' || name === 'AbortError') throw new Failure(`连 ${url} 超时了——确认那个地址上的服务还活着；本机跑的模型先看它是不是没启动`);
+    throw new Failure(`连不上 ${url}（${(e as Error).message}）——检查地址有没有写错；本机跑的模型确认它已经启动`);
   }
 
-  const raw = await res.text();
-  if (!res.ok) throw new Error(`接口回了 ${res.status}——先看模型名、密钥和地址对不对；下面是它的原文：${raw.slice(0, 300)}`);
+  const retryableStatus = res.status === 408 || res.status === 429 || res.status >= 500;
+  let raw: string;
+  try {
+    raw = await res.text();
+  } catch (e) {
+    const Failure = res.ok || retryableStatus ? TransientAiError : Error;
+    throw new Failure('读取 AI 接口响应失败：' + (e as Error).message);
+  }
+  if (!res.ok) {
+    const Failure = retryableStatus ? TransientAiError : Error;
+    throw new Failure(`接口回了 ${res.status}——先看模型名、密钥和地址对不对；下面是它的原文：${raw.slice(0, 300)}`);
+  }
 
   let data: ChatResponse;
   try {
@@ -387,8 +402,8 @@ export async function chat(cfg: AiConfig, messages: ChatMessage[], fetchFn: Fetc
  * 回 `false` 表示模型明确说「没什么可产出」（空数组）——那是 `skipped`，不是
  * 失败，跟 CLI 那条路「跑完了但没写出任何文件」是同一件事，界面上不该标红。
  */
-export async function runViaApi(kind: Exclude<AgentKind, 'ideas' | 'redo'>, cfg: AiConfig, fetchFn: Fetcher, signal: AbortSignal, scope?: AgentScope): Promise<boolean> {
-  const pending = kind === 'expand' ? readInbox().filter((item) => !item.processed) : undefined;
+export async function runViaApi(kind: Exclude<AgentKind, 'ideas' | 'redo'>, cfg: AiConfig, fetchFn: Fetcher, signal: AbortSignal, scope?: AgentScope, inboxIds?: ReadonlySet<string>): Promise<boolean> {
+  const pending = kind === 'expand' ? readInbox().filter((item) => !item.processed && (!inboxIds || inboxIds.has(item.id))) : undefined;
   const versions = new Map(pending?.map((item) => [item.id, inboxVersion(item)]));
   const { messages, reviewTaskIds } = prepareMessages(kind, scope, pending);
   const entries = extractJson(await chat(cfg, messages, fetchFn, signal));

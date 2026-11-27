@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFile } from 'node:child_process';
-import { BATCH_LIST_MAX, PERSIST_EVERY_MS, batchText, dueTasks, fireDailySummary, fireReminders, fireWeeklySummary, notifyCommand } from './reminder.js';
+import { BATCH_LIST_MAX, PERSIST_EVERY_MS, batchText, dueTasks, fireDailySummary, fireRecoverySummary, fireReminders, fireWeeklySummary, notifyCommand, prepareRecoverySummary } from './reminder.js';
 import { Bus } from './events.js';
 import { DEFAULT_SETTINGS, ensureDataFiles, newTask, readSettings, readTasks, writeSettings, writeInbox, writeTasks, type Task } from './store.js';
 import { readBriefings } from './briefings.js';
@@ -622,6 +622,37 @@ describe('fireDailySummary', () => {
     writeTasks([dueToday('写周报')]);
     expect(await fireDailySummary(new Bus(), NOW_LOCAL)).toBeNull();
     expect(readSettings().dailySummaryOn).toBeNull();
+  });
+
+  it('恢复只汇总重要旧提醒和待拆解记录，下一次到点的提醒仍正常发送', async () => {
+    const past = new Date(NOW_LOCAL.getTime() - 3 * 60 * 60_000).toISOString();
+    const recent = new Date(NOW_LOCAL.getTime() - 60_000).toISOString();
+    const future = new Date(NOW_LOCAL.getTime() + 60_000).toISOString();
+    const r = (at: string) => ({ at, firedAt: null });
+    writeTasks([
+      newTask({ id: 'urgent', title: '重要旧提醒', priority: 2, reminders: [r(past), r(recent), r(future)] }),
+      newTask({ id: 'ordinary', title: '普通旧提醒', reminders: [r(recent)] }),
+      newTask({ id: 'done', title: '已完成', due: past, status: 'done', reminders: [r(past)] }),
+    ]);
+    writeInbox([
+      { id: 'pending', text: '还留在收件箱', createdAt: past, processed: false, taskIds: [] },
+      { id: 'processed', text: '已经处理过', createdAt: past, processed: true, taskIds: [] },
+    ]);
+
+    const report = prepareRecoverySummary(NOW_LOCAL)!;
+    expect(report.sections.map((section) => section.items.map((item) => item.text)))
+      .toEqual([['还留在收件箱'], ['重要旧提醒']]);
+    expect(readBriefings()[0]).toEqual(report);
+    expect(prepareRecoverySummary(NOW_LOCAL)).toEqual(report);
+    const bus = new Bus();
+    const events: string[] = [];
+    bus.subscribe((event) => events.push(event));
+    await fireRecoverySummary(bus, report, NOW_LOCAL);
+    expect(await fireReminders(bus, NOW_LOCAL)).toEqual([]);
+    expect(events).toEqual(['daily-summary']);
+    expect(bus.recentRecoveryNotice).toMatchObject({ briefingId: report.id, title: '服务恢复摘要' });
+    expect((await fireReminders(bus, new Date(future))).map((task) => task.id)).toEqual(['urgent']);
+    expect(events).toEqual(['daily-summary', 'reminder']);
   });
 
   it('每天轮换一件长期无日期的活，保留当时的任务快照', async () => {

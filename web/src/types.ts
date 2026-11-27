@@ -410,7 +410,7 @@ export interface BriefingSection {
 
 export interface Briefing {
   id: string;
-  kind: 'daily' | 'weekly';
+  kind: 'daily' | 'weekly' | 'recovery';
   from: string;
   through: string;
   createdAt: string;

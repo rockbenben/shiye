@@ -280,6 +280,7 @@ export function App() {
   const [recordRequest, setRecordRequest] = useState<{ id?: string; query?: string; suggestions?: boolean }>();
   const [reviewTab, setReviewTab] = useState<'tasks' | 'ideas' | 'briefings'>('tasks');
   const [briefingNotices, setBriefingNotices] = useState<BriefingNotice[]>([]);
+  const lastRecoveryNotice = useRef<string>(undefined);
   const [briefingId, setBriefingId] = useState<string>();
   const [briefingRevision, setBriefingRevision] = useState(0);
   const [inboxLoaded, setInboxLoaded] = useState(false);
@@ -798,6 +799,10 @@ export function App() {
     const off = subscribe({
       onChange: (file) => void reload(file),
       onBriefing: (notice) => {
+        if (notice.briefingId.startsWith('recovery-')) {
+          if (lastRecoveryNotice.current === notice.briefingId) return;
+          lastRecoveryNotice.current = notice.briefingId;
+        }
         setBriefingNotices((notices) => [...notices.filter((item) => item.briefingId !== notice.briefingId), notice].slice(-4));
         setBriefingRevision((revision) => revision + 1);
       },

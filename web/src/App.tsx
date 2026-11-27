@@ -13,6 +13,8 @@ import { GroupSortBar } from './components/GroupSortBar.js';
 import { InboxComposer } from './components/InboxComposer.js';
 import { InboxSidebar } from './components/InboxSidebar.js';
 import { IdeaReviewPanel } from './components/IdeaReviewPanel.js';
+import { BriefingsPanel } from './components/BriefingsPanel.js';
+import type { BriefingNotice } from './api.js';
 import { ReviewView } from './components/ReviewView.js';
 import { ScheduledBanner } from './components/ScheduledBanner.js';
 import { SearchJumps } from './components/SearchJumps.js';
@@ -276,7 +278,10 @@ export function App() {
   const { message, modal } = AntApp.useApp();
   const [inbox, setInbox] = useState<InboxItem[]>([]);
   const [recordRequest, setRecordRequest] = useState<{ id?: string; query?: string; suggestions?: boolean }>();
-  const [reviewTab, setReviewTab] = useState<'tasks' | 'ideas'>('tasks');
+  const [reviewTab, setReviewTab] = useState<'tasks' | 'ideas' | 'briefings'>('tasks');
+  const [briefingNotices, setBriefingNotices] = useState<BriefingNotice[]>([]);
+  const [briefingId, setBriefingId] = useState<string>();
+  const [briefingRevision, setBriefingRevision] = useState(0);
   const [inboxLoaded, setInboxLoaded] = useState(false);
   const [tasks, setTasks] = useState<Task[]>([]);
   // **`tasks` 的初值 `[]` 的含义是「还不知道」，不是「一条都没有」**——而下面
@@ -792,6 +797,10 @@ export function App() {
     const initialRefresh = setTimeout(refreshSnapshot, 150);
     const off = subscribe({
       onChange: (file) => void reload(file),
+      onBriefing: (notice) => {
+        setBriefingNotices((notices) => [...notices.filter((item) => item.briefingId !== notice.briefingId), notice].slice(-4));
+        setBriefingRevision((revision) => revision + 1);
+      },
       onWebhookStatus: (status) => setWebhookStatuses((previous) => {
         const next = { ...previous };
         if (status.state === 'ok') delete next[status.id];
@@ -827,6 +836,7 @@ export function App() {
       onOpen: () => {
         // 服务端随后 replay 当前未解决项；丢弃断线期间已成功的旧状态。
         setWebhookStatuses({});
+        setBriefingRevision((revision) => revision + 1);
         clearTimeout(initialRefresh);
         // 兜底已经启动或断线重连时，这一轮补读连接空窗期的数据。
         refreshSnapshot();
@@ -2898,8 +2908,11 @@ export function App() {
         <div className="ink-review-tabs" role="group" aria-label="回顾类型">
           <Button aria-pressed={reviewTab === 'tasks'} onClick={() => setReviewTab('tasks')}>任务回顾</Button>
           <Button aria-pressed={reviewTab === 'ideas'} onClick={() => setReviewTab('ideas')}>想法回顾</Button>
+          <Button aria-pressed={reviewTab === 'briefings'} onClick={() => { setBriefingId(undefined); setReviewTab('briefings'); }}>简报</Button>
         </div>
-        {reviewTab === 'ideas' ? <IdeaReviewPanel records={inbox} openRecord={openRecord}
+        {reviewTab === 'briefings' ? <BriefingsPanel records={inbox} tasks={tasks} openRecord={openRecord}
+          openTask={openTask} selectedId={briefingId} select={setBriefingId} revision={briefingRevision} offline={offline} />
+          : reviewTab === 'ideas' ? <IdeaReviewPanel records={inbox} openRecord={openRecord}
           lastResult={agentResult?.kind === 'ideas' ? agentResult : undefined}
           weekly={settings?.weeklyIdeaReview ?? false} blocked={aiBlocked}
           busy={agent?.state === 'running'} offline={offline} /> : <ReviewView
@@ -3950,6 +3963,19 @@ export function App() {
               等了 90 秒，跑完之后卡片确实出现了，但没有任何东西告诉他「结束了」，
               跟真的卡住长得一模一样。这里补一条一闪而过的绿色提示，不是警告，
               就是「办完了」。 */}
+          {briefingNotices.map((briefingNotice) => (
+            <Alert key={briefingNotice.briefingId} type="info" showIcon closable
+              onClose={() => setBriefingNotices((notices) => notices.filter((item) => item.briefingId !== briefingNotice.briefingId))}
+              title={briefingNotice.title}
+              description={<span style={{ whiteSpace: 'pre-wrap' }}>{briefingNotice.body}</span>}
+              action={<Button size="small" onClick={() => {
+                setBriefingId(briefingNotice.briefingId);
+                setReviewTab('briefings');
+                setBriefingNotices((notices) => notices.filter((item) => item.briefingId !== briefingNotice.briefingId));
+                navigate('review');
+              }}>查看简报</Button>}
+            />
+          ))}
           {agentResult && (agentResult.state === 'failed' || agentResult.state === 'skipped' || agentResult.state === 'ok') && (
             <Alert
               type={agentResult.state === 'failed' ? 'error' : agentResult.state === 'skipped' ? 'warning' : 'success'}

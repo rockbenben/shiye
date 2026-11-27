@@ -167,6 +167,9 @@ export function sanitizeSettings(body: Record<string, unknown>, stored: Settings
     // 是事实不是偏好（跟 Reminder.firedAt 同一类）。不把存着的那份原样带过来
     // 的话，用户在设置页随手按一次保存，当天的概览就会再推一遍。
     dailySummaryOn: stored.dailySummaryOn,
+    weeklySummaryAt: 'weeklySummaryAt' in body
+      ? (parseHhmm(body.weeklySummaryAt) ? String(body.weeklySummaryAt).trim() : null)
+      : stored.weeklySummaryAt ?? null,
     // 任务默认值。**不校验这个 id 是不是真的存在**——清单可以在任何时候被
     // 删掉，那之后这个字段就指着一个不存在的东西，而这里没法回头去改它。
     // 界面那边（TaskComposer 的 defaultDraft）在用之前先对一遍 lists，

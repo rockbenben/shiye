@@ -15,7 +15,7 @@ import { logLanWarningIfNeeded, resolveBindHost } from './lanBind.js';
 import { registerLauncher } from './launcherControl.js';
 import { loadInstanceId } from './instanceId.js';
 import { mergeOutbox } from './outbox.js';
-import { fireDailySummary, fireReminders } from './reminder.js';
+import { fireDailySummary, fireReminders, fireWeeklySummary } from './reminder.js';
 import { rollOverDailyTasks } from './rollover.js';
 import { dataDir, deviceConfigPath, ensureDataFiles, readCountdowns, readInbox, readProposals, readSettings, readTasks } from './store.js';
 
@@ -282,6 +282,7 @@ const server = serve({ fetch: app.fetch, port, hostname }, () => {
     // 发过没有）三十秒一次的精度绰绰有余，而多一个 setInterval 就多一处
     // 要在关服务时收拾的东西。
     void fireDailySummary(bus).catch((e: Error) => console.warn('[每日概览] 这一轮出错：', e.message));
+    void fireWeeklySummary(bus).catch((e: Error) => console.warn('[每周简报] 这一轮出错：', e.message));
     checkWorklog();
     writeIcsFile();
   }, everyMs);

@@ -500,7 +500,7 @@ export function SettingsModal({ open, value, onClose, onSave, navOptions, navMod
           {section === 'notify' && (
             <>
               <SwitchItem label="系统通知" help="在运行桌面版或本地服务的电脑上弹出系统通知。通知按钮取决于系统和桌面环境。关闭后，网页横幅和 Webhook 仍可用。" checked={draft.toastEnabled} onChange={(v) => setDraft({ ...draft, toastEnabled: v })} />
-              <Form.Item label="每日概览" help="每天这个时刻推送「今天」的任务，包含计划今天做、今天到期和还未处理的过期任务。留空 = 不推。一件事都没有的那天不会打扰你。">
+              <Form.Item label="每日概览" help="每天这个时刻推送必须处理的事和优先建议。建议填早上的时间，留空关闭。">
                 <Input
                   value={draft.dailySummaryAt ?? ''}
                   placeholder="HH:MM，比如 08:30"
@@ -508,7 +508,15 @@ export function SettingsModal({ open, value, onClose, onSave, navOptions, navMod
                   onChange={(e) => setDraft({ ...draft, dailySummaryAt: e.target.value.trim() || null })}
                 />
               </Form.Item>
-              <Form.Item label="Webhook" help="到提醒时间就把任务 POST 过去（JSON）。留空就不发。">
+              <Form.Item label="每周简报" help="每周一在这个时刻推送上周简报。留空关闭。">
+                <Input
+                  value={draft.weeklySummaryAt ?? ''}
+                  placeholder="HH:MM，比如 09:00"
+                  aria-label="每周简报的时刻"
+                  onChange={(e) => setDraft({ ...draft, weeklySummaryAt: e.target.value.trim() || null })}
+                />
+              </Form.Item>
+              <Form.Item label="Webhook" help="到点以 JSON 发送任务提醒和简报。留空关闭。">
                 <Input
                   value={draft.webhookUrl}
                   placeholder="https://…"

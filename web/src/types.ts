@@ -396,6 +396,27 @@ export interface IdeaObservation {
   followsUpOn?: string;
 }
 
+export interface BriefingItem {
+  text: string;
+  detail?: string;
+  taskId?: string;
+  recordIds?: string[];
+}
+
+export interface BriefingSection {
+  title: string;
+  items: BriefingItem[];
+}
+
+export interface Briefing {
+  id: string;
+  kind: 'daily' | 'weekly';
+  from: string;
+  through: string;
+  createdAt: string;
+  sections: BriefingSection[];
+}
+
 export interface IdeaReview {
   createdAt: string;
   observations: IdeaObservation[];
@@ -498,6 +519,8 @@ export interface Settings {
    * 想起来打开看一眼。
    */
   dailySummaryAt: string | null;
+  /** 每周一发送上周简报的本地时刻（HH:MM）。 */
+  weeklySummaryAt?: string | null;
   /**
    * 今天这一条已经推过了（本地 `YYYY-MM-DD`）。**服务端盖的章，客户端写不了**
    * ——跟 `Reminder.firedAt` 同一类：它是「这件事发生过没有」的事实，不是偏好。

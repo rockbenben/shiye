@@ -4,9 +4,10 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFile } from 'node:child_process';
-import { BATCH_LIST_MAX, PERSIST_EVERY_MS, batchText, dueTasks, fireDailySummary, fireReminders, notifyCommand } from './reminder.js';
+import { BATCH_LIST_MAX, PERSIST_EVERY_MS, batchText, dueTasks, fireDailySummary, fireReminders, fireWeeklySummary, notifyCommand } from './reminder.js';
 import { Bus } from './events.js';
-import { DEFAULT_SETTINGS, ensureDataFiles, newTask, readSettings, readTasks, writeSettings, writeTasks, type Task } from './store.js';
+import { DEFAULT_SETTINGS, ensureDataFiles, newTask, readSettings, readTasks, writeSettings, writeInbox, writeTasks, type Task } from './store.js';
+import { readBriefings } from './briefings.js';
 
 // toastRaw() 会 execFile('powershell', ...)——测试环境里没有 PowerShell 可执行，
 // 也不该真的去弹一个系统通知。mock 成立刻回调成功，跟真实 powershell.exe 的
@@ -621,6 +622,51 @@ describe('fireDailySummary', () => {
     writeTasks([dueToday('写周报')]);
     expect(await fireDailySummary(new Bus(), NOW_LOCAL)).toBeNull();
     expect(readSettings().dailySummaryOn).toBeNull();
+  });
+
+  it('每天轮换一件长期无日期的活，保留当时的任务快照', async () => {
+    const old = (id: string, day: number) => newTask({
+      id, title: id, createdAt: new Date(2026, 6, day).toISOString(), updatedAt: new Date(2026, 6, day).toISOString(),
+    });
+    writeTasks([dueToday('今天要交'), old('早期想整理', 1), old('另一个旧任务', 2),
+      { ...old('在等的任务', 1), waitingFor: '回信' }]);
+    const bus = new Bus();
+    const first = await fireDailySummary(bus, NOW_LOCAL);
+    expect(first?.body).toContain('建议优先做：早期想整理');
+    expect(readBriefings()[0].sections.map((section) => section.items.map((item) => item.text)))
+      .toEqual([['今天要交'], ['早期想整理']]);
+    await fireDailySummary(bus, new Date(2026, 7, 20, 9));
+    expect(readBriefings().map((report) => report.sections[1].items.map((item) => item.text)))
+      .toEqual([['另一个旧任务'], ['早期想整理']]);
+    writeTasks([]);
+    expect(readBriefings()[1].sections[0].items[0].text).toBe('今天要交');
+  });
+
+  it('周一之前不提前发，错过周一后补跑，只保存并推送一次上周简报', async () => {
+    writeSettings({ ...DEFAULT_SETTINGS, toastEnabled: false, weeklySummaryAt: '08:00' });
+    writeTasks([
+      newTask({ title: '刚完成的项目', status: 'done', completedAt: new Date(2026, 7, 23, 23, 59).toISOString() }),
+      newTask({ title: '本周才完成', status: 'done', completedAt: new Date(2026, 7, 24).toISOString() }),
+      newTask({ title: '已经过期', due: new Date(2026, 7, 20).toISOString() }),
+    ]);
+    writeInbox([{ id: 'idea', text: '七月复盘可以换个切入点', createdAt: new Date(2026, 7, 20).toISOString(),
+      processed: true, taskIds: [] }]);
+    const bus = new Bus();
+    const seen: unknown[] = [];
+    bus.subscribe((event, value) => { if (event === 'daily-summary') seen.push(value); });
+    await fireWeeklySummary(bus, new Date(2026, 7, 24, 7, 59));
+    expect(readBriefings()).toEqual([]);
+    await fireWeeklySummary(bus, new Date(2026, 7, 25, 9));
+    await fireWeeklySummary(bus, new Date(2026, 7, 26, 9));
+    expect(seen).toHaveLength(1);
+    expect(readBriefings()).toEqual([expect.objectContaining({
+      kind: 'weekly', from: '2026-08-17', through: '2026-08-23',
+      sections: [
+        { title: '上周完成', items: [expect.objectContaining({ text: '刚完成的项目' })] },
+        { title: '当前卡住', items: [expect.objectContaining({ text: '已经过期' })] },
+        { title: '值得重看的想法', items: [expect.objectContaining({ recordIds: ['idea'] })] },
+      ],
+    })]);
   });
 
   it('还没到点不发', async () => {

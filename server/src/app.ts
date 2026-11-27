@@ -26,6 +26,7 @@ import { listAllConflicts, listAllBroken } from './conflicts.js';
 import { toastRaw } from './reminder.js';
 import { createAutoExpand } from './autoExpand.js';
 import { readIdeaReviews } from './ideaReview.js';
+import { readBriefings } from './briefings.js';
 import { createAgentRunner, type Spawner } from './expand.js';
 import { maskKey, testAi, type Fetcher } from './aiApi.js';
 import { aiReadiness } from './aiStatus.js';
@@ -377,6 +378,7 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
     }, 60_000);
     tick.unref?.();
   }
+  app.get('/api/briefings', (c) => c.json(readBriefings()));
   app.get('/api/idea-review', (c) => c.json(readIdeaReviews()));
   app.post('/api/idea-review', (c) => {
     const result = agentRunner.startIdeas();

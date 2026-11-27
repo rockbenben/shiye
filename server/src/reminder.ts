@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Bus } from './events.js';
 import { readSettings, readTasks, writeSettings, writeTasks, type Reminder, type Task } from './store.js';
+import { buildDailyBriefing, buildWeeklyBriefing, readBriefing, recentSuggestions, saveBriefing, weeklyPeriod } from './briefings.js';
 import { localDay, shouldSendSummary, summaryTasks, summaryText } from './dailySummary.js';
 import { isSettled } from './task.js';
 
@@ -396,24 +397,54 @@ export async function fireDailySummary(bus: Bus, now = new Date()): Promise<{ ti
   const settings = readSettings();
   if (!shouldSendSummary(settings, now)) return null;
 
-  const due = summaryTasks(readTasks(), now);
-  // 空的也要盖章：不盖的话这一天剩下的每一轮 tick 都会重新算一遍、重新判一次，
-  // 而且晚上真的多出一条任务时会突然推一条「今天 1 件事」——那时候说已经晚了。
-  writeSettings({ ...settings, dailySummaryOn: localDay(now) });
-  if (due.length === 0) return null;
+  const today = localDay(now);
+  if (readBriefing('daily-' + today)) return null;
 
-  const text = summaryText(due, now);
-  bus.emit('daily-summary', { ...text, ...(settings.toastEnabled ? {} : { desktopNotification: false }) });
-  // 桌面端在线时它自己会弹（订阅同一个 bus），PowerShell 只在它不在线时兜底
-  // ——两条路同时开会让同一条概览弹两次。跟 fireReminders 那行同一条。
-  if (settings.toastEnabled && !bus.isDesktopOnline(now)) await toastRaw(text.title, text.body);
-  await summaryWebhook(settings.webhookUrl, text, bus);
-  return text;
+  const tasks = readTasks();
+  const report = buildDailyBriefing(tasks, now, recentSuggestions(now));
+  const [must, priority] = report.sections;
+  if (must.items.length || priority.items.length) saveBriefing(report);
+  writeSettings({ ...settings, dailySummaryOn: today });
+  if (!must.items.length && !priority.items.length) return null;
+
+  const mustIds = new Set(must.items.map((item) => item.taskId));
+  const due = summaryTasks(tasks, now).filter((task) => mustIds.has(task.id));
+  const existing = summaryText(due, now);
+  const title = priority.items.length ? '今日简报' : existing.title;
+  const body = priority.items.length
+    ? [must.items.length ? '必须处理：' + summarizeTitles(must.items) : '',
+      '建议优先做：' + summarizeTitles(priority.items)].filter(Boolean).join('\n')
+    : existing.body;
+  return publishBriefing(bus, settings, now, report.id, 'daily-summary', { title, body });
 }
 
-/** 概览那一路 webhook。**跟单条提醒的 body 分开**：那边发的是一整个 Task 对象，
- *  这边没有「某一条任务」可发，硬塞一个假的 Task 会让接收端的解析当场歪掉。
- *  成批提醒（`reminder-batch`）同理，也是自己一种 payload。 */
-async function summaryWebhook(url: string, text: { title: string; body: string }, bus: Bus): Promise<void> {
-  return postJson(url, { kind: 'daily-summary', ...text }, '每日概览', bus);
+export async function fireWeeklySummary(bus: Bus, now = new Date()): Promise<void> {
+  const settings = readSettings();
+  const period = weeklyPeriod(now, settings.weeklySummaryAt);
+  if (!period || readBriefing('weekly-' + localDay(period.start))) return;
+
+  const report = buildWeeklyBriefing(period, now);
+  saveBriefing(report);
+  const [completed, stalled, ideas] = report.sections;
+  const body = [
+    '完成 ' + completed.items.length + ' 项' + (completed.items.length ? '：' + summarizeTitles(completed.items) : ''),
+    '卡住 ' + stalled.items.length + ' 项' + (stalled.items.length ? '：' + summarizeTitles(stalled.items) : ''),
+    '值得重看的想法 ' + ideas.items.length + ' 条',
+  ].join('\n');
+  await publishBriefing(bus, settings, now, report.id, 'weekly-summary', { title: '每周简报', body });
+}
+
+function summarizeTitles(items: { text: string }[]): string {
+  const names = items.slice(0, 3).map(({ text }) => text.length > 45 ? text.slice(0, 45) + '…' : text);
+  return names.join('、') + (items.length > 3 ? ' 等 ' + items.length + ' 项' : '');
+}
+
+async function publishBriefing(
+  bus: Bus, settings: ReturnType<typeof readSettings>, now: Date, briefingId: string,
+  kind: 'daily-summary' | 'weekly-summary', text: { title: string; body: string },
+): Promise<{ title: string; body: string }> {
+  bus.emit('daily-summary', { ...text, briefingId, ...(settings.toastEnabled ? {} : { desktopNotification: false }) });
+  if (settings.toastEnabled && !bus.isDesktopOnline(now)) await toastRaw(text.title, text.body);
+  await postJson(settings.webhookUrl, { kind, ...text }, kind === 'daily-summary' ? '每日概览' : '每周简报', bus);
+  return text;
 }

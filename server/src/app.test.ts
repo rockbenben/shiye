@@ -1203,14 +1203,14 @@ describe('设置', () => {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         webhookUrl: 'https://example.com/hook', toastEnabled: false, autoExpand: false, weeklyIdeaReview: true,
-        autoExpandDelaySec: 120, focusMinutes: 45, breakMinutes: 5, dailySummaryAt: null, dailySummaryOn: null, defaultListId: 'L1', defaultPriority: 3,
+        autoExpandDelaySec: 120, focusMinutes: 45, breakMinutes: 5, dailySummaryAt: null, weeklySummaryAt: '09:15', dailySummaryOn: null, defaultListId: 'L1', defaultPriority: 3,
       }),
     });
     expect(res.status).toBe(200);
     expect(await (await app.request('/api/settings')).json())
       .toEqual({
         webhookUrl: 'https://example.com/hook', toastEnabled: false, autoExpand: false, weeklyIdeaReview: true,
-        autoExpandDelaySec: 120, focusMinutes: 45, breakMinutes: 5, dailySummaryAt: null, dailySummaryOn: null, defaultListId: 'L1', defaultPriority: 3,
+        autoExpandDelaySec: 120, focusMinutes: 45, breakMinutes: 5, dailySummaryAt: null, weeklySummaryAt: '09:15', dailySummaryOn: null, defaultListId: 'L1', defaultPriority: 3,
         // 请求体里没给的那几个落默认值——「任务默认值」那几个默认不预填，
         // 识别那四个开关默认开，合起来就是它们存在之前的行为。
         defaultDue: 'none', defaultRemindMinutes: null, defaultTags: [], weekStart: 1,

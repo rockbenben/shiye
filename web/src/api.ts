@@ -1,5 +1,5 @@
 import { asArray, normalizeTaskArrays } from './lib/taskView.js';
-import type { IdeaReview, AiReadiness, ConflictFile, Countdown, Folder, InboxItem, Insight, List, Proposal, Settings, SmartFilter, Task, TrashItem } from './types.js';
+import type { Briefing, IdeaReview, AiReadiness, ConflictFile, Countdown, Folder, InboxItem, Insight, List, Proposal, Settings, SmartFilter, Task, TrashItem } from './types.js';
 // 推送体/回执体从服务端那份 import type，web 侧不抄第二份——`server/src/push.ts`
 // 是零 import 的平台无关文件，正是为两边共用同一份类型放在那里的（那个文件顶部
 // 有理由）。**从这里出发是两层**（`web/src/api.ts` → 仓库根），`lib/dataSource.ts`
@@ -294,6 +294,7 @@ export const api = {
   // 让 AI 把已有任务回顾一遍。跟 expand 共用服务端那把单飞锁，所以同样可能 409
   // （「上一次拆解还在跑」），同样由 guard() 把错误弹出来。
   // `listId` 给了就只回顾那一份清单（服务端认不出来会 400，不会悄悄扫全部）。
+  briefings: () => route(() => req<Briefing[]>('/api/briefings'), async () => []),
   ideaReview: () => route(() => req<IdeaReview[]>('/api/idea-review'), async () => []),
   startIdeaReview: () => route(
     () => req<{ ok: true }>('/api/idea-review', { method: 'POST' }),
@@ -463,7 +464,14 @@ export interface WebhookStatus {
   message: string;
 }
 
+export interface BriefingNotice {
+  briefingId: string;
+  title: string;
+  body: string;
+}
+
 export interface SseHandlers {
+  onBriefing?: (notice: BriefingNotice) => void;
   onWebhookStatus?: (status: WebhookStatus) => void;
   // 收 DataFile | string 而不是只收 DataFile：事件里的 file 是 JSON.parse 出来的，
   // 运行时可以是任何字符串。把这个事实写进类型，逼调用方处理未知值，而不是
@@ -486,7 +494,7 @@ export interface SseHandlers {
  * `desktop/src/sse.ts` 的 `subscribeSse()`（自己 fetch + 解析 `text/event-stream`），
  * 同样断线重连、同样每次建连调 onOpen，事件名和载荷跟原生那一支逐字对齐。
  */
-export function subscribe({ onChange, onReminder, onReminderBatch, onAgentStatus, onOpen, onWebhookStatus }: SseHandlers): () => void {
+export function subscribe({ onChange, onReminder, onReminderBatch, onAgentStatus, onOpen, onWebhookStatus, onBriefing }: SseHandlers): () => void {
   const token = getDeviceToken();
   if (token) {
     const controller = new AbortController();
@@ -496,6 +504,7 @@ export function subscribe({ onChange, onReminder, onReminderBatch, onAgentStatus
         case 'data-changed': onChange((data as { file: string }).file); break;
         case 'reminder': onReminder(data as Task); break;
         case 'reminder-batch': onReminderBatch(data as ReminderBatch); break;
+        case 'daily-summary': if ((data as BriefingNotice)?.briefingId) onBriefing?.(data as BriefingNotice); break;
         case 'agent-status': onAgentStatus(data as AgentStatus); break;
       }
     }, {
@@ -511,6 +520,10 @@ export function subscribe({ onChange, onReminder, onReminderBatch, onAgentStatus
   es.addEventListener('data-changed', (e) => onChange(JSON.parse((e as MessageEvent<string>).data).file));
   es.addEventListener('reminder', (e) => onReminder(JSON.parse((e as MessageEvent<string>).data) as Task));
   es.addEventListener('reminder-batch', (e) => onReminderBatch(JSON.parse((e as MessageEvent<string>).data) as ReminderBatch));
+  es.addEventListener('daily-summary', (e) => {
+    const data = JSON.parse((e as MessageEvent<string>).data) as BriefingNotice;
+    if (data?.briefingId) onBriefing?.(data);
+  });
   es.addEventListener('agent-status', (e) => onAgentStatus(JSON.parse((e as MessageEvent<string>).data) as AgentStatus));
   return () => es.close();
 }

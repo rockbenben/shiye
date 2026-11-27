@@ -741,19 +741,24 @@ describe('AI 写不了的字段一律强制归零', () => {
     expect(tasks[0].attachments).toEqual([]);
   });
 
-  it('I-2：reminders 里每一条的 firedAt 无论 AI 写什么都强制归 null——stripForced 摘的是顶层键，摘不到嵌在数组里的字段，AI 写一个过去的 firedAt 能让提醒静默失效', () => {
-    writeInbox([inboxItem()]);
+  it('明确提醒保留时间，已提醒标记强制清空。没有原文依据的提醒按截止计算', () => {
+    const source = inboxItem({ text: '发报告，上午九点提醒我' });
+    writeInbox([source]);
+    const due = '2026-08-20T03:00:00.000Z';
+    const reminders = [{ at: '2026-08-20T01:00:00.000Z', firedAt: '2026-08-19T00:00:00.000Z' }];
     writeOutbox([{
-      inboxId: 'inbox-1', inboxVersion: fixtureVersion,
-      tasks: [rawTask({
-        id: 'r-1',
-        reminders: [{ at: '2026-08-20T01:00:00.000Z', firedAt: '2026-08-19T00:00:00.000Z' }],
-      })],
+      inboxId: source.id, inboxVersion: inboxVersion(source),
+      tasks: [
+        { ...rawTask({ id: 'explicit', due, reminders }), reminderQuote: '上午九点提醒我' },
+        rawTask({ id: 'no-evidence', due, reminders }),
+      ],
     }]);
 
     mergeOutbox(new Bus());
 
-    expect(readTasks()[0].reminders).toEqual([{ at: '2026-08-20T01:00:00.000Z', firedAt: null }]);
+    const tasks = Object.fromEntries(readTasks().map((task) => [task.id, task]));
+    expect(tasks.explicit.reminders).toEqual([{ at: reminders[0].at, firedAt: null }]);
+    expect(tasks['no-evidence'].reminders).toEqual([{ at: due, firedAt: null }]);
   });
 });
 

@@ -2,7 +2,6 @@ import { type ChildProcess } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { ideaReviewInput, ideaReviewPrompt, saveIdeaReview } from './ideaReview.js';
-import { markReminderEvidence } from './expandReminder.js';
 import { redoPreviewPrompt, saveRedoPreview } from './redoPreview.js';
 import type { InboxItem } from './model.js';
 import { basename, isAbsolute, join, resolve } from 'node:path';
@@ -542,10 +541,7 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
             }
             seen.add(id);
           }
-          if (entries.length) writeOutboxFile(entries.map((raw) => {
-            const entry = raw as { tasks: unknown[] };
-            return { ...entry, tasks: entry.tasks.map(markReminderEvidence) };
-          }));
+          if (entries.length) writeOutboxFile(entries);
           else if (bus?.lastStatus === statusAtStart) emit({ state: 'skipped', message: NOTHING.expand });
         } catch (e) {
           emit({ state: 'failed', message: (e as Error).message });

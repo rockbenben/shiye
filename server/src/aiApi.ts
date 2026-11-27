@@ -2,7 +2,6 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AgentKind } from './expand.js';
 import { inboxVersion } from './inboxVersion.js';
-import { markReminderEvidence } from './expandReminder.js';
 import type { InboxItem } from './model.js';
 import {
   agentCwd, nowIso, readInbox, readInsights, readLastOutboxError, readLists, readProposals, readTasks, writeOutboxFile,
@@ -379,7 +378,7 @@ export async function runViaApi(kind: Exclude<AgentKind, 'ideas' | 'redo'>, cfg:
     if (kind === 'expand') {
       const version = typeof entry.inboxId === 'string' ? versions.get(entry.inboxId) : undefined;
       if (!version || !Array.isArray(entry.tasks)) throw new Error('AI 拆解指向了本次未提交的收件箱条目');
-      return { ...entry, inboxVersion: version, tasks: entry.tasks.map(markReminderEvidence) };
+      return { ...entry, inboxVersion: version };
     }
     if (kind === 'breakdown') {
       const valid = scope && 'taskId' in scope && Object.keys(entry).length === 1 && Array.isArray(entry.updates)

@@ -587,6 +587,12 @@ export function AiSettingsSection({
 
       <h3 className="ink-set-group">什么时候拆</h3>
       <SwitchItem
+        label="每周想法回顾"
+        help="有新增或编辑过的记录时，AI 每周回顾一次。结果在「回顾 → 想法回顾」。"
+        checked={draft.weeklyIdeaReview ?? false}
+        onChange={(weeklyIdeaReview) => setDraft({ ...draft, weeklyIdeaReview })}
+      />
+      <SwitchItem
         label="自动拆解"
         help="收件箱出现还没处理的条目，等一段时间没有新动静就自动拆一次；拆不动的条目不会无限重试，「重新拆解」或点「立即拆解」能让它重新排上。"
         checked={draft.autoExpand}

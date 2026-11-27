@@ -131,12 +131,12 @@ const inboxPanel = () => document.querySelector('.ink-view-panel-inbox') as HTML
 describe('离线写入之后界面立刻更新（不 mock api.js，真穿 route → localStore → 界面）', () => {
   it('随手记：Ctrl+Enter 存下之后，这条立刻出现在收件箱列表里——不用等重连、不用手动刷新', async () => {
     await renderOffline();
-    fireEvent.click(navButton(/收件箱/));
-    await waitFor(() => expect(within(inboxPanel()).getByText('没有待拆解的')).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: /^记录/ }));
+    await waitFor(() => expect(within(inboxPanel()).getByText('用「随手记」保存第一条记录')).toBeTruthy());
 
     // 随手记框在侧栏里，任何视图下都在（App.tsx 的 focusQuickCapture 用的是
     // 同一个选择器）。@testing-library/user-event 没装，用 fireEvent。
-    const box = document.querySelector('.ink-nav-composer textarea') as HTMLTextAreaElement;
+    const box = document.querySelector('.ink-composer textarea') as HTMLTextAreaElement;
     fireEvent.change(box, { target: { value: '买酱油' } });
     fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true });
 
@@ -146,7 +146,7 @@ describe('离线写入之后界面立刻更新（不 mock api.js，真穿 route 
   it('改收件箱里那条的文字（不经 guard 的写入点）：保存之后列表上就是新文字', async () => {
     await localInbox.write([inboxItem({ text: '买菜' })]);
     await renderOffline();
-    fireEvent.click(navButton(/收件箱/));
+    fireEvent.click(screen.getByRole('button', { name: /^记录/ }));
     await waitFor(() => expect(within(inboxPanel()).getByText('买菜')).toBeTruthy());
 
     fireEvent.click(within(inboxPanel()).getByRole('button', { name: /编辑/ }));
@@ -155,13 +155,13 @@ describe('离线写入之后界面立刻更新（不 mock api.js，真穿 route 
     fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true });
 
     expect(await within(inboxPanel()).findByText('买菜和酱油')).toBeTruthy();
-    expect(within(inboxPanel()).queryByText('买菜')).toBeNull();
+    expect(within(inboxPanel()).getByText('买菜')).toBeTruthy();
   });
 
   it('删掉收件箱里那条（经 guard 的写入点）：确认之后这一行从列表上消失', async () => {
     await localInbox.write([inboxItem({ text: '买菜' })]);
     await renderOffline();
-    fireEvent.click(navButton(/收件箱/));
+    fireEvent.click(screen.getByRole('button', { name: /^记录/ }));
     await waitFor(() => expect(within(inboxPanel()).getByText('买菜')).toBeTruthy());
 
     // btnIn 而不是 getByRole：antd 会往「恰好两个汉字、没有图标」的按钮里插
@@ -255,11 +255,11 @@ describe('脏集存坏了：屏幕上说得出来，不是只有控制台知道�
     store.set('local:dirtyInboxIds', '{这不是 JSON');
     const intervalSpy = vi.spyOn(window, 'setInterval');
     await renderOffline();
-    fireEvent.click(navButton(/收件箱/));
-    await waitFor(() => expect(within(inboxPanel()).getByText('没有待拆解的')).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: /^记录/ }));
+    await waitFor(() => expect(within(inboxPanel()).getByText('用「随手记」保存第一条记录')).toBeTruthy());
 
     // 真的走一次离线写入：addInbox → localApi → dirtyInbox.mark → readDirty 撞上坏数据。
-    const box = document.querySelector('.ink-nav-composer textarea') as HTMLTextAreaElement;
+    const box = document.querySelector('.ink-composer textarea') as HTMLTextAreaElement;
     fireEvent.change(box, { target: { value: '买酱油' } });
     fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true });
     expect(await within(inboxPanel()).findByText('买酱油')).toBeTruthy();
@@ -279,10 +279,10 @@ describe('脏集存坏了：屏幕上说得出来，不是只有控制台知道�
     // 没有这条的话，「弹了」可能只是因为这条 toast 每拍都弹，跟坏数据没关系。
     const intervalSpy = vi.spyOn(window, 'setInterval');
     await renderOffline();
-    fireEvent.click(navButton(/收件箱/));
-    await waitFor(() => expect(within(inboxPanel()).getByText('没有待拆解的')).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: /^记录/ }));
+    await waitFor(() => expect(within(inboxPanel()).getByText('用「随手记」保存第一条记录')).toBeTruthy());
 
-    const box = document.querySelector('.ink-nav-composer textarea') as HTMLTextAreaElement;
+    const box = document.querySelector('.ink-composer textarea') as HTMLTextAreaElement;
     fireEvent.change(box, { target: { value: '买酱油' } });
     fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true });
     expect(await within(inboxPanel()).findByText('买酱油')).toBeTruthy();
@@ -318,9 +318,9 @@ describe('从没配过服务地址的手机：打开就是主看板，随手记�
     expect(document.querySelector('.ink-server-onboarding')).toBeNull();
     await screen.findByRole('status', { name: '离线' });
 
-    fireEvent.click(navButton(/收件箱/));
-    await waitFor(() => expect(within(inboxPanel()).getByText('没有待拆解的')).toBeTruthy());
-    const box = document.querySelector('.ink-nav-composer textarea') as HTMLTextAreaElement;
+    fireEvent.click(screen.getByRole('button', { name: /^记录/ }));
+    await waitFor(() => expect(within(inboxPanel()).getByText('用「随手记」保存第一条记录')).toBeTruthy());
+    const box = document.querySelector('.ink-composer textarea') as HTMLTextAreaElement;
     fireEvent.change(box, { target: { value: '买酱油' } });
     fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true });
 
@@ -353,8 +353,8 @@ describe('分享进来的一条真的进得了收件箱（不 mock api.js，真�
     // 订阅是挂载时同步建的（`subscribeShare` 里没有 await），等一下只是为了
     // 让首屏那轮 reload 落定。
     await waitFor(() => expect(emitShared).not.toBeNull());
-    fireEvent.click(navButton(/收件箱/));
-    await waitFor(() => expect(within(inboxPanel()).getByText('没有待拆解的')).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: /^记录/ }));
+    await waitFor(() => expect(within(inboxPanel()).getByText('用「随手记」保存第一条记录')).toBeTruthy());
 
     // 原生那半原样塞进来的四个字段（Java 里零判断，见 ShareTargetPlugin.java）。
     act(() => {

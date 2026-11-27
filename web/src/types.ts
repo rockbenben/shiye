@@ -388,12 +388,33 @@ export interface TrashItem extends Task {
   deletedAt: string;
 }
 
+export interface IdeaObservation {
+  text: string;
+  recordIds: string[];
+}
+
+export interface IdeaReview {
+  createdAt: string;
+  observations: IdeaObservation[];
+}
+
+export interface RecordAction {
+  id: string;
+  title: string;
+  reason: string;
+  dismissed?: boolean;
+}
+
 export interface InboxItem {
   id: string;
   text: string;
   createdAt: string;
   processed: boolean;
   taskIds: string[];
+  originalText?: string;
+  analysisNotes?: string[];
+  analysisRevision?: string;
+  actions?: RecordAction[];
 }
 
 /**
@@ -436,6 +457,7 @@ export interface Settings {
   webhookUrl: string;
   toastEnabled: boolean;
   autoExpand: boolean;
+  weeklyIdeaReview?: boolean;
   autoExpandDelaySec: number;
   /** 番茄钟一轮的时长，分钟。规格原话「时长可配，默认 25 分钟」。校验（夹到
    *  一个合理范围，不是拒绝）在 settings.ts 的 clampFocusMinutes，跟

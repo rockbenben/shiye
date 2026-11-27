@@ -1,9 +1,17 @@
-import type { List, Task } from '../types.js';
+import type { InboxItem, List, Task } from '../types.js';
 
 /**
  * 全文匹配。范围刻意不含 `aiComment`——那是 AI 解释「我为什么这么拆」的旁注，
  * 搜「推断」应该搜出内容里带这两个字的任务，不是所有被 AI 推断过时间的任务。
  */
+export function searchRecords(records: InboxItem[], q: string): InboxItem[] {
+  const needle = q.trim().toLowerCase();
+  if (!needle) return [];
+  return records.filter(({ text, originalText }) =>
+    text.toLowerCase().includes(needle) || originalText?.toLowerCase().includes(needle))
+    .sort((a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0));
+}
+
 export function searchTasks(tasks: Task[], q: string): Task[] {
   const needle = q.trim().toLowerCase();
   // 空查询返回空数组，不是返回全部：「全部」是另一个去处，搜索框空着的时候

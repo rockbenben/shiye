@@ -108,9 +108,9 @@ export interface ViewDef {
 export interface ViewSpec extends Omit<ViewDef, 'render'> {}
 
 /** 导航的三段。顺序就是渲染顺序（也是数字键 `1`–`9` 数的那个顺序）。 */
-export type NavGroup = 'tasks' | 'views' | 'more';
+export type NavGroup = 'records' | 'tasks' | 'views' | 'more';
 
-export const NAV_GROUPS: NavGroup[] = ['tasks', 'views', 'more'];
+export const NAV_GROUPS: NavGroup[] = ['records', 'tasks', 'views', 'more'];
 
 /**
  * **哪几段画在最左那条竖图标栏上（`Rail.tsx`），哪一段画在清单侧栏里。**
@@ -128,7 +128,7 @@ export const NAV_GROUPS: NavGroup[] = ['tasks', 'views', 'more'];
  * 分的，是按「这是一批任务还是一个界面」分的，而日历和四象限在滴答那边明明
  * 白白就列在「功能模块」里。
  */
-export const RAIL_GROUPS: NavGroup[] = ['views', 'more'];
+export const RAIL_GROUPS: NavGroup[] = ['records', 'views', 'more'];
 
 /**
  * 竖栏上「任务」那一颗的 key。
@@ -167,21 +167,14 @@ export const SIDEBAR_GROUPS: NavGroup[] = NAV_GROUPS.filter((g) => !RAIL_GROUPS.
  *  它们是同一类东西（侧栏上的一段），不该长两个样；竖栏那两段的标题只用作
  *  可访问名和分隔（屏幕上不画字，一排记号本身就说清楚了）。 */
 export const NAV_GROUP_LABEL: Record<NavGroup, string> = {
-  tasks: '任务', views: '换种看法', more: '模块',
+  tasks: '任务', records: '记录', views: '换种看法', more: '模块',
 };
 
 export const VIEW_SPECS: ViewSpec[] = [
   {
-    key: 'search',
-    group: 'tasks',
-    label: '搜索结果',
-    // 不在导航里显示——它是打字之后才出现的去处。Sidebar 会跳过它，
-    // 见那边 SKIP_IN_NAV 的注释。
-  },
-  {
     key: 'inbox',
-    group: 'tasks',
-    label: '收件箱',
+    group: 'records',
+    label: '记录',
     // 在这次改动之前，InboxSidebar 常驻在左栏里，没有任何切换能卸载它。
     // 现在它自己也是一个可以切走的视图——`InboxRow.draft`（本地 useState）
     // 和 `editingIds`（哪些行的编辑器开着）都是纯组件状态，正是 keepMounted
@@ -193,6 +186,13 @@ export const VIEW_SPECS: ViewSpec[] = [
     // 数的是「还没拆的」，不是收件箱总条数——已经拆过的条目留在那儿是档案，
     // 把它们算进这个数字，导航上那个红点就永远消不掉。
     count: ({ inbox }) => inbox.filter((e) => !e.processed).length,
+  },
+  {
+    key: 'search',
+    group: 'tasks',
+    label: '搜索结果',
+    // 不在导航里显示——它是打字之后才出现的去处。Sidebar 会跳过它，
+    // 见那边 SKIP_IN_NAV 的注释。
   },
   {
     key: 'today',

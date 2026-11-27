@@ -663,6 +663,30 @@ describe('createAgentRunner：支持多款 CLI', () => {
     );
   });
 
+  it('记录拆解只从临时副本读取，服务核对结果后合并', () => {
+    writeSettings({ ...DEFAULT_SETTINGS, aiMode: 'cli' });
+    const original = { id: 'idea', text: '也许做个出差包', createdAt: new Date().toISOString(), processed: false, taskIds: [] };
+    writeInbox([original]);
+    const proc = fakeProc();
+    let cwd = '';
+    const bus = new Bus();
+    const runner = createAgentRunner(bus, (_command, _args, options) => { cwd = options.cwd; return proc; });
+    expect(runner.start()).toEqual({ ok: true });
+    expect(join(cwd, 'data')).not.toBe(dataDir());
+    writeFileSync(join(cwd, 'data', 'inbox', 'idea.json'), JSON.stringify({ ...original, text: 'AI 修改了副本' }));
+    writeFileSync(join(cwd, 'data', 'outbox-proposal.json'), JSON.stringify([{
+      inboxId: original.id, inboxVersion: inboxVersion(original), tasks: [],
+      actions: [{ title: '做个出差包', reason: '用户正在考虑' }],
+    }]));
+    proc.emitExit(0);
+    mergeOutbox(bus);
+    expect(readInbox()[0]).toMatchObject({
+      text: original.text, actions: [{ title: '做个出差包' }], processed: true,
+    });
+    expect(readTasks()).toHaveLength(0);
+    expect(existsSync(cwd)).toBe(false);
+  });
+
   it('设置设为 codex 时，spawn 传入 codex 命令与对应 exec 参数', () => {
     writeSettings({ ...DEFAULT_SETTINGS, aiMode: 'cli', aiCli: 'codex' });
     const proc = fakeProc();
@@ -672,7 +696,7 @@ describe('createAgentRunner：支持多款 CLI', () => {
     runner.start();
     expect(spawnFn).toHaveBeenCalledWith(
       'codex',
-      ['exec', '--dangerously-bypass-approvals-and-sandbox', expect.stringContaining('AGENTS.md')],
+      ['exec', '--skip-git-repo-check', '--dangerously-bypass-approvals-and-sandbox', expect.stringContaining('AGENTS.md')],
       expect.anything(),
     );
   });

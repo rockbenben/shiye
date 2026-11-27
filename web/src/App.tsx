@@ -12,6 +12,7 @@ import { CountdownView } from './components/CountdownView.js';
 import { GroupSortBar } from './components/GroupSortBar.js';
 import { InboxComposer } from './components/InboxComposer.js';
 import { InboxSidebar } from './components/InboxSidebar.js';
+import { IdeaReviewPanel } from './components/IdeaReviewPanel.js';
 import { ReviewView } from './components/ReviewView.js';
 import { ScheduledBanner } from './components/ScheduledBanner.js';
 import { SearchJumps } from './components/SearchJumps.js';
@@ -45,7 +46,7 @@ import { canBeHabit } from './lib/habit.js';
 import { allSections, doneSections } from './lib/simpleViews.js';
 import { kanbanCells, quadrantCells, priorityOfQuadrant } from './lib/cells.js';
 import { scopedSections } from './lib/scoped.js';
-import { searchLists, searchTags, searchTasks } from './lib/search.js';
+import { searchLists, searchRecords, searchTags, searchTasks } from './lib/search.js';
 import { applyFilter, emptyFilter, isFilterEmpty, normalizeFilter } from './lib/smartFilter.js';
 import { cursorOf, moveSelection, selectAllIn, type SelState } from './lib/selection.js';
 import { allTags, asArray, countStale, isInTodayView, isSettled, isTaskOverdue, longestOverdueHint, sortByUrgency, CONTEXT_LABEL, STATUS_LABEL } from './lib/taskView.js';
@@ -274,6 +275,8 @@ const BANNER_CLOSE = (
 export function App() {
   const { message, modal } = AntApp.useApp();
   const [inbox, setInbox] = useState<InboxItem[]>([]);
+  const [recordRequest, setRecordRequest] = useState<{ id?: string; query?: string }>();
+  const [reviewTab, setReviewTab] = useState<'tasks' | 'ideas'>('tasks');
   const [inboxLoaded, setInboxLoaded] = useState(false);
   const [tasks, setTasks] = useState<Task[]>([]);
   // **`tasks` 的初值 `[]` 的含义是「还不知道」，不是「一条都没有」**——而下面
@@ -1119,26 +1122,9 @@ export function App() {
   // 提成函数（不是内联在 case 'new' 里）：命令面板的「随手记」命令要跑
   // 一模一样的动作，见 brief「一条『新任务』（跑跟 N 同一个动作）」——
   // 两处各写一遍选择器的话，以后 class 名一改，容易只改掉一处。
-  /**
-   * 光标送进随手记那个框。
-   *
-   * **框不在屏幕上时先切回「今天」。** 习惯/专注统计/纪念日/回顾这几个模块整
-   * 条清单侧栏都不渲染（`hideSidebar`），而随手记就长在那一栏底下——不管这
-   * 一档的话，站在「习惯」上按 `N` 是一个按了完全没反应的键，而「随手记的成本
-   * 不能变高」是这个产品的硬约束。切过去之后那一栏就在了，同一帧还聚不了焦
-   * （React 下一帧才挂出来），所以放进 `requestAnimationFrame`。
-   *
-   * **选择器认的是这个框自己（`.ink-composer`，`InboxComposer` 的根），不是
-   * 装它的那个位置。** 原来写的是 `.ink-nav-composer textarea`——那是**侧栏
-   * 里**的容器；窄屏下随手记钉在屏幕底部（`.ink-narrow-composer`，见下面
-   * 那段），那个选择器当场找不到东西，`N` 和命令面板里的「随手记」在手机上
-   * 变成两个按了没反应的入口。认组件自己的根，摆在哪儿都找得到。
-   */
+  // 同一快捷键在所有模块聚焦当前的随手记。
   const focusQuickCapture = () => {
-    const box = () => document.querySelector<HTMLTextAreaElement>('.ink-composer textarea');
-    if (box()) { box()!.focus(); return; }
-    navigate(lastTaskViewRef.current);
-    requestAnimationFrame(() => box()?.focus());
+    document.querySelector<HTMLTextAreaElement>('.ink-composer textarea')?.focus();
   };
 
   /**
@@ -2128,6 +2114,11 @@ export function App() {
 
   // 搜索结果集。放在 buildRegistry 之前——search 视图的 render 闭包要用它。
   const hits = searchTasks(tasks, query);
+  const recordHits = useMemo(() => searching ? searchRecords(inbox, query) : [], [inbox, query, searching]);
+  const openRecord = (id: string) => {
+    setRecordRequest({ id });
+    navigate('inbox');
+  };
 
   // 标签全集，命令面板和筛选栏共用同一份——见 allTags 定义处的注释「两处
   // 标签全集的口径必须一致」，这里加了筛选栏之后是第三处引用，同样不重写。
@@ -2483,6 +2474,13 @@ export function App() {
     inbox: () => (
       <InboxSidebar
         items={inbox}
+        active={view === 'inbox'}
+        openRequest={recordRequest}
+        offline={offline}
+        onResolveAction={async (id, actionId, accept) => {
+          const next = await api.resolveRecordAction(id, actionId, accept);
+          setInbox((entries) => entries.map((entry) => entry.id === next.id ? next : entry));
+        }}
         now={now}
         // 「有活儿」不等于「能干活」：配置没配、连不上服务时那颗「立即拆解」也
         // 灰着，并把原因摆在按钮下面。判据三颗 AI 按钮共用一份（lib/aiReady.ts）。
@@ -2900,7 +2898,15 @@ export function App() {
       />
     ),
     review: () => (
-      <ReviewView
+      <>
+        <div className="ink-review-tabs" role="group" aria-label="回顾类型">
+          <Button aria-pressed={reviewTab === 'tasks'} onClick={() => setReviewTab('tasks')}>任务回顾</Button>
+          <Button aria-pressed={reviewTab === 'ideas'} onClick={() => setReviewTab('ideas')}>想法回顾</Button>
+        </div>
+        {reviewTab === 'ideas' ? <IdeaReviewPanel records={inbox} openRecord={openRecord}
+          lastResult={agentResult?.kind === 'ideas' ? agentResult : undefined}
+          weekly={settings?.weeklyIdeaReview ?? false} blocked={aiBlocked}
+          busy={agent?.state === 'running'} offline={offline} /> : <ReviewView
         insights={insights}
         tasks={tasks}
         // 「这一周该过一遍的」第一行数没处理的收件箱条目，见 lib/weeklyReview.ts。
@@ -2933,7 +2939,8 @@ export function App() {
         onBoard={() => guard(() => api.board())}
         reviewing={agent?.state === 'running'}
         aiBlocked={aiBlocked}
-      />
+      />}
+      </>
     ),
     // 专注统计（仿滴答清单）。**不套 withFilterBar**：这一块回答的是「我的
     // 时间花在哪儿了」，是一份对全部历史的统计——按当前筛选收窄之后那些数字
@@ -3402,14 +3409,13 @@ export function App() {
   // 被卸载重建，而草稿不能跟着没。用 ref 而不是 state 是怕每敲一个字重渲染整块
   // 看板——这里只需要一个跨挂载存活的可变对象。
   const captureDraftRef = useRef('');
-  // 「先手动记」先导航再聚焦：不能在一帧之后猜框挂出来了没有，用 state 驱动
-  // 下面那个 effect，等视图/框真的就绪再聚焦。
+  // 「先手动记」导航到记录后，再聚焦该页的随手记。
   const [focusCapturePending, setFocusCapturePending] = useState(false);
   const dockRef = useRef<HTMLDivElement | null>(null);
   // 常驻栏的实际高度随字号、是否写着多行变化；spacer 和批量条都读这个变量，
   // 不能一个按 72、一个按实测——那会在 200% 字号或输入框长高时重新叠在一起。
   useEffect(() => {
-    if (!isNarrow || !inTaskModule) return undefined;
+    if (!isNarrow) return undefined;
     const el = dockRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return undefined;
     const apply = () => {
@@ -3423,7 +3429,7 @@ export function App() {
       ro.disconnect();
       document.documentElement.style.removeProperty('--ink-dock-height');
     };
-  }, [isNarrow, inTaskModule]);
+  }, [isNarrow]);
   // `view` 在依赖里：从「习惯」这类没有随手记的模块点「先手动记」时，第一次
   // effect 跑完框还没挂出来，切到收件箱之后这一次才会真的找到它。
   useEffect(() => {
@@ -3438,7 +3444,7 @@ export function App() {
   // 的字清空。（这句原来写在下面那个 prop 上，提成变量之后跟着搬过来。）
   const composer = (
     <InboxComposer
-      compact={isNarrow}
+      compact={isNarrow || !inTaskModule}
       draftRef={captureDraftRef}
       onSubmit={async (text) => { await api.addInbox(text); }}
     />
@@ -4440,7 +4446,8 @@ export function App() {
                   那段），没有「相对某一列定位」这回事；粘性那条「最后一个孩子区间
                   为零」的限制也不适用。下面那个 spacer 补上常驻栏占掉的底部空间，
                   最后一张卡才不会被它压住。 */}
-              {inTaskModule && isNarrow && (
+              {!inTaskModule && !isNarrow && <div className="ink-record-desktop-composer">{composer}</div>}
+              {isNarrow && (
                 <>
                   <div className="ink-narrow-composer-spacer" aria-hidden />
                   <div className="ink-narrow-composer" ref={dockRef}>{composer}</div>
@@ -4500,6 +4507,12 @@ export function App() {
                   autoEdit={detail!.edit}
                   onEditingChange={() => {}}
                   onClose={() => setDetail(null)}
+                  onOpenRecord={inbox.some((record) => record.taskIds.includes(detailTask.id))
+                    ? () => {
+                      const source = inbox.find((record) => record.taskIds.includes(detailTask.id));
+                      if (source) { setDetail(null); openRecord(source.id); }
+                    }
+                    : undefined}
                 />
               </Col>
             )}
@@ -4523,6 +4536,9 @@ export function App() {
         // 已经按 query 筛过的那一批，跟「搜索」那个去处用的是同一份
         // `searchTasks`（上面的 `hits`），不在弹层里另算一遍。
         hits={hits}
+        recordHits={recordHits}
+        onOpenRecord={openRecord}
+        onSeeRecords={() => { setRecordRequest({ query }); navigate('inbox'); }}
         // 分空态的档用：一条任务都没有时，「没有匹配的任务」是句误导。
         hasAnyTask={tasks.length > 0}
         now={now}

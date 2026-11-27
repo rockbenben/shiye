@@ -2,5 +2,8 @@ import { createHash } from 'node:crypto';
 import type { InboxItem } from './model.js';
 
 export function inboxVersion(item: InboxItem): string {
-  return createHash('sha256').update(JSON.stringify([item.createdAt, item.text])).digest('hex');
+  const fields = item.analysisRevision
+    ? [item.createdAt, item.text, item.analysisRevision, item.analysisNotes ?? []]
+    : [item.createdAt, item.text];
+  return createHash('sha256').update(JSON.stringify(fields)).digest('hex');
 }

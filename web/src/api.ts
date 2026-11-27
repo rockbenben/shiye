@@ -1,5 +1,5 @@
 import { asArray, normalizeTaskArrays } from './lib/taskView.js';
-import type { AiReadiness, ConflictFile, Countdown, Folder, InboxItem, Insight, List, Proposal, Settings, SmartFilter, Task, TrashItem } from './types.js';
+import type { IdeaReview, AiReadiness, ConflictFile, Countdown, Folder, InboxItem, Insight, List, Proposal, Settings, SmartFilter, Task, TrashItem } from './types.js';
 // 推送体/回执体从服务端那份 import type，web 侧不抄第二份——`server/src/push.ts`
 // 是零 import 的平台无关文件，正是为两边共用同一份类型放在那里的（那个文件顶部
 // 有理由）。**从这里出发是两层**（`web/src/api.ts` → 仓库根），`lib/dataSource.ts`
@@ -70,6 +70,10 @@ export const api = {
   analyzeWorklog: (period: WorklogPeriod, date: string) => route(
     () => req<WorklogReport>('/api/worklog', { method: 'POST', body: body({ period, date }) }),
     offlineUnsupported('分析工作记录'),
+  ),
+  resolveRecordAction: (id: string, actionId: string, accept: boolean) => route(
+    () => req<InboxItem>(`/api/inbox/${id}/actions/${actionId}`, { method: 'POST', body: body({ accept }) }),
+    offlineUnsupported('处理行动建议'),
   ),
   inbox: () => route(() => req<InboxItem[]>('/api/inbox'), () => localApi.inbox(), backfillInbox),
   addInbox: (text: string) => route(
@@ -296,6 +300,11 @@ export const api = {
   // 让 AI 把已有任务回顾一遍。跟 expand 共用服务端那把单飞锁，所以同样可能 409
   // （「上一次拆解还在跑」），同样由 guard() 把错误弹出来。
   // `listId` 给了就只回顾那一份清单（服务端认不出来会 400，不会悄悄扫全部）。
+  ideaReview: () => route(() => req<IdeaReview[]>('/api/idea-review'), async () => []),
+  startIdeaReview: () => route(
+    () => req<{ ok: true }>('/api/idea-review', { method: 'POST' }),
+    offlineUnsupported('想法回顾'),
+  ),
   review: (listId?: string) => route(
     () => req<{ ok: true }>('/api/review', { method: 'POST', ...(listId ? { body: body({ listId }) } : {}) }),
     offlineUnsupported('回顾现有任务'),
@@ -428,7 +437,7 @@ export interface AgentStatus {
   at?: string;
   /** 这条状态是拆解/回顾/总览/拆细哪一件跑出来的；scheduled/idle 和启动时补合并
    *  的历史状态不带，缺省按拆解的通用文案回退。跟 server/src/expand.ts 对齐。 */
-  kind?: 'expand' | 'review' | 'board' | 'breakdown';
+  kind?: 'expand' | 'review' | 'board' | 'breakdown' | 'ideas';
 }
 
 /** 服务端 data-changed 事件里的 file。跟 server/src/events.ts 的 WATCHED 对齐。 */

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { Modal } from 'antd';
-import type { List, Task } from '../types.js';
+import type { InboxItem, List, Task } from '../types.js';
 import { dueChip } from '../lib/dueChip.js';
 import { listLabel } from '../lib/listIcon.js';
 import { STATUS_LABEL } from '../lib/taskView.js';
@@ -13,6 +13,9 @@ interface Props {
   onQuery: (q: string) => void;
   /** 已经按 `query` 筛过的那一批，调用方算（`searchTasks`），这里只管画。 */
   hits: Task[];
+  recordHits?: InboxItem[];
+  onOpenRecord?: (id: string) => void;
+  onSeeRecords?: () => void;
   /**
    * 这个实例里到底有没有任务。**只用来分空态的档**，不参与筛选。
    *
@@ -46,7 +49,7 @@ const MAX = 8;
  * 的毛病：侧栏只有任务模块才渲染，站在习惯/日历上按 `/` 是一个完全没反应的键
  * （曾经靠「先切回任务模块再聚焦」打补丁，那是在给一个放错位置的东西加绷带）。
  */
-export function SearchModal({ open, onClose, query, onQuery, hits, hasAnyTask, now, lists, onOpen, onSeeAll }: Props) {
+export function SearchModal({ open, onClose, query, onQuery, hits, recordHits = [], onOpenRecord, onSeeRecords, hasAnyTask, now, lists, onOpen, onSeeAll }: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
 
   // 打开就把光标放进去——这个弹层唯一的用途就是打字。`open` 从假变真那一刻
@@ -81,27 +84,44 @@ export function SearchModal({ open, onClose, query, onQuery, hits, hasAnyTask, n
           ref={inputRef}
           className="ink-searchmodal-input"
           type="search"
-          aria-label="搜索任务"
+          aria-label={onOpenRecord ? "搜索任务与记录" : "搜索任务"}
           // 原来写的是「搜索任务、标签」——那句话在这个框上面 12 像素的地方已经
           // 说过一遍完整范围了（「标题、备注、标签、子任务都在找的范围里」），
           // 而这里挑两个字段说，读起来像在收窄：**「任务、标签」是「找哪些字段」
           // 的半句话，而半句话会被当成全部**。占位符只管说这是干什么的。
-          placeholder="搜索任务"
+          placeholder={onOpenRecord ? "搜索任务与记录" : "搜索任务"}
           value={query}
           onChange={(e) => onQuery(e.target.value)}
           onKeyDown={(e) => {
             // 回车 = 「看全部结果」。一条都没打就回车什么也不做——跳去一个空
             // 搜索结果页是白跑一趟。
-            if (e.key === 'Enter' && query.trim()) { onSeeAll(); onClose(); }
+            if (e.key === 'Enter' && query.trim()) { if (recordHits.length && !hits.length) onSeeRecords?.(); else onSeeAll(); onClose(); }
           }}
         />
       </div>
 
+      {recordHits.length > 0 && (
+        <>
+          <ul className="ink-searchmodal-list" aria-label="匹配的记录">
+            {recordHits.slice(0, MAX).map(({ id, text, originalText }) => (
+              <li key={id}>
+                <button type="button" className="ink-searchmodal-hit"
+                  onClick={() => { onOpenRecord?.(id); onClose(); }}>
+                  <span className="ink-searchmodal-title">{originalText ?? text}</span>
+                  <span className="ink-searchmodal-meta">记录</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+          {recordHits.length > MAX && <button type="button" className="ink-searchmodal-more"
+            onClick={() => { onSeeRecords?.(); onClose(); }}>查看全部匹配记录</button>}
+        </>
+      )}
       {query.trim() === '' ? (
         // 空态说一句人话，不摆一个空列表——空列表看着像「搜不到」，而这时候
         // 是「还没搜」。
-        <p className="ink-searchmodal-empty">打字就开始找。标题、备注、标签、子任务都在找的范围里。</p>
-      ) : hits.length === 0 ? (
+        <p className="ink-searchmodal-empty">{onOpenRecord ? '搜索任务和随手记的原文。' : '打字就开始找。标题、备注、标签、子任务都在找的范围里。'}</p>
+      ) : hits.length === 0 && recordHits.length > 0 ? null : hits.length === 0 ? (
         <p className="ink-searchmodal-empty">
           {hasAnyTask
             ? '没有匹配的任务。换个词试试。'

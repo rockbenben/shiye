@@ -684,12 +684,13 @@ describe('离线写打的记号带着基准：「改之前那份」，不是改�
 
   it('patchInbox：基准是改之前那份收件箱条目', async () => {
     setOnlineForTest(false);
-    await localInbox.write([inboxItem({ id: 'i1', text: '服务端原文', processed: true, taskIds: ['t9'] })]);
+    await localInbox.write([inboxItem({ id: 'i1', text: '服务端原文', processed: false, taskIds: ['t9'] })]);
     await localApi.patchInbox('i1', { text: '离线改过的文字' });
 
     const base = (await dirtyInbox.all()).i1;
     expect(base!.text).toBe('服务端原文');
-    expect(base!.processed).toBe(true);
+    expect(base!.processed).toBe(false);
+    expect((await localInbox.read())[0].originalText).toBe('服务端原文');
     expect(base!.taskIds).toEqual(['t9']);
   });
 

@@ -23,6 +23,7 @@ import { applyImport, checkKeysAndIds, checkShapes, readBackupSnapshot, type Imp
 import { listAllConflicts, listAllBroken } from './conflicts.js';
 import { toastRaw } from './reminder.js';
 import { createAutoExpand } from './autoExpand.js';
+import { readIdeaReviews } from './ideaReview.js';
 import { createAgentRunner, type Spawner } from './expand.js';
 import { maskKey, testAi, type Fetcher } from './aiApi.js';
 import { aiReadiness } from './aiStatus.js';
@@ -32,7 +33,7 @@ import { checkTaskPatch, isSettled, sanitizeProposalPatch } from './task.js';
 import { INK_AI, checkFolderPatch, checkListPatch } from './list.js';
 import { checkCountdownPatch } from './countdown.js';
 import {
-  appendExpandNote, applyReorder, applyTaskPatch as applyTaskPatchPure, checkParentLink, checkParentPatches, detachDeletedTasks, hasTwinInstance,
+  applyReorder, applyTaskPatch as applyTaskPatchPure, checkParentLink, checkParentPatches, detachDeletedTasks, hasTwinInstance,
   cascadeAll, maybeSpawnNextInstance, patchMany, restoreFromTrash,
   softDeleteTasks,
 } from './mutate.js';
@@ -360,6 +361,25 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
   if (access) app.use('/api/*', apiAccess(access));
   const agentRunner = createAgentRunner(bus, spawnFn, undefined, fetchFn);
   const autoExpand = createAutoExpand(bus, agentRunner);
+  if (bus) {
+    let nextIdeaReviewCheck = 0;
+    const tick = setInterval(() => {
+      try {
+        const now = Date.now();
+        if (now < nextIdeaReviewCheck || !readSettings().weeklyIdeaReview || agentRunner.isRunning()) return;
+        nextIdeaReviewCheck = now + 60 * 60 * 1000;
+        agentRunner.startIdeas(true);
+      } catch (e) {
+        console.warn('[ideaReview]', (e as Error).message);
+      }
+    }, 60_000);
+    tick.unref?.();
+  }
+  app.get('/api/idea-review', (c) => c.json(readIdeaReviews()));
+  app.post('/api/idea-review', (c) => {
+    const result = agentRunner.startIdeas();
+    return result.ok ? c.json(result, 202) : c.json(result, 409);
+  });
 
   // version：桌面本机探活（index.ts 的 alreadyOurs()、desktop/src/serverChild.ts
   // 的 isHealthy()）只看 ok，多出这个字段不影响它们——两处都只判断
@@ -447,8 +467,8 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
 
   app.post('/api/inbox', async (c) => {
     const body = (await jsonBody(c)) as { text?: unknown } | null;
-    const text = typeof body?.text === 'string' ? body.text.trim() : '';
-    if (!text) return c.json({ error: '文本不能为空' }, 400);
+    const text = typeof body?.text === 'string' ? body.text : '';
+    if (!text.trim()) return c.json({ error: '文本不能为空' }, 400);
     const item: InboxItem = { id: randomUUID(), text, createdAt: nowIso(), processed: false, taskIds: [] };
     writeInbox([...readInbox(), item]);
     return c.json(item, 201);
@@ -461,12 +481,11 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
     if ('taskIds' in body && !(Array.isArray(body.taskIds) && body.taskIds.every((x) => typeof x === 'string'))) {
       return c.json({ error: 'taskIds 要是字符串数组' }, 400);
     }
-    // 跟 POST /api/inbox 同一套判据：非空字符串，首尾去空白。这是信任边界——
-    // 网页不是唯一的客户端，判据只在这一处实现，不在前端另外挡一遍。
+    // 空白只用于判空。保存时保留用户输入的字符。
     let text: string | undefined;
     if ('text' in body) {
-      text = typeof body.text === 'string' ? body.text.trim() : '';
-      if (!text) return c.json({ error: '文本不能为空' }, 400);
+      text = typeof body.text === 'string' ? body.text : '';
+      if (!text.trim()) return c.json({ error: '文本不能为空' }, 400);
     }
     const all = readInbox();
     const i = all.findIndex((x) => x.id === c.req.param('id'));
@@ -483,7 +502,7 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
       ...all[i],
       ...('processed' in body ? { processed: body.processed as boolean } : {}),
       ...('taskIds' in body ? { taskIds: body.taskIds as string[] } : {}),
-      ...(text !== undefined ? { text } : {}),
+      ...(text !== undefined && text !== all[i].text ? { text, originalText: all[i].originalText ?? all[i].text } : {}),
     };
     writeInbox(all.map((x, k) => (k === i ? next : x)));
 
@@ -576,7 +595,7 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
    *
    *   1. 上一轮拆出来的任务**搬进垃圾箱**（不是抹掉——万一新一轮拆得更差，
    *      旧的还捞得回来；垃圾箱本来就是干这个的）
-   *   2. 他那句要求追加到原文后面（`appendExpandNote`，为什么不加字段见那边）
+   *   2. 把本轮要求存进 analysisNotes，保留原文
    *   3. 条目翻回未处理、`taskIds` 清空
    *   4. 立刻再拆一次
    *
@@ -605,7 +624,10 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
     // `refs.inbox` 已经把被删任务的 id 从各条目的 taskIds 里摘掉了，在它上面
     // 再改这一条——顺序反了的话 detach 的结果会被这次覆盖盖掉。
     const nextInbox = (refs.inbox ?? inbox).map((x) => (x.id === item.id
-      ? { ...x, processed: false, taskIds: [], ...(note ? { text: appendExpandNote(x.text, note) } : {}) }
+      ? {
+        ...x, processed: false, taskIds: [], analysisRevision: randomUUID(),
+        ...(note ? { analysisNotes: [...(x.analysisNotes ?? []), note] } : {}),
+      }
       : x));
 
     if (doomed.length > 0) {
@@ -624,6 +646,32 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
     const started = agentRunner.start().ok;
 
     return c.json({ item: nextInbox.find((x) => x.id === item.id), trashed: doomed.length, started });
+  });
+
+  app.post('/api/inbox/:id/actions/:actionId', async (c) => {
+    const body = await jsonBody(c) as { accept?: unknown } | null;
+    if (typeof body?.accept !== 'boolean') return c.json({ error: '请选择采纳或忽略' }, 400);
+    const inbox = readInbox();
+    const item = inbox.find((entry) => entry.id === c.req.param('id'));
+    const action = item?.actions?.find((entry) => entry.id === c.req.param('actionId'));
+    if (!item || !action) return c.json({ error: '找不到这条行动建议' }, 404);
+    if (action.dismissed) return c.json(item);
+
+    let taskIds = item.taskIds;
+    if (body.accept) {
+      const tasks = readTasks();
+      if (!tasks.some((task) => task.id === action.id)) {
+        const task = { ...newTask({ title: action.title }), id: action.id };
+        writeTasks([...tasks, task]);
+      }
+      taskIds = [...new Set([...taskIds, action.id])];
+    }
+    const next: InboxItem = {
+      ...item, taskIds,
+      actions: item.actions?.map((entry) => entry.id === action.id ? { ...entry, dismissed: true } : entry),
+    };
+    writeInbox(inbox.map((entry) => entry.id === item.id ? next : entry));
+    return c.json(next);
   });
 
   app.delete('/api/inbox/:id', (c) => {

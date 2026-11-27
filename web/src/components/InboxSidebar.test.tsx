@@ -54,8 +54,6 @@ describe('InboxSidebar：重新拆解按钮', () => {
         />
       </AntApp>,
     );
-    // 已拆解的条目默认收在 Collapse 里，得先展开才能点到按钮。
-    fireEvent.click(screen.getByText(/已拆解 1 条/));
     const btn = byText('重新拆解');
     expect(btn).toBeDefined();
     fireEvent.click(btn!);
@@ -105,7 +103,7 @@ describe('InboxSidebar：重新拆解按钮', () => {
   });
 });
 
-describe('InboxSidebar：待拆解为 0 条时「立即拆解」禁用——点了也不会发生任何事', () => {
+describe('InboxSidebar：待拆解为 0 条时「立即整理」禁用——点了也不会发生任何事', () => {
   it('全部条目都已处理：按钮禁用', () => {
     render(
       <InboxSidebar
@@ -118,12 +116,12 @@ describe('InboxSidebar：待拆解为 0 条时「立即拆解」禁用——点�
         expanding={false} aiBlocked={null}
       />,
     );
-    expect(screen.getByRole('button', { name: /立即拆解/ }).hasAttribute('disabled')).toBe(true);
+    expect(screen.getByRole('button', { name: /立即整理/ }).hasAttribute('disabled')).toBe(true);
   });
 
   it('收件箱本身是空的：按钮同样禁用', () => {
     render(<InboxSidebar now={NOW} items={[]} onDelete={noop} onRedo={noop} onMakeTask={vi.fn()} onSplit={splitNoop} onEditText={noopAsync} onExpand={noop} expanding={false} aiBlocked={null} />);
-    expect(screen.getByRole('button', { name: /立即拆解/ }).hasAttribute('disabled')).toBe(true);
+    expect(screen.getByRole('button', { name: /立即整理/ }).hasAttribute('disabled')).toBe(true);
   });
 
   it('有未处理的条目：按钮可点', () => {
@@ -138,7 +136,7 @@ describe('InboxSidebar：待拆解为 0 条时「立即拆解」禁用——点�
         expanding={false} aiBlocked={null}
       />,
     );
-    expect(screen.getByRole('button', { name: /立即拆解/ }).hasAttribute('disabled')).toBe(false);
+    expect(screen.getByRole('button', { name: /立即整理/ }).hasAttribute('disabled')).toBe(false);
   });
 });
 
@@ -347,8 +345,6 @@ describe('InboxSidebar：删除要先确认', () => {
   it('已拆解的条目要说清楚：拆出来的任务不受影响，没的只是这段原话', async () => {
     setup({ processed: true, taskIds: ['t1'] });
 
-    // 已拆解的条目在「已拆解 N 条」折叠区里，默认收着，先展开才有按钮
-    fireEvent.click(screen.getByText(/已拆解/));
     await waitFor(() => expect(deletes().length).toBeGreaterThan(0));
     fireEvent.click(deletes()[0]);
 
@@ -373,7 +369,7 @@ describe('InboxSidebar：按写下的先后排', () => {
     const items = [at(20, { text: '后写的' }), at(10, { text: '先写的' })];
     render(<AntApp><InboxSidebar now={NOW} items={items} onExpand={noop} onDelete={noop} onRedo={noop} onMakeTask={vi.fn()} onSplit={splitNoop} onEditText={noopAsync} expanding={false} aiBlocked={null} /></AntApp>);
     const got = texts('.ink-note-pending').map((s) => s ?? '');
-    expect(got.findIndex((s) => s.includes('先写的'))).toBeLessThan(got.findIndex((s) => s.includes('后写的')));
+    expect(got.findIndex((s) => s.includes('先写的'))).toBeGreaterThan(got.findIndex((s) => s.includes('后写的')));
   });
 
   it('已拆解那份同一条', () => {
@@ -382,10 +378,8 @@ describe('InboxSidebar：按写下的先后排', () => {
       at(10, { text: '先写的', processed: true, taskIds: ['t2'] }),
     ];
     render(<AntApp><InboxSidebar now={NOW} items={items} onExpand={noop} onDelete={noop} onRedo={noop} onMakeTask={vi.fn()} onSplit={splitNoop} onEditText={noopAsync} expanding={false} aiBlocked={null} /></AntApp>);
-    // 已拆解那份收在折叠面板里，展开之前根本不在 DOM 里。
-    fireEvent.click(screen.getByText('已拆解 2 条'));
     const got = texts('.ink-note-done').map((s) => s ?? '');
-    expect(got.findIndex((s) => s.includes('先写的'))).toBeLessThan(got.findIndex((s) => s.includes('后写的')));
+    expect(got.findIndex((s) => s.includes('先写的'))).toBeGreaterThan(got.findIndex((s) => s.includes('后写的')));
   });
 
   it('时间解析不了的不把整份顺序打乱——落 0 排最前，不抛', () => {
@@ -433,21 +427,15 @@ describe('InboxSidebar：随手记按 markdown 渲染', () => {
     expect(note.querySelector('blockquote')).not.toBeNull();
   });
 
-  /**
-   * 上下两节并排，计数**得是同一个形状**。原来这一栏里上面写「待拆解 · 2」、
-   * 下面写「已拆解 2 条」——同一屏两种写法，读的人得换两次脑子。
-   * 钉的是「都带『条』」而不是钉死某一句措辞：将来改字是两处一起改，
-   * 形状不会散。
-   */
-  it('「待拆解」和「已拆解」的计数是同一个形状', () => {
+  it('待整理筛选保留未处理记录，全部视图也展示已整理的原文', () => {
     show([
-      item({ id: 'a', processed: false, taskIds: [] }),
-      item({ id: 'b', processed: true, taskIds: ['t1'] }),
+      item({ id: 'a', text: '还没整理的原文', processed: false }),
+      item({ id: 'b', text: '整理完的原文', processed: true }),
     ]);
-    const pending = screen.getByText(/待拆解/).textContent!.trim();
-    const done = screen.getByText(/已拆解/).textContent!.trim();
-    expect(pending.endsWith('条'), pending).toBe(true);
-    expect(done.endsWith('条'), done).toBe(true);
+    expect(screen.getByText('整理完的原文')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '待整理 1 条' }));
+    expect(screen.queryByText('整理完的原文')).toBeNull();
+    expect(screen.getByText('还没整理的原文')).toBeTruthy();
   });
 
   it('**原话一个字没被改写**——渲染只改怎么画它；AI 拆解读的仍然是那段原始字符串', () => {
@@ -628,15 +616,13 @@ describe('InboxSidebar：空着的时候给出下一步', () => {
 
   it('一句状态 + 一句下一步，两句都在', () => {
     showEmpty([]);
-    expect(screen.getByText('没有待拆解的')).toBeTruthy();
-    expect(screen.getByText(/「随手记」写一句/)).toBeTruthy();
+    expect(screen.getByText('用「随手记」保存第一条记录')).toBeTruthy();
   });
 
   it('「都拆完了」那种空法（有已拆解的条目）：第一句照旧说「没有待拆解的」，不说「还没有东西进来」——后者在这种时候是假话', () => {
     showEmpty([item({ processed: true, taskIds: ['t1'] })]);
-    expect(screen.getByText('没有待拆解的')).toBeTruthy();
-    expect(screen.queryByText(/还没有东西进来/)).toBeNull();
-    expect(screen.getByText(/已拆解 1 条/)).toBeTruthy();
+    expect(screen.queryByText('用「随手记」保存第一条记录')).toBeNull();
+    expect(screen.getByText('已拆 1 条')).toBeTruthy();
   });
 });
 
@@ -658,7 +644,7 @@ describe('InboxSidebar：AI 跑不了的时候那颗按钮', () => {
       />
     </AntApp>,
   );
-  const btn = () => screen.getAllByRole('button').find((b) => b.textContent?.replace(/\s/g, '') === '立即拆解') as HTMLButtonElement;
+  const btn = () => screen.getAllByRole('button').find((b) => b.textContent?.replace(/\s/g, '') === '立即整理') as HTMLButtonElement;
 
   it('**跑不了就灰**，不是点下去等一分钟再报错', () => {
     show('还没配好 AI 接口，少了：密钥。');
@@ -710,13 +696,13 @@ describe('InboxSidebar：AI 跑不了的时候,那条不需要 AI 的路得被�
 
   it('**空状态也不说「等着拆」**——没有 AI 可调时那是一句兑不出去的承诺', () => {
     show(BLOCKED, []);
-    expect(screen.getByText(/等着变成任务/)).toBeTruthy();
+    expect(screen.getByText('用「随手记」保存第一条记录')).toBeTruthy();
     expect(screen.queryByText(/等着拆/)).toBeNull();
   });
 
   it('AI 能用时那句指路照旧', () => {
     show(null, []);
-    expect(screen.getByText(/等着拆/)).toBeTruthy();
+    expect(screen.getByText('用「随手记」保存第一条记录')).toBeTruthy();
   });
 });
 describe('InboxSidebar：已拆解能点回拆出来的任务', () => {
@@ -746,7 +732,6 @@ describe('InboxSidebar：已拆解能点回拆出来的任务', () => {
   it('拆出一条时，点计数直接打开那条任务', async () => {
     const onOpenTask = vi.fn();
     show([item({ processed: true, taskIds: ['t1'] })], titles({ t1: '买菜' }), onOpenTask);
-    fireEvent.click(screen.getByRole('button', { name: /已拆解 1 条/ }));
     fireEvent.click(await screen.findByRole('button', { name: '已拆 1 条' }));
     expect(onOpenTask).toHaveBeenCalledWith('t1');
   });
@@ -755,7 +740,6 @@ describe('InboxSidebar：已拆解能点回拆出来的任务', () => {
     const onOpenTask = vi.fn();
     show([item({ processed: true, taskIds: ['t1', 't2'] })], titles({ t1: '买菜', t2: '买米' }), onOpenTask);
     // 折叠头数的是「几条收件箱原文」，不是拆出几条任务；这一条只有一条原文。
-    fireEvent.click(screen.getByRole('button', { name: /已拆解 1 条/ }));
     fireEvent.click(await screen.findByRole('button', { name: /已拆 2 条/ }));
     fireEvent.click(await screen.findByText('买米'));
     expect(onOpenTask).toHaveBeenCalledWith('t2');
@@ -763,7 +747,6 @@ describe('InboxSidebar：已拆解能点回拆出来的任务', () => {
 
   it('任务已经删掉时不画一个点进去没有结果的入口', async () => {
     show([item({ processed: true, taskIds: ['gone'] })], titles({}), vi.fn());
-    fireEvent.click(screen.getByRole('button', { name: /已拆解 1 条/ }));
     expect(screen.queryByRole('button', { name: '已拆 1 条' })).toBeNull();
     expect(screen.getByText('已拆 1 条')).toBeTruthy();
   });

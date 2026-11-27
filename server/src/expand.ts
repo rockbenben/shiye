@@ -1,12 +1,15 @@
 import { type ChildProcess } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { basename } from 'node:path';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { ideaReviewInput, ideaReviewPrompt, saveIdeaReview } from './ideaReview.js';
+import { basename, isAbsolute, join, resolve } from 'node:path';
 import crossSpawn from 'cross-spawn';
 import type { Bus } from './events.js';
-import { agentCwd, agentDataDir, aiSeesSameData, dataDir, readInbox, readLastOutboxError, readSettings, readTasks, takeBoardReport } from './store.js';
+import { isSafeId } from './entityStore.js';
+import { agentCwd, agentDataDir, aiSeesSameData, dataDir, readInbox, readLastOutboxError, readLists, readSettings, readTasks, takeBoardReport, writeOutboxFile, OUTBOX_RE } from './store.js';
 import { registerCliOutbox, removeCliOutboxScope } from './cliScopedOutbox.js';
 import { inboxVersion } from './inboxVersion.js';
-import { configProblem, clockLine, runBoardViaApi, runViaApi, scopeLine, type AgentScope, type Fetcher, type ReviewScope } from './aiApi.js';
+import { chat, extractJson, configProblem, clockLine, runBoardViaApi, runViaApi, scopeLine, type AgentScope, type Fetcher, type ReviewScope } from './aiApi.js';
 import { activeAi } from './aiEndpoints.js';
 
 export type { AgentScope, ReviewScope };
@@ -55,7 +58,7 @@ export function emitAgentStatus(bus: Bus | undefined, status: AgentStatus): void
  * `breakdown`（「让 AI 拆细这条」）是四件里唯一**必须带范围**的——它的范围就是
  * 它要处理的全部内容，没有范围就无从谈起。别的三件不带范围时都是「全量」。
  */
-export type AgentKind = 'expand' | 'review' | 'board' | 'breakdown';
+export type AgentKind = 'expand' | 'review' | 'board' | 'breakdown' | 'ideas';
 
 /**
  * 服务端只指路，不抄规则。规则的正本在 `workflows/` 下那四份（`expand.md` /
@@ -78,7 +81,7 @@ export type AgentKind = 'expand' | 'review' | 'board' | 'breakdown';
  * （见 `aiApi.ts`），不写进这句：这句是四件事各自的固定开头，AGENTS.md 逐字抄的
  * 就是它，带上会变的部分就没法对账了。
  */
-export const PROMPT: Record<AgentKind, string> = {
+export const PROMPT: Record<Exclude<AgentKind, 'ideas'>, string> = {
   expand: '读 AGENTS.md 和 workflows/expand.md，处理收件箱里还没处理的条目。',
   review: '读 AGENTS.md 和 workflows/review.md，回顾一遍现有任务。',
   board: '读 AGENTS.md 和 workflows/board.md，汇总当前看板状态。',
@@ -88,13 +91,14 @@ export const PROMPT: Record<AgentKind, string> = {
 
 
 /** 报错和状态里怎么称呼这件事——这些字符串会原样出现在界面上，别把 'expand' 漏出去。 */
-const WORD: Record<AgentKind, string> = { expand: '拆解', review: '回顾', board: '总览', breakdown: '拆细' };
+const WORD: Record<AgentKind, string> = { expand: '拆解', review: '回顾', board: '总览', breakdown: '拆细', ideas: '想法回顾' };
 
 /** 跑完了却什么都没写出来时，各自该说的实话。见下面 'exit' 里那段长注释。 */
 const NOTHING: Record<AgentKind, string> = {
   expand: 'AI 跑完了，但没有写出任何拆解结果（收件箱里可能没有要拆的内容）',
   review: 'AI 跑完了，但没有提出任何建议（现有的任务里可能没什么值得说的）',
   board: 'AI 跑完了，但没有产出任何汇报',
+  ideas: 'AI 跑完了，未交付想法回顾',
   // 「没有建议」在这儿多半是好消息，不是坏消息——他点「拆细」是因为觉得这条
   // 太粗，而 AI 看完认为它已经够具体了。说成「失败」会让他以为白烧了一次额度。
   breakdown: 'AI 跑完了，但没有提出拆细建议（这条可能已经够具体了）',
@@ -103,7 +107,7 @@ const NOTHING: Record<AgentKind, string> = {
 const TEN_MINUTES = 10 * 60 * 1000;
 
 /** 测试用换掉真的 spawn（默认是 cross-spawn 那个）。签名对得上，用到的只有 'error' / 'exit' 两个事件和 kill()。 */
-export type Spawner = (command: string, args: string[], options: { cwd: string; stdio: 'inherit' }) => ChildProcess;
+export type Spawner = (command: string, args: string[], options: { cwd: string; stdio: 'inherit'; env?: NodeJS.ProcessEnv }) => ChildProcess;
 
 /** 解析自定义 CLI 参数模板，按空格分词（保留单双引号），并将 {prompt} 替换为实际提示词。未显式写 {prompt} 时追加提示词。 */
 export function parseCustomArgs(template: string, prompt: string): string[] {
@@ -246,6 +250,16 @@ export function resolveCliInvocation(settings: { aiCli?: string; aiCliPath?: str
  * 注意它的运行时依赖（path-key/shebang-command/shebang-regex/which/isexe）也得进
  * desktop/electron-builder.yml 的 extraResources，不然打包后 ERR_MODULE_NOT_FOUND。
  */
+function spawnStaged(spawn: Spawner, invocation: CliInvocation, cwd: string, cli?: string): ChildProcess {
+  const { args, command } = invocation;
+  const path = !isAbsolute(command) && /[\\/]/.test(command) ? resolve(agentCwd(), command) : command;
+  const stagedArgs = cli === 'codex' ? [args[0], '--skip-git-repo-check', ...args.slice(1)] : args;
+  return spawn(path, stagedArgs, {
+    cwd, stdio: 'inherit',
+    env: { ...process.env, AGENT_CWD: cwd, DATA_DIR: join(cwd, 'data'), DEVICE_CONFIG: join(cwd, 'device.json') },
+  });
+}
+
 export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Spawner, timeoutMs = TEN_MINUTES, fetchFn: Fetcher = fetch) {
   // 存着 kind 而不只是进程：单飞被拒时要说清「正在跑的是哪件事」——「上一次回顾
   // 还在跑」和「上一次拆解还在跑」，对着一颗刚点的按钮是两种完全不同的解释。
@@ -278,7 +292,7 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
    * 就是一个真的运行时循环依赖。让文件监听器去触发，跟 AI 自己写文件时走的是
    * 同一条路，一个分支都不多。
    */
-  function startApi(kind: AgentKind, scope?: AgentScope): { ok: true } | { ok: false; error: string } {
+  function startApi(kind: Exclude<AgentKind, 'ideas'>, scope?: AgentScope): { ok: true } | { ok: false; error: string } {
     const s = readSettings();
     // 当前选中那条记录解析成三样（地址、它的密钥、它的模型名）。没选中就是全空，
     // 下面 `configProblem` 会如实说「接口地址还没填」。
@@ -337,7 +351,7 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
   // `scope` 只有回顾和拆细用得上（拆解的对象是收件箱、总览是全局，两者都不属于
   // 任何清单/单条任务）。默认 undefined 就是老行为：扫全部任务。
   // 拆细那条路上 `scope` 是**必须**的——没有它就没有要拆的对象，路由保证一定带上。
-  function start(kind: AgentKind = 'expand', scope?: AgentScope): { ok: true } | { ok: false; error: string } {
+  function start(kind: Exclude<AgentKind, 'ideas'> = 'expand', scope?: AgentScope): { ok: true } | { ok: false; error: string } {
     if (child) {
       return { ok: false, error: `上一次${WORD[child.kind]}还在跑，等它跑完或者超时（最多 10 分钟）再试一次` };
     }
@@ -393,6 +407,12 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
       : '';
     const tail = `${clockLine()}${readLastOutboxError() ?? ''}${revisionLine}`;
     let scopedFile: string | undefined;
+    let staging: string | undefined;
+    const cleanStaging = () => {
+      if (!staging) return;
+      try { rmSync(staging, { recursive: true, force: true }); }
+      catch (e) { console.warn('[expand] 清理临时工作目录失败', (e as Error).message); }
+    };
     let invocation: CliInvocation;
     let proc: ChildProcess;
     const finishScopedDelivery = () => {
@@ -411,13 +431,31 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
       const delivery = scopedFile
         ? `\n本轮${kind === 'breakdown' ? '单条拆细' : '指定清单回顾'}的唯一交付路径是 data/${basename(scopedFile)}。按工作流先写该路径加 .tmp，再原子改名。请使用指定文件名，服务会按本轮启动时登记的任务范围校验结果。没有结果时可以不写。`
         : '';
-      const prompt = `${scope ? `${PROMPT[kind]}${scopeLine(scope)}` : PROMPT[kind]}${tail}${delivery}`;
+      let prompt = `${scope ? `${PROMPT[kind]}${scopeLine(scope)}` : PROMPT[kind]}${tail}${delivery}`;
+      if (kind === 'expand') {
+        staging = mkdtempSync(join(tmpdir(), 'shiye-expand-'));
+        mkdirSync(join(staging, 'workflows'));
+        mkdirSync(join(staging, 'data', 'inbox'), { recursive: true });
+        mkdirSync(join(staging, 'data', 'lists'));
+        copyFileSync(join(agentCwd(), 'AGENTS.md'), join(staging, 'AGENTS.md'));
+        copyFileSync(join(agentCwd(), 'workflows', 'expand.md'), join(staging, 'workflows', 'expand.md'));
+        for (const [table, rows] of [['inbox', versions], ['lists', readLists()]] as const) {
+          for (const row of rows) {
+            if (!isSafeId(row.id)) throw new Error('无法复制带有无效 ID 的记录或清单');
+            writeFileSync(join(staging, 'data', table, `${row.id}.json`), JSON.stringify(row));
+          }
+        }
+        prompt += '\n本轮在临时工作目录运行。只读取当前目录里的快照，原文和实际任务由服务管理。';
+      }
       invocation = resolveCliInvocation(s, prompt);
       // stdio: 'inherit'，不是默认的 'pipe'——子进程写满管道缓冲区会被阻塞，
       // 'inherit' 把子进程的输出直接接到这个服务自己的控制台（启动器窗口）上。
-      proc = spawnFn(invocation.command, invocation.args, { cwd: agentCwd(), stdio: 'inherit' });
+      proc = staging
+        ? spawnStaged(spawnFn, invocation, staging, s.aiCli)
+        : spawnFn(invocation.command, invocation.args, { cwd: agentCwd(), stdio: 'inherit' });
     } catch (e) {
       finishScopedDelivery();
+      cleanStaging();
       const message = `没能启动 AI：${(e as Error).message}——命令行工具路径对不对、登录着没有，都在设置「AI 拆解」那页`;
       emit({ state: 'failed', message });
       return { ok: false, error: message };
@@ -431,6 +469,7 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
       settled = true;
       child = null;
       proc.kill();
+      cleanStaging();
       emit({ state: 'failed', message: `${WORD[kind]}超过 10 分钟没结束，已经中止` });
       onSettled?.();
     }, timeoutMs);
@@ -440,6 +479,7 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
     // Node 的 child_process 文档明确这一点，上面 try/catch 只挡得住参数错误那一类。
     proc.on('error', (e: NodeJS.ErrnoException) => {
       finishScopedDelivery();
+      cleanStaging();
       if (settled) return;
       settled = true;
       clearTimeout(timer);
@@ -478,6 +518,30 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
         const report = takeBoardReport();
         if (report) emit({ state: 'ok', message: report });
         else emit({ state: 'skipped', message: NOTHING[kind] });
+      } else if (staging) {
+        try {
+          const dir = join(staging, 'data');
+          const snapshot = new Map(versions.map((item) => [item.id, inboxVersion(item)]));
+          const seen = new Set<string>();
+          const entries = readdirSync(dir, { withFileTypes: true })
+            .filter((file) => file.isFile() && OUTBOX_RE.test(file.name))
+            .sort((a, b) => a.name.localeCompare(b.name))
+            .flatMap(({ name }) => extractJson(readFileSync(join(dir, name), 'utf8')));
+          for (const raw of entries) {
+            const entry = raw as Record<string, unknown> | null;
+            const id = entry?.inboxId;
+            if (!entry || typeof id !== 'string' || seen.has(id) || !snapshot.has(id)
+              || entry?.inboxVersion !== snapshot.get(id) || !Array.isArray(entry.tasks)
+              || 'updates' in entry || 'insights' in entry) {
+              throw new Error('拆解结果重复或超出了本轮提交的记录范围');
+            }
+            seen.add(id);
+          }
+          if (entries.length) writeOutboxFile(entries);
+          else if (bus?.lastStatus === statusAtStart) emit({ state: 'skipped', message: NOTHING.expand });
+        } catch (e) {
+          emit({ state: 'failed', message: (e as Error).message });
+        }
       } else if (!deliveryPending && bus?.lastStatus === statusAtStart) {
         // 退出码 0 只代表「AI 进程正常退出」，不代表拆解真的合并成功了——写没写
         // outbox 文件、outbox 校验过没过，是 outbox.ts 的 mergeOutbox 自己另外
@@ -503,14 +567,90 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
       // 退出，上面这段逻辑因为「已经有别的状态说过话了」什么都不发，如果没有这个
       // 钩子，运行期间冒出来的新条目就再也没有任何东西触发重新排期，一直卡到
       // 下一次凑巧的收件箱变化。
+      cleanStaging();
       onSettled?.();
     });
 
     return { ok: true };
   }
 
+  function startIdeas(weekly = false): { ok: true } | { ok: false; error: string } {
+    if (child) return { ok: false, error: 'AI 正在运行，请稍后再试' };
+    const input = ideaReviewInput(weekly);
+    if (!input) return weekly ? { ok: true } : { ok: false, error: '没有新增或修改的记录' };
+
+    const kind = 'ideas';
+    activeKind = kind;
+    const settings = readSettings();
+    const cfg = activeAi(settings);
+    const bad = settings.aiMode === 'api' && configProblem(cfg);
+    if (bad) return { ok: false, error: `设置里的 AI ${bad}` };
+    const { changed, context, previous } = input;
+    const reviewData = { changed, context, previous };
+    const ac = new AbortController();
+    let temp: string | undefined;
+    let settled = false;
+    const finish = (result: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      child = null;
+      try { result(); }
+      catch (e) { emit({ state: 'failed', message: (e as Error).message }); }
+      finally {
+        // The directory was created for this run by mkdtempSync.
+        if (temp) {
+          try { rmSync(temp, { recursive: true, force: true }); }
+          catch (e) { console.warn('[ideaReview] 清理临时工作目录失败', (e as Error).message); }
+        }
+        onSettled?.();
+      }
+    };
+    const complete = (raw: string) => {
+      saveIdeaReview(input, extractJson(raw));
+      emit({ state: 'ok', message: '已保存到「回顾 → 想法回顾」' });
+    };
+    const timer = setTimeout(() => {
+      child?.stop();
+      finish(() => emit({ state: 'failed', message: '想法回顾超过 10 分钟，已经中止' }));
+    }, timeoutMs);
+    timer.unref?.();
+    emit({ state: 'running' });
+
+    if (settings.aiMode === 'api') {
+      child = { kind, stop: () => ac.abort() };
+      void chat(cfg, [
+        { role: 'system', content: ideaReviewPrompt },
+        { role: 'user', content: JSON.stringify(reviewData) },
+      ], fetchFn, ac.signal)
+        .then((raw) => finish(() => complete(raw)))
+        .catch((e: Error) => finish(() => { throw e; }));
+    } else {
+      try {
+        temp = mkdtempSync(join(tmpdir(), 'shiye-ideas-'));
+        writeFileSync(join(temp, 'records.json'), JSON.stringify(reviewData));
+        const invocation = resolveCliInvocation(settings,
+          `${ideaReviewPrompt} 读取当前目录的 records.json，把 JSON 数组写到当前目录的 review.json。`);
+        const proc = spawnStaged(spawnFn, invocation, temp, settings.aiCli);
+        child = { kind, stop: () => proc.kill() };
+        const report = join(temp, 'review.json');
+        proc.once('error', (e) => finish(() => { throw e; }));
+        proc.once('exit', (code) => finish(() => {
+          if (code !== 0) throw new Error(`AI 进程退出码 ${code}`);
+          if (!existsSync(report)) emit({ state: 'skipped', message: NOTHING.ideas });
+          else complete(readFileSync(report, 'utf8'));
+        }));
+      } catch (e) {
+        finish(() => { throw e; });
+        return { ok: false, error: (e as Error).message };
+      }
+    }
+    return { ok: true };
+  }
+
   return {
     start,
+    startIdeas,
     isRunning: () => child !== null,
     /** autoExpand.ts 用来在「这次运行彻底结束」（正常退出/非零退出/spawn 报错/
      * 超时被杀，四种情况都算）时重新评估要不要排下一次——见上面 'exit' 里的

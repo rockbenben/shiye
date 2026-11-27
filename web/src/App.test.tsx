@@ -361,7 +361,7 @@ const searchFor = async (q: string) => {
 
 const openSearch = async () => {
   fireEvent.keyDown(window, { key: '/' });
-  return screen.findByLabelText('搜索任务');
+  return screen.findByLabelText('搜索任务与记录');
 };
 
 const navButton = (name: RegExp) => {
@@ -2863,9 +2863,9 @@ describe('App：收件箱现在也是一个可切换的视图，切走不能把�
   it('切走再切回来，「收件箱」里正在编辑的草稿还在——以前它常驻在左栏，不会被顶层切换影响，现在它自己也是一个视图，得靠 keepMounted 补回同样的保护', async () => {
     currentInbox = [{ id: 'i1', text: '原话', createdAt: '2026-08-01T00:00:00.000Z', processed: false, taskIds: [] }];
     const { container } = render(<NoMotion><AntApp><App /></AntApp></NoMotion>);
-    await waitFor(() => expect(navButton(/收件箱/)).toBeDefined());
+    await waitFor(() => expect(navButton(/^记录/)).toBeDefined());
 
-    fireEvent.click(navButton(/收件箱/));
+    fireEvent.click(navButton(/^记录/));
     const panel = () => container.querySelector('.ink-view-panel-inbox') as HTMLElement;
     await waitFor(() => expect(within(panel()).getByText('原话')).toBeDefined());
 
@@ -2877,8 +2877,10 @@ describe('App：收件箱现在也是一个可切换的视图，切走不能把�
     const textarea = () => panel().querySelector('textarea') as HTMLTextAreaElement;
     fireEvent.change(textarea(), { target: { value: '改到一半还没存' } });
 
-    fireEvent.click(navButton(/今天/));
-    fireEvent.click(navButton(/收件箱/));
+    fireEvent.click(navButton(/^任务$/));
+    await screen.findByRole('heading', { level: 1, name: '今天' });
+    fireEvent.click(navButton(/^记录/));
+    await screen.findByRole('heading', { level: 1, name: '记录' });
 
     expect(textarea().value).toBe('改到一半还没存');
   });
@@ -2889,13 +2891,13 @@ describe('App：「新任务」在收件箱这类视图里也能点，得说清�
     currentTasks = [];
     currentInbox = [];
     render(<NoMotion><AntApp><App /></AntApp></NoMotion>);
-    await waitFor(() => expect(navButton(/收件箱/)).toBeDefined());
+    await waitFor(() => expect(navButton(/^记录/)).toBeDefined());
 
-    fireEvent.click(navButton(/收件箱/));
+    fireEvent.click(navButton(/^记录/));
     // 切去处现在经 hash 往返（写 hash → hashchange → setView），jsdom 里
     // hashchange 是排到 setTimeout(0) 才触发的——不等它落地，TaskComposer
     // 拿到的 view 还是切换前的那个，「已添加」提示会算错地方。
-    await screen.findByRole('heading', { level: 1, name: '收件箱' });
+    await screen.findByRole('heading', { level: 1, name: '记录' });
     await openTaskForm();
     fireEvent.change(screen.getByPlaceholderText('标题'), { target: { value: '临时任务' } });
     // 「添加」恰好两个汉字、没有图标，antd 会插一个空格（渲染成「添 加」）——
@@ -3024,8 +3026,8 @@ describe('收件箱「变成任务」：第一行当标题，剩下的进备注'
     });
     const conversionBefore = vi.mocked(api.inboxToTasks).mock.calls.length;
     render(<NoMotion><AntApp><App /></AntApp></NoMotion>);
-    await waitFor(() => expect(navButton(/收件箱/)).toBeDefined());
-    fireEvent.click(navButton(/收件箱/));
+    await waitFor(() => expect(navButton(/^记录/)).toBeDefined());
+    fireEvent.click(navButton(/^记录/));
     // `findByText` 不是 `findByRole`：理由和实测数字在这条用例上面那段注释里。
     await screen.findByText('变成任务');
 
@@ -3066,8 +3068,8 @@ describe('收件箱「变成任务」：第一行当标题，剩下的进备注'
     const conversionBefore = vi.mocked(api.inboxToTasks).mock.calls.length;
     const inboxPatchesBefore = vi.mocked(api.patchInbox).mock.calls.length;
     render(<NoMotion><AntApp><App /></AntApp></NoMotion>);
-    await waitFor(() => expect(navButton(/收件箱/)).toBeDefined());
-    fireEvent.click(navButton(/收件箱/));
+    await waitFor(() => expect(navButton(/^记录/)).toBeDefined());
+    fireEvent.click(navButton(/^记录/));
     await screen.findByText('变成任务');
 
     fireEvent.click(document.querySelector('.ant-dropdown-trigger') as HTMLElement);
@@ -3231,7 +3233,7 @@ describe('App：每个视图的 <section> 都留着可访问名（I3）', () => 
     // 反而测不出真正的问题。改成依次点过去，每次都只断言**当前可见**
     // 的那一个，这也更贴近真实场景：一个隐藏元素的可访问名对屏幕阅读器
     // 用户本来就没有意义，不值得单独测。
-    for (const [navName, label] of [[/今天/, '今天'], [/按来源/, '按来源'], [/收件箱/, '收件箱']] as const) {
+    for (const [navName, label] of [[/今天/, '今天'], [/按来源/, '按来源'], [/^记录/, '记录']] as const) {
       fireEvent.click(navButton(navName));
       // 切去处经 hash 往返，hashchange 在 jsdom 里排到 setTimeout(0) 才触发——
       // 不等它落地，region 的 hidden 祖先还没换，getByRole 会找错那个。
@@ -4210,10 +4212,6 @@ describe('App：全局快捷键——N / / / 1..9 / Esc（task-2-brief）', () =
 
     // 挑首尾两个数字键，不只挑中间的——挡住「顺序整体错位一格」这种
     // 只测中间某一位置测不出来的坏实现。
-    fireEvent.keyDown(window, { key: '1' });
-    await screen.findByRole('heading', { level: 1, name: '收件箱' });
-    expect(window.location.hash).toBe('#/inbox');
-
     // 第 9 个：**从屏幕上数**（2026-10-16 改的）。
     //
     // 原来这里写死「第 9 个是日历」。收窄默认真的生效之后（`FRESH_NAV_MODES`
@@ -4227,9 +4225,14 @@ describe('App：全局快捷键——N / / / 1..9 / Esc（task-2-brief）', () =
     // 而竖栏要 `.slice(1)` 掐掉第一颗——那是「任务」那个模块，对应一整段、
     // 不是某一条去处，命令面板里没有它，数字键也不数它（漏掉这一步就整体错一格）。
     const navLabels = [
+      ...Array.from(container.querySelectorAll('.ink-modrail-list .ink-modrail-btn')).slice(1, 2).map((el) => el.getAttribute('aria-label')!),
       ...Array.from(container.querySelectorAll('.ink-nav-views .ink-nav-label')).map((el) => el.textContent!),
-      ...Array.from(container.querySelectorAll('.ink-modrail-list .ink-modrail-btn')).slice(1).map((el) => el.getAttribute('aria-label')!),
+      ...Array.from(container.querySelectorAll('.ink-modrail-list .ink-modrail-btn')).slice(2).map((el) => el.getAttribute('aria-label')!),
     ];
+    fireEvent.keyDown(window, { key: '1' });
+    await screen.findByRole('heading', { level: 1, name: '记录' });
+    expect(window.location.hash).toBe('#/inbox');
+
     const nav9 = navLabels[8];
     expect(nav9, '导航上第 9 项没读到').toBeTruthy();
     fireEvent.keyDown(window, { key: '9' });
@@ -4252,11 +4255,12 @@ describe('App：全局快捷键——N / / / 1..9 / Esc（task-2-brief）', () =
     // （比如「收件箱」旁边的未拆解数），会拼进 textContent 变成「收件箱7」。
     // 竖栏那几颗只有记号、没有文字，名字在 aria-label 上。
     const labels = [
+      ...Array.from(container.querySelectorAll('.ink-modrail-list .ink-modrail-btn')).slice(1, 2).map((el) => el.getAttribute('aria-label')!),
       ...Array.from(container.querySelectorAll('.ink-nav-views .ink-nav-label')).map((el) => el.textContent),
       // **`.slice(1)` 掐掉第一颗**：竖栏上第一颗是「任务」那个模块
       // （lib/views.tsx 的 TASKS_MODULE_KEY）——它对应的是一整段、不是某一条
       // 去处，数字键不数它。
-      ...Array.from(container.querySelectorAll('.ink-modrail-list .ink-modrail-btn')).slice(1).map((el) => el.getAttribute('aria-label')),
+      ...Array.from(container.querySelectorAll('.ink-modrail-list .ink-modrail-btn')).slice(2).map((el) => el.getAttribute('aria-label')),
     ];
     expect(labels.length).toBeGreaterThanOrEqual(9);
 
@@ -4302,8 +4306,9 @@ describe('App：全局快捷键——N / / / 1..9 / Esc（task-2-brief）', () =
       // 跟上面那条完全同一份读法：顺序的唯一真相来源是 Sidebar 真正渲染出来的
       // 那份 DOM，不是又找一份 App.tsx 自己算出来的列表跟它比。
       const labels = [
-        ...Array.from(container.querySelectorAll('.ink-nav-views .ink-nav-label')).map((el) => el.textContent),
-        ...Array.from(container.querySelectorAll('.ink-modrail-list .ink-modrail-btn')).slice(1).map((el) => el.getAttribute('aria-label')),
+        ...Array.from(container.querySelectorAll('.ink-modrail-list .ink-modrail-btn')).slice(1, 2).map((el) => el.getAttribute('aria-label')!),
+      ...Array.from(container.querySelectorAll('.ink-nav-views .ink-nav-label')).map((el) => el.textContent),
+        ...Array.from(container.querySelectorAll('.ink-modrail-list .ink-modrail-btn')).slice(2).map((el) => el.getAttribute('aria-label')),
       ];
 
       // **先确认前提真的成立**：它确实从屏幕上消失了。没这一句的话，哪天
@@ -4364,6 +4369,20 @@ describe('App：全局快捷键——N / / / 1..9 / Esc（task-2-brief）', () =
     expect(composerTextarea.value).toBe('');
   });
 
+  it('从全局搜索能定位已整理的原文', async () => {
+    currentInbox = [{
+      id: 'travel-note', text: '后来补了备注', originalText: '出差经常忘带转接头',
+      createdAt: new Date().toISOString(), processed: true, taskIds: [],
+    }];
+    render(<NoMotion><AntApp><App /></AntApp></NoMotion>);
+    await waitFor(() => expect(navButton(/^记录/)).toBeDefined());
+    const search = await openSearch();
+    fireEvent.change(search, { target: { value: '转接头' } });
+    fireEvent.click(await screen.findByRole('button', { name: /出差经常忘带转接头/ }));
+    await screen.findByRole('heading', { level: 1, name: '记录' });
+    await waitFor(() => expect(document.activeElement?.id).toBe('record-travel-note'));
+  });
+
   it('按 / 聚焦到搜索框，而且搜索框里没有多出一个斜杠', async () => {
     render(<NoMotion><AntApp><App /></AntApp></NoMotion>);
     await waitFor(() => expect(navButton(/今天/)).toBeDefined());
@@ -4375,7 +4394,7 @@ describe('App：全局快捷键——N / / / 1..9 / Esc（task-2-brief）', () =
     const notCancelled = fireEvent.keyDown(window, { key: '/' });
     expect(notCancelled).toBe(false);
 
-    const searchInput = (await screen.findByLabelText('搜索任务')) as HTMLInputElement;
+    const searchInput = (await screen.findByLabelText('搜索任务与记录')) as HTMLInputElement;
     // SearchModal 通过 requestAnimationFrame 聚焦；DOM 出现不代表下一帧已执行。
     await waitFor(() => expect(document.activeElement).toBe(searchInput));
     expect(searchInput.value).toBe('');
@@ -4432,7 +4451,7 @@ describe('App：全局快捷键——N / / / 1..9 / Esc（task-2-brief）', () =
 
     fireEvent.compositionEnd(window);
     fireEvent.keyDown(window, { key: '1' });
-    await screen.findByRole('heading', { level: 1, name: '收件箱' });
+    await screen.findByRole('heading', { level: 1, name: '记录' });
     expect(window.location.hash).toBe('#/inbox');
   });
 
@@ -4443,7 +4462,7 @@ describe('App：全局快捷键——N / / / 1..9 / Esc（task-2-brief）', () =
 
     // 弹层的 Esc 由 antd 的 Modal 自己接（跟命令面板同一个处理）。
     fireEvent.keyDown(box, { key: 'Escape' });
-    await waitFor(() => expect(screen.queryByLabelText('搜索任务')).toBeNull());
+    await waitFor(() => expect(screen.queryByLabelText('搜索任务与记录')).toBeNull());
 
     // **人还在原来那个去处**：打了字没回车就等于没搜，不该把人挪走。原来那
     // 一版是「打字就自动切到搜索结果」，Esc 于是得负责把人送回去；现在切去处
@@ -4492,10 +4511,10 @@ describe('App：最左那条竖图标栏', () => {
     const inBar = within(modules()).getAllByRole('button').map((b) => b.getAttribute('aria-label'));
     // 「任务」排第一（它对应一整段，不是某一条去处），然后是两段：日历/看板/
     // 四象限 + 习惯/专注统计/纪念日/回顾。判据在 lib/views.tsx 的 RAIL_GROUPS。
-    expect(inBar).toEqual(['任务', '日历', '四象限', '习惯', '专注统计', '纪念日', '回顾']);
+    expect(inBar).toEqual(['任务', '记录', '日历', '四象限', '习惯', '专注统计', '纪念日', '回顾']);
 
     const sidebar = within(screen.getByRole('navigation', { name: '视图' }));
-    for (const label of ['日历', '四象限', '习惯', '专注统计', '纪念日', '回顾']) {
+    for (const label of ['记录', '日历', '四象限', '习惯', '专注统计', '纪念日', '回顾']) {
       expect(sidebar.queryByRole('button', { name: new RegExp(`^${label}`) }), label).toBeNull();
     }
   });
@@ -4562,12 +4581,8 @@ describe('App：最左那条竖图标栏', () => {
 
     fireEvent.keyDown(window, { key: 'n' });
 
-    await screen.findByRole('heading', { level: 1, name: '今天' });
-    await waitFor(() => {
-      const box = document.querySelector('.ink-nav-composer textarea');
-      expect(box).not.toBeNull();
-      expect(document.activeElement).toBe(box);
-    });
+    await screen.findByRole('heading', { level: 1, name: '习惯' });
+    expect(document.activeElement).toBe(document.querySelector('.ink-composer textarea'));
   });
 
   it('**在任何模块上按 `/` 都开得出搜索**——它现在是个弹层，不再是侧栏顶上那个框（那个框在模块视图里根本不渲染）', async () => {
@@ -4578,7 +4593,7 @@ describe('App：最左那条竖图标栏', () => {
 
     fireEvent.keyDown(window, { key: '/' });
 
-    const box = await screen.findByLabelText('搜索任务');
+    const box = await screen.findByLabelText('搜索任务与记录');
     await waitFor(() => expect(document.activeElement).toBe(box));
     // **人没有被挪走**：原来那一版为了让侧栏那个框出现，会先把人切回任务模块。
     expect(screen.getByRole('heading', { level: 1, name: '习惯' })).toBeTruthy();
@@ -4759,7 +4774,7 @@ describe('App：命令面板接进 App（task-4-brief）', () => {
     const listbox = screen.getByRole('listbox', { name: '命令列表' });
 
     expect(within(listbox).queryByText(/^清单「/)).toBeNull();
-    expect(within(listbox).getByText('收件箱')).toBeTruthy();
+    expect(within(listbox).getByText('记录')).toBeTruthy();
   });
 
   // final-review.md I3：命令表里唯一一条不是「切视图」的命令，也是
@@ -4810,11 +4825,12 @@ describe('App：命令面板接进 App（task-4-brief）', () => {
     // ——所以这一半读的是 aria-label，不是 textContent。原来它们是顶栏上带文字
     // 的按钮，读的是 `firstChild.textContent`。
     const labels = [
+      ...Array.from(container.querySelectorAll('.ink-modrail-list .ink-modrail-btn')).slice(1, 2).map((el) => el.getAttribute('aria-label')!),
       ...Array.from(container.querySelectorAll('.ink-nav-views .ink-nav-label')).map((el) => el.textContent),
       // **`.slice(1)` 掐掉第一颗**：竖栏上第一颗是「任务」那个模块
       // （lib/views.tsx 的 TASKS_MODULE_KEY），它对应的是一整段、不是某一条
       // 去处，命令面板里没有它，数字键也不数它。
-      ...Array.from(container.querySelectorAll('.ink-modrail-list .ink-modrail-btn')).slice(1).map((el) => el.getAttribute('aria-label')),
+      ...Array.from(container.querySelectorAll('.ink-modrail-list .ink-modrail-btn')).slice(2).map((el) => el.getAttribute('aria-label')),
     ];
 
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
@@ -7137,7 +7153,7 @@ describe('App：两处「不该说话就闭嘴」', () => {
     render(<NoMotion><AntApp><App /></AntApp></NoMotion>);
 
     fireEvent.click(await screen.findByRole('button', { name: /条待拆解/ }));
-    expect(await screen.findByRole('heading', { name: '收件箱', level: 1 })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: '记录', level: 1 })).toBeTruthy();
     expect(screen.queryByRole('button', { name: /条待拆解/ })).toBeNull();
   });
 
@@ -8235,7 +8251,7 @@ describe('App：随手记草稿跨模块', () => {
     const modules = () => screen.getByRole('navigation', { name: '模块' });
     fireEvent.click(within(modules()).getByRole('button', { name: '习惯' }));
     await screen.findByRole('heading', { level: 1, name: '习惯' });
-    expect(document.querySelector('.ink-composer textarea'), '习惯模块本来就没有随手记').toBeNull();
+    expect((document.querySelector('.ink-composer textarea') as HTMLTextAreaElement).value).toBe('写了一半');
 
     fireEvent.click(within(modules()).getByRole('button', { name: '任务' }));
     await screen.findByRole('heading', { level: 1, name: '今天' });
@@ -8263,7 +8279,7 @@ describe('App：先手动记', () => {
     await screen.findByRole('heading', { level: 1, name: '习惯' });
 
     fireEvent.click(await screen.findByRole('button', { name: '先手动记' }));
-    await screen.findByRole('heading', { level: 1, name: '收件箱' });
+    await screen.findByRole('heading', { level: 1, name: '记录' });
     await waitFor(() => {
       expect(document.activeElement).toBe(document.querySelector('.ink-composer textarea'));
     });

@@ -29,7 +29,7 @@ const serverSrc = readFileSync('server/src/model.ts', 'utf8');
 const webSrc = readFileSync('web/src/types.ts', 'utf8');
 
 const NAMES = [
-  'Status', 'Subtask', 'Task', 'InboxItem', 'Settings', 'Proposal',
+  'Status', 'Subtask', 'Task', 'InboxItem', 'RecordAction', 'IdeaObservation', 'IdeaReview', 'Settings', 'Proposal',
   'Reminder', 'FocusSession', 'Repeat', 'SmartFilter', 'List', 'Folder', 'Insight', 'TrashItem',
   'ConflictFile', 'Countdown', 'TaskContext', 'WeekStart', 'RepeatKind', 'AiCliKind', 'AiEndpoint',
 ];

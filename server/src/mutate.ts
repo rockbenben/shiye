@@ -732,22 +732,3 @@ export function applyReorder(tasks: Task[], ids: string[], now: string): { tasks
   });
   return { tasks: next, changedIds };
 }
-
-/**
- * 「这次拆得不对」时，把他补充的一句要求追加到收件箱条目的原文后面。
- *
- * ## 为什么是追加进 `text`，不是给 `InboxItem` 加一个 `notes` 字段
- *
- * 加字段的代价不止是 model.ts 那一行：`AGENTS.md` 里那份契约、web 那份类型
- * 副本、types.sync 那道守卫、outbox 的校验，全都要跟着动一遍。而追加进原文
- * 有两个字段给不了的好处：**AI 那边一个字都不用改**（它读的本来就是整段
- * `text`，规则里没有任何一处需要知道「这段里有几轮要求」），以及**人自己看得见
- * 他提过什么**——收件箱侧栏原样显示这段文字，一条一条列在原话下面。
- *
- * 轮次从 2 起：第一次拆解是第 1 轮，所以第一句补充要求属于第 2 轮。数的是
- * 文本里已有的「补充要求（第 N 轮）」有几处，不信任传进来的数字。
- */
-export function appendExpandNote(text: string, note: string): string {
-  const rounds = [...text.matchAll(/^补充要求（第 \d+ 轮）：/gm)].length;
-  return `${text}\n\n补充要求（第 ${rounds + 2} 轮）：${note}`;
-}

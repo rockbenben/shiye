@@ -440,7 +440,7 @@ describe('mergeOutbox：AI 判断都不是任务（C：produced-nothing 的另�
     expect(seen).toEqual([{
       state: 'skipped',
       message: 'AI 跑完了，但没有产出新任务（可能是内容都不算需要拆的任务，或者对应的任务已经存在）'
-        + '，另有 1 条被 AI 判成了「不是一件要做的事」（在「已拆解」里写着「没拆出任务」的那几条）',
+        + '，另有 1 条记录已整理',
     }]);
   });
 
@@ -465,7 +465,7 @@ describe('mergeOutbox：AI 判断都不是任务（C：produced-nothing 的另�
     expect(readTasks()).toHaveLength(1);
     const msg = seen.at(-1) as { state: string; message: string };
     expect(msg.message).toContain('新增 1 个任务');
-    expect(msg.message).toContain('另有 2 条被 AI 判成了「不是一件要做的事」');
+    expect(msg.message).toContain('另有 2 条记录已整理');
   });
 });
 

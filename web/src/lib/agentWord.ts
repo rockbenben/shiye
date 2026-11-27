@@ -44,6 +44,7 @@ const WORDS: Record<NonNullable<AgentStatus['kind']>, AgentWord> = {
   expand: { name: '拆解', running: '拆解中', none: '没有新增任务', ok: 'AI 拆解完成' },
   review: { name: '回顾', running: '回顾中', none: '没有新的建议', ok: 'AI 回顾完成' },
   board: { name: '总览', running: '汇总中', none: '没有产出汇报', ok: 'AI 总览' },
+  ideas: { name: '想法回顾', running: '正在回顾想法', none: '没有新的想法回顾', ok: '想法回顾已完成' },
   breakdown: { name: '拆细', running: '拆细中', none: '没有拆细建议', ok: 'AI 拆细完成' },
 };
 

@@ -271,6 +271,7 @@ interface FileResult {
    * 可选（默认当 0 算），跟 `insightCount` 同一个理由：校验失败的那些返回点
    * 没有「判成什么」，补一个 0 是假数。 */
   notTaskCount?: number;
+  actionCount?: number;
   failure?: string;
   /** `failure` 存在时，这个字段说明它是「校验没过」（false/未给出）还是
    * 「校验都过了、落盘或清理那一步出的意外」（true）——两种在 `mergeOutbox`
@@ -386,6 +387,7 @@ function mergeOneFile(file: string): FileResult {
   const newProposals: Proposal[] = [];
   const newInsights: Insight[] = [];
   const idsByInbox = new Map<string, string[]>();
+  const actionsByInbox = new Map<string, NonNullable<InboxItem['actions']>>();
   const skippedIds: string[] = [];
   const duplicateIds: string[] = [];
   const droppedProposals: string[] = [];
@@ -524,6 +526,25 @@ function mergeOneFile(file: string): FileResult {
         failure: `${base} 第 ${ei + 1} 项的收件箱原文已变化或已删除，请对当前原文重新拆解` };
     }
 
+    if (entry.actions !== undefined) {
+      if (!Array.isArray(entry.actions) || entry.actions.length > 20 || entry.actions.some((action) =>
+        !action || typeof action.title !== 'string' || !action.title.trim() || action.title.length > 300
+          || typeof action.reason !== 'string' || !action.reason.trim() || action.reason.length > 1000)) {
+        return { newTaskCount: 0, proposalCount: 0, skippedCount: 0, duplicateCount: 0, droppedCount: 0,
+          entryCount: 0, failure: `${base} 第 ${ei + 1} 项的行动建议无效` };
+      }
+      const previous = actionsByInbox.get(source.id) ?? source.actions ?? [];
+      const known = new Set(previous.map((action) => action.title));
+      const actions = [...previous];
+      for (const action of entry.actions) {
+        const title = action.title.trim();
+        if (known.has(title)) continue;
+        known.add(title);
+        actions.push({ id: randomUUID(), title, reason: action.reason.trim() });
+      }
+      actionsByInbox.set(source.id, actions);
+    }
+
     const ids: string[] = [];
     for (let ti = 0; ti < entry.tasks.length; ti++) {
       const raw = entry.tasks[ti];
@@ -572,7 +593,9 @@ function mergeOneFile(file: string): FileResult {
    * 跟「被跳过（已经处理过）」是两回事：那种在进这个循环之前就 `continue` 掉了，
    * 压根没进 `idsByInbox`，所以不会算进来。
    */
-  const notTaskCount = [...idsByInbox.values()].filter((ids) => ids.length === 0).length;
+  const actionCount = [...actionsByInbox].reduce((total, [id, actions]) =>
+    total + actions.length - (sources.get(id)?.actions?.length ?? 0), 0);
+  const notTaskCount = [...idsByInbox].filter(([id, ids]) => ids.length === 0 && !actionsByInbox.get(id)?.length).length;
 
   if (skippedIds.length > 0) {
     console.warn(`[outbox] ${base} 跳过已处理过的收件箱条目（避免重复入库）：${skippedIds.join(', ')}`);
@@ -637,14 +660,16 @@ function mergeOneFile(file: string): FileResult {
     if (idsByInbox.size > 0) {
       const nextInbox = inbox.map((x) => {
         const ids = idsByInbox.get(x.id);
-        return ids ? { ...x, processed: true, taskIds: [...x.taskIds, ...ids] } : x;
+        if (!ids) return x;
+        const actions = actionsByInbox.get(x.id);
+        return { ...x, processed: true, taskIds: [...x.taskIds, ...ids], ...(actions ? { actions } : {}) };
       });
       writeInbox(nextInbox);
     }
 
     const delErr = safeDelete(file, base);
     if (delErr) {
-      return { newTaskCount: newTasks.length, proposalCount: newProposals.length, insightCount: newInsights.length, skippedCount: skippedIds.length, duplicateCount: duplicateIds.length, droppedCount: droppedProposals.length, entryCount: entries.length, notTaskCount, failure: delErr, writeFailure: true };
+      return { newTaskCount: newTasks.length, proposalCount: newProposals.length, insightCount: newInsights.length, skippedCount: skippedIds.length, duplicateCount: duplicateIds.length, droppedCount: droppedProposals.length, entryCount: entries.length, notTaskCount, actionCount, failure: delErr, writeFailure: true };
     }
   } catch (e) {
     // 校验全部通过之后、落盘这一步才炸的（ENOSPC、.bak 被备份软件锁住之类，
@@ -681,7 +706,7 @@ function mergeOneFile(file: string): FileResult {
     };
   }
 
-  return { newTaskCount: newTasks.length, proposalCount: newProposals.length, insightCount: newInsights.length, skippedCount: skippedIds.length, duplicateCount: duplicateIds.length, droppedCount: droppedProposals.length, entryCount: entries.length, notTaskCount };
+  return { newTaskCount: newTasks.length, proposalCount: newProposals.length, insightCount: newInsights.length, skippedCount: skippedIds.length, duplicateCount: duplicateIds.length, droppedCount: droppedProposals.length, entryCount: entries.length, notTaskCount, actionCount };
 }
 
 /**
@@ -767,6 +792,7 @@ export function mergeOutbox(bus: Bus): void {
   let droppedCount = 0;
   let totalEntryCount = 0;
   let notTaskCount = 0;
+  let actionCount = 0;
   const validationFailures: string[] = [];
   const writeFailures: string[] = [];
 
@@ -780,6 +806,7 @@ export function mergeOutbox(bus: Bus): void {
     droppedCount += result.droppedCount;
     totalEntryCount += result.entryCount;
     notTaskCount += result.notTaskCount ?? 0;
+    actionCount += result.actionCount ?? 0;
     if (result.failure) {
       (result.writeFailure ? writeFailures : validationFailures).push(result.failure);
     }
@@ -801,15 +828,9 @@ export function mergeOutbox(bus: Bus): void {
   // 观察不挂在任何一个任务卡上，跟 proposalNote 同一个理由分开数：一个只含
   // insights 的文件不该被后面「没有产出新任务」那条分支盖过去，那句话是假话。
   const insightNote = insightCount > 0 ? `，记录了 ${insightCount} 条观察` : '';
-  // **AI 判「这不是任务」的那几条**（差清单第 12 条）。这类条目从「待拆解」消失、
-  // 掉进折叠的「已拆解」，行上写着「没拆出任务——AI 觉得它不是一件要做的事」。
-  // **横幅只报总数的话，用户不知道是哪几条被处理了**——3 条待拆、拆出 1 条，
-  // 那 2 条去了哪儿只有界面知道（得自己翻折叠面板找）。
-  //
-  // 这句话指得出地方（「已拆解」里那几条），因为第 1 条已经先落地了：那些条目的
-  // 动作区里有「变成任务」，指过去是给一条有出路的路，不是从死胡同引进另一个。
+  // 单纯整理过的记录也给个回执，原文可在「记录」找到。
   const notTaskNote = notTaskCount > 0
-    ? `，另有 ${notTaskCount} 条被 AI 判成了「不是一件要做的事」（在「已拆解」里写着「没拆出任务」的那几条）`
+    ? `，另有 ${notTaskCount} 条记录已整理`
     : '';
 
   if (validationFailures.length > 0 || writeFailures.length > 0) {
@@ -818,7 +839,7 @@ export function mergeOutbox(bus: Bus): void {
     // 数据可能已经部分改动——这种时候告诉人家「没通过校验」是骗人的，还会把
     // 人往错的方向指（去改一个根本没问题的字段）。
     const parts: string[] = [];
-    if (newTaskCount > 0 || proposalCount > 0 || insightCount > 0) parts.push(`新增 ${newTaskCount} 个任务${proposalNote}${insightNote}${duplicateNote}${droppedNote}${notTaskNote}`);
+    if (newTaskCount > 0 || proposalCount > 0 || insightCount > 0) parts.push(`新增 ${newTaskCount} 个任务${actionCount ? `，在「记录」里留下 ${actionCount} 条行动建议` : ''}${proposalNote}${insightNote}${duplicateNote}${droppedNote}${notTaskNote}`);
     if (validationFailures.length > 0) parts.push(`以下文件没通过校验，原样留在 data/ 里：${validationFailures.join('；')}`);
     if (writeFailures.length > 0) parts.push(`以下文件校验通过但落盘/清理时出了问题（不是校验没过，数据可能已经部分改动）：${writeFailures.join('；')}`);
     const message = parts.join('；');
@@ -834,7 +855,7 @@ export function mergeOutbox(bus: Bus): void {
 
   // 成功合并了一次（校验全过、且真有产出）——上次的错误已经被这次成功消化，
   // 删掉它，免得 AI 一直看到陈年旧账。只有全跳过（skipped）的路径不算消化。
-  if (newTaskCount > 0 || proposalCount > 0 || insightCount > 0) deleteLastOutboxError();
+  if (newTaskCount > 0 || proposalCount > 0 || insightCount > 0 || actionCount > 0) deleteLastOutboxError();
 
   // 只提了建议/记录了观察、没拆出新任务：这是定期分析的正常结果，不是
   // 「什么都没发生」。两种不能共用「提了 N 条建议，在任务卡上等你确认」这句
@@ -842,10 +863,11 @@ export function mergeOutbox(bus: Bus): void {
   // 0 条修改建议」——数字对但语气上是在讲一件没发生的事；而观察本来就不挂在
   // 任何一张任务卡上（见 model.ts 里 Insight 的注释），说「在任务卡上等你
   // 确认」对观察是假话。分别拼句、按各自有没有内容决定说不说。
-  if (newTaskCount === 0 && (proposalCount > 0 || insightCount > 0)) {
+  if (newTaskCount === 0 && (proposalCount > 0 || insightCount > 0 || actionCount > 0)) {
     const bits: string[] = [];
     if (proposalCount > 0) bits.push(`提了 ${proposalCount} 条修改建议，在「按来源」对应的任务卡上等你确认`);
     if (insightCount > 0) bits.push(`记录了 ${insightCount} 条观察`);
+    if (actionCount > 0) bits.push(`在「记录」里留下 ${actionCount} 条待确认的行动建议`);
     emitAgentStatus(bus, { state: 'ok', message: `分析完成，AI ${bits.join('；')}${duplicateNote}${droppedNote}${notTaskNote}`, kind });
     return;
   }

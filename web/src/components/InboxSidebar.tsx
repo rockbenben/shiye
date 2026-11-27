@@ -1,12 +1,18 @@
-import { useState } from 'react';
-import { App as AntApp, Button, Collapse, Dropdown, Input, List, Popconfirm, Popover, Space } from 'antd';
+import { useEffect, useRef, useState } from 'react';
+import { App as AntApp, Button, Dropdown, Input, List, Popconfirm, Popover, Space } from 'antd';
 import { DownOutlined, EditOutlined, RedoOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import type { InboxItem } from '../types.js';
 import { whenText } from '../lib/dueChip.js';
 import { splitCaptureSegments } from '../lib/composeDefaults.js';
 import { Markdown } from './Markdown.js';
 
+import { searchRecords } from '../lib/search.js';
+
 interface Props {
+  active?: boolean;
+  openRequest?: { id?: string; query?: string };
+  onResolveAction?: (id: string, actionId: string, accept: boolean) => Promise<void>;
+  offline?: boolean;
   items: InboxItem[];
   /** 「躺了多久」要拿它比。跟别处一样由调用方注入，不在组件里读时钟。 */
   now: Date;
@@ -64,6 +70,7 @@ interface Props {
 }
 
 interface RowProps {
+  onResolveAction?: Props['onResolveAction'];
   x: InboxItem;
   now: Date;
   taskTitle?: (id: string) => string | undefined;
@@ -186,10 +193,18 @@ function RedoButton({ id, onRedo }: { id: string; onRedo: (id: string, note: str
 /** 每一条收件箱记录。编辑态独立成一个组件（而不是渲染函数里塞 useState）——
  * List 的 renderItem 每条记录都会调一次，state 必须挂在真正的组件实例上，
  * 不然会撞上「同一个 state 被所有行共用」的 hooks 规则问题。 */
-function InboxRow({ x, now, taskTitle, onOpenTask, onSplit, onDelete, onRedo, onMakeTask, onEditText, onEditingChange }: RowProps) {
+function InboxRow({ x, now, taskTitle, onOpenTask, onSplit, onDelete, onRedo, onMakeTask, onEditText, onEditingChange, onResolveAction }: RowProps) {
   const { message } = AntApp.useApp();
   const [draft, setDraft] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [resolvingAction, setResolvingAction] = useState<string>();
+  const resolveAction = async (actionId: string, accept: boolean) => {
+    if (!onResolveAction || resolvingAction) return;
+    setResolvingAction(actionId);
+    try { await onResolveAction(x.id, actionId, accept); }
+    catch (error) { void message.error((error as Error).message); }
+    finally { setResolvingAction(undefined); }
+  };
   // 手动「拆成多条」的草稿：一行一条，初始按换行/分号预切（并去掉列表符号和
   // 重新拆解追加的补充要求，规则在 splitCaptureSegments）；用户可以再改。
   const [splitDraft, setSplitDraft] = useState<string | null>(null);
@@ -256,7 +271,7 @@ function InboxRow({ x, now, taskTitle, onOpenTask, onSplit, onDelete, onRedo, on
   };
 
   return (
-    <List.Item
+    <List.Item id={`record-${x.id}`} tabIndex={-1}
       className={x.processed ? 'ink-note-done' : 'ink-note-pending'}
       actions={
         draft !== null
@@ -399,7 +414,25 @@ function InboxRow({ x, now, taskTitle, onOpenTask, onSplit, onDelete, onRedo, on
               组件、同一套样式（`.ink-notes-md`），不另开一份。
               **原话没有被改写**：`x.text` 一个字都没动，改的只是怎么画它；
               AI 拆解读的也仍然是这个原始字符串。 */}
-          <div className="ink-note-text"><Markdown source={x.text} inherit /></div>
+          <div className="ink-note-text"><Markdown source={x.originalText ?? x.text} inherit /></div>
+          {x.originalText !== undefined && x.originalText !== x.text && (
+            <details><summary>编辑后的内容</summary><Markdown source={x.text} inherit /></details>
+          )}
+          {!!x.analysisNotes?.length && (
+            <details><summary>整理补充</summary><ul>{x.analysisNotes.map((note, index) => <li key={index}>{note}</li>)}</ul></details>
+          )}
+          {x.actions?.filter((action) => !action.dismissed).map((action) => (
+            <div className="ink-record-action" key={action.id}>
+              <strong>{action.title}</strong>
+              <div>{action.reason}</div>
+              <Space wrap>
+                <Button size="small" disabled={!onResolveAction || !!resolvingAction}
+                  onClick={() => void resolveAction(action.id, true)}>建为任务</Button>
+                <Button size="small" type="text" disabled={!onResolveAction || !!resolvingAction}
+                  onClick={() => void resolveAction(action.id, false)}>忽略</Button>
+              </Space>
+            </div>
+          ))}
           <div className="ink-note-meta">
             {/* 已拆解的报「拆出了几条」——那是这条记录的产出，有信息量。
                 还没拆的什么都不用报：它就在「待拆解」那一节里，小标题连计数
@@ -415,7 +448,7 @@ function InboxRow({ x, now, taskTitle, onOpenTask, onSplit, onDelete, onRedo, on
               // 「0」这个数答不了「那我怎么办」，而这一行此刻的动作区里
               // 「变成任务」正好在（见上面那段），说得出口才接得上。
               (x.taskIds ?? []).length === 0 ? (
-                <span>没拆出任务——AI 觉得它不是一件要做的事</span>
+                <span>{x.actions?.some((action) => !action.dismissed) ? '有行动建议' : '已整理'}</span>
               ) : linkedTasks.length > 0 && onOpenTask ? (
                 linkedTasks.length === 1 ? (
                   <button
@@ -454,157 +487,63 @@ function InboxRow({ x, now, taskTitle, onOpenTask, onSplit, onDelete, onRedo, on
   );
 }
 
-export function InboxSidebar({ items, now, onDelete, onRedo, onMakeTask, onSplit, onEditText, onExpand, expanding, aiBlocked, taskTitle, onOpenTask }: Props) {
-  // 编辑器开着的条目 id——哪怕 AI 把它拆解掉（processed 变 true），也要继续
-  // 摆在「未处理」列表里，不能被挪进已拆解折叠面板。折叠面板是另一个 List
-  // 实例，挪过去等于组件被卸载重建，正在编辑的草稿会跟着无声消失（自动展开
-  // 60 秒倒计时一响就能撞上：开着编辑器改错别字，倒计时先跑完了）。
+export function InboxSidebar({
+  items, now, onDelete, onRedo, onMakeTask, onSplit, onEditText, onExpand, expanding,
+  aiBlocked, taskTitle, onOpenTask, onResolveAction, openRequest, offline, active = true,
+}: Props) {
+  const [query, setQuery] = useState('');
+  const [onlyPending, setOnlyPending] = useState(false);
   const [editingIds, setEditingIds] = useState<Set<string>>(new Set());
-  const setEditing = (id: string, editing: boolean) =>
-    setEditingIds((prev) => {
-      const next = new Set(prev);
-      if (editing) next.add(id);
-      else next.delete(id);
-      return next;
-    });
+  const requestedId = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!openRequest) return;
+    setQuery(openRequest.query ?? '');
+    setOnlyPending(false);
+    requestedId.current = openRequest.id;
+  }, [openRequest]);
+  useEffect(() => {
+    if (!active || !requestedId.current || query || onlyPending) return;
+    const row = document.getElementById(`record-${requestedId.current}`);
+    if (row) {
+      row.scrollIntoView?.({ block: 'center' });
+      row.focus({ preventScroll: true });
+      requestedId.current = undefined;
+    }
+  }, [active, openRequest, query, onlyPending, items]);
 
-  /**
-   * **按写下的先后排，先写的在上面。**
-   *
-   * 在这之前两份列表都不排序，而 `GET /api/inbox` 给的是服务端读目录的顺序
-   * （`readdirSync().sort()`，文件名是 uuid）——也就是**随机**。连着记三条，
-   * 它们出现的先后跟你写的先后没有关系。
-   *
-   * 用升序不用降序：这是一条**要从头处理的队列**（「拆收件箱」就是把还没处理
-   * 的从头过一遍），等得最久的该排最前，而且跟「按来源」那个视图的组顺序一致
-   * （`taskView.ts` 的 `groupBySource` 同样按 `createdAt` 升序）。垃圾箱和回顾
-   * 那两处是倒序的，但它们回答的是「刚刚发生了什么」，不是同一类。
-   *
-   * 解析不了的时间落 0（排最前）——`data/inbox/` 是手改得到的文件，跟这个
-   * 仓库到处那条兜底同一个理由，不因为一条坏数据把整份列表的顺序打乱。
-   */
-  const byWritten = (a: InboxItem, b: InboxItem) =>
-    (Date.parse(a.createdAt) || 0) - (Date.parse(b.createdAt) || 0);
-
-  const unprocessedCount = items.filter((x) => !x.processed).length;
-  const pending = items.filter((x) => !x.processed || editingIds.has(x.id)).sort(byWritten);
-  const done = items.filter((x) => x.processed && !editingIds.has(x.id)).sort(byWritten);
-
-  const row = (x: InboxItem) => (
-    <InboxRow
-      x={x}
-      now={now}
-      taskTitle={taskTitle}
-      onOpenTask={onOpenTask}
-      onDelete={onDelete}
-      onRedo={onRedo}
-      onMakeTask={onMakeTask}
-      onSplit={onSplit}
-      onEditText={onEditText}
-      onEditingChange={setEditing}
-    />
-  );
+  const pendingCount = items.filter((item) => !item.processed).length;
+  const matches = query.trim()
+    ? searchRecords(items, query)
+    : [...items].sort((a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0));
+  const visible = onlyPending ? matches.filter((item) => !item.processed || editingIds.has(item.id)) : matches;
 
   return (
     <div className="ink-sidebar">
-      <div className="ink-pending-head">
-        <span className="ink-section-label">
-          待拆解
-          {/* 数的是真正未处理的条目——编辑器开着而临时留在这份列表里的那条
-              不算，不然数字会比实际待处理的多一个，误导用户。这个数字是你自己
-              笔记的计数，不是 AI 产出，所以不用群青，走跟标签一样的灰。
-              **形状跟下面那行「已拆解 N 条」同一个**：这一栏里两节并排，原来
-              一个写「待拆解 · 2」、一个写「已拆解 2 条」，同一屏两种计数写法。 */}
-          {unprocessedCount > 0 && ` ${unprocessedCount} 条`}
-        </span>
-        {/* unprocessedCount === 0 时禁用——待拆解是 0 条，点这个按钮什么也不会
-            发生（服务端会走 'skipped' 那条路径，安全但没意义），按钮却还是
-            醒目可点的黑字，看着像能做点什么。见 2026-08-12-ux-audit.md
-            「待拆解为 0 时立即拆解仍然醒目」。
-
-            `aiBlocked` 是同一条规矩的另一半：**「有活儿」不等于「能干活」**。
-            配置没配、连不上服务的时候活儿照样在那儿，按钮却亮着——点下去换来的
-            是一分半钟的等待和一句他不知道怎么修的错。判据见 `lib/aiReady.ts`。 */}
-        {/* 那句话挂在**外层 span** 上而不是按钮自己身上：浏览器不渲染 disabled
-            按钮的原生 tooltip（`FocusTimer.tsx` 那对 span/按钮注释记着这条实测
-            结论——那个 span 本身 role=generic、读屏不播报，但鼠标停上去说得清）。
-            读屏那一路靠下面那行常驻提示，它不是 tooltip、一直在树上。*/}
-        <span title={aiBlocked ?? undefined}>
-          <Button size="small" icon={<ThunderboltOutlined />} loading={expanding} disabled={expanding || unprocessedCount === 0 || aiBlocked !== null} onClick={onExpand}>
-            立即拆解
+      <div className="ink-record-toolbar">
+        <Input.Search type="search" aria-label="搜索记录原文" placeholder="搜索记录原文"
+          value={query} onChange={(event) => setQuery(event.target.value)} allowClear />
+        <Space wrap>
+          <Button size="small" aria-pressed={onlyPending} onClick={() => setOnlyPending(!onlyPending)}>
+            待整理 {pendingCount} 条
           </Button>
-        </span>
+          <Button size="small" icon={<ThunderboltOutlined />} loading={expanding}
+            disabled={expanding || !pendingCount || !!aiBlocked} title={aiBlocked ?? undefined}
+            onClick={onExpand}>立即整理</Button>
+        </Space>
       </div>
-      {/* **灰着的时候把原因说出来，而不是只把按钮变灰。** 一颗灰按钮单独摆着，
-          人只会觉得「坏了」；把他能去的地方一起说出来，这颗按钮才是在回答问题。
-          只在真的灰的时候占这一行，不常驻。
-
-          **后半句是这段的重点：把不需要 AI 的那条路指出来。** AI 跑不了不等于
-          用不了这个应用——每条下面「⋯」里那颗「变成任务」用的是同一份
-          `smartDraft` 本地规则，**不花额度、离线也能用**（「明天下午三点给猫买猫粮」
-          进去照样是一条带截止时间的任务）。而这句话**只在 AI 跑不了时说**，因为
-          平时它是一句噪音：能拆的时候没有人需要被介绍一条更慢的路。
-
-          换句话说，这一行不是「AI 用不了了」的道歉，是**「你照样能把活干完」**
-          的指路。上一批做的 AI 可用性守卫知道了什么时候该说这句话，这里是它
-          第一个兑现的地方。*/}
-      {aiBlocked && (
-        <span className="ink-hint">
-          {aiBlocked}不急——每条下面「⋯」里那颗「变成任务」不用配 AI 也能用，标题里的日期和标签照样认。
-        </span>
-      )}
-      {/* 92 秒不算短，没这行提示用户会以为卡死了——只在跑的时候显示，不常驻占地方。 */}
-      {expanding && <span className="ink-hint">AI 正在拆解，一般要一两分钟…</span>}
-
-      {pending.length === 0 ? (
-        // 一行安静的字，不是 antd 自带的 Empty 插画——见 theme.css 里
-        // .ink-empty-note 的注释。跟上面「待拆解」小标题、头部「收件箱 N 条
-        // 待拆解」用同一个词，不再说成「没有等着拆的」，见规格「同一个概念
-        // 三种说法」。
-        //
-        // **第二句是下一步。** 光说「没有待拆解的」只回答了这一栏空着，没回答
-        // 东西从哪儿来——而这条链（随手记 → 收件箱 → 拆解）在这个界面上只有
-        // 这一屏说得出。两句都是同一档安静的字，不画插图。
-        //
-        // 第一句保持原样、不改成「还没有东西进来」：这一栏空着有两种情况——
-        // 真的什么都没记过，和记过几条但都拆完了（拆完的在下面的「已拆解」里）。
-        // 后者说「还没有东西进来」是一句假话。
-        <>
-          <p className="ink-empty-note">没有待拆解的</p>
-          {/* **AI 跑不了的时候不说「等着拆」。** 那是一句兑不出去的承诺——
-              没有 AI 可调，存进来的东西不会自己变成任务。换成那条真正兑现的
-              指路：「⋯ → 变成任务」。跟上面那颗按钮下面那半句同一条理由，见
-              那边 `aiBlocked` 那段。*/}
-          {/* **不说方位，只说名字。** 那个输入框在两种布局里位置根本不同：
-              桌面上它在**左栏的最底下**（所以老文案写「左下角」没错），手机上是
-              **正文下面通栏**摆着（既不在左边也不在角上）——「左下角」在手机上
-              指着一个屏幕上根本没有的位置，而「下面」在桌面上又指着另一个方向。
-              两种布局都成立的一句话是直接叫它的名字：那个框自己就顶着
-              「随手记」三个字。*/}
-          <p className="ink-empty-note">
-            {aiBlocked
-              ? '「随手记」写一句，存进来就在这儿等着变成任务。'
-              : '「随手记」写一句，存进来就在这儿等着拆。'}
-          </p>
-        </>
-      ) : (
-        <List className="ink-note-list" size="small" dataSource={pending} renderItem={row} rowKey="id" />
-      )}
-
-      {done.length > 0 && (
-        // 已拆过的收起但**能翻**——拆完的原文是核对 AI 有没有拆歪的唯一线索，
-        // 只给一行计数等于把它藏死了。
-        <Collapse
-          ghost
-          size="small"
-          className="ink-done-collapse"
-          items={[{
-            key: 'done',
-            label: `已拆解 ${done.length} 条`,
-            children: <List className="ink-note-list" size="small" dataSource={done} renderItem={row} rowKey="id" />,
-          }]}
-        />
-      )}
+      {aiBlocked && <p className="ink-hint"><span>{aiBlocked}</span>{items.length > 0 && '「变成任务」不用配 AI 也能用。'}</p>}
+      <List className="ink-note-list" size="small" dataSource={visible} rowKey="id"
+        locale={{ emptyText: query.trim() ? '没有匹配的记录' : onlyPending ? '没有待整理的记录' : '用「随手记」保存第一条记录' }}
+        renderItem={(item) => <InboxRow x={item} now={now} taskTitle={taskTitle}
+          onOpenTask={onOpenTask} onDelete={onDelete} onRedo={onRedo} onMakeTask={onMakeTask}
+          onSplit={onSplit} onEditText={onEditText} onResolveAction={offline ? undefined : onResolveAction}
+          onEditingChange={(id, editing) => setEditingIds((previous) => {
+            const next = new Set(previous);
+            if (editing) next.add(id);
+            else next.delete(id);
+            return next;
+          })} />}
+      />
     </div>
   );
 }

@@ -7,6 +7,8 @@ import type { ChildProcess } from 'node:child_process';
 import { execFile } from 'node:child_process';
 import { ALLOWED_ORIGINS, API_VERSION, createApp } from './app.js';
 import { Bus } from './events.js';
+import { mergeOutbox } from './outbox.js';
+import { inboxVersion } from './inboxVersion.js';
 import * as store from './store.js';
 import { DEFAULT_SETTINGS, deviceConfigPath, ensureDataFiles, newTask, nowIso, paths, readInbox, readInsights, readProposals, readTasks, readTrash, writeInbox, writeLists, writeTrash, writeInsights, writeProposals, writeSettings, writeTasks, type Repeat, type Settings, type Task, type InboxItem, type Proposal } from './store.js';
 import { listConflicts } from './entityStore.js';
@@ -73,6 +75,80 @@ const pendingInbox = () => writeInbox(
  * 都得先有一条任务。
  */
 const oneTask = () => writeTasks([newTask({ title: '回顾得看到点东西' })]);
+
+describe('从记录整理行动和回顾想法', () => {
+  const configured = {
+    ...DEFAULT_SETTINGS, aiMode: 'api' as const, aiEndpointId: 'sample',
+    aiEndpoints: { sample: { baseUrl: 'https://sample.test/v1', model: 'sample', key: '' } },
+  };
+  const answer = (value: unknown) => Response.json({ choices: [{ message: { content: JSON.stringify(value) } }] });
+
+  it('同一原文可以自动建任务和保留候选行动，采纳重试时只建一条', async () => {
+    const raw = '  周五带上充电线。也许可以整理一个出差包。  ';
+    const record = await (await post('/api/inbox', { text: raw })).json() as InboxItem;
+    store.writeOutboxFile([{
+      inboxId: record.id, inboxVersion: inboxVersion(record),
+      tasks: [newTask({ title: '周五带上充电线', source: 'ai', aiComment: '原文的明确行动' })],
+      actions: [
+        { title: '整理出差包', reason: '原文尚未决定' },
+        { title: '列行李清单', reason: '可选下一步' },
+      ],
+    }]);
+    mergeOutbox(new Bus());
+    const [after] = readInbox();
+    expect(after.text).toBe(raw);
+    expect(after.actions).toHaveLength(2);
+    expect(readTasks().map(({ title }) => title)).toEqual(['周五带上充电线']);
+
+    await post(`/api/inbox/${record.id}/actions/${after.actions![1].id}`, { accept: false });
+    const accept = `/api/inbox/${record.id}/actions/${after.actions![0].id}`;
+    expect((await post(accept, { accept: true })).status).toBe(200);
+    expect((await post(accept, { accept: true })).status).toBe(200);
+    expect(readTasks().map(({ title }) => title).sort()).toEqual(['周五带上充电线', '整理出差包']);
+    expect(readInbox()[0].taskIds).toContain(after.actions![0].id);
+    expect(readInbox()[0].text).toBe(raw);
+  });
+
+  it('回顾结果引用原文，成功后跳过无变化的记录并保留上一轮结果', async () => {
+    writeSettings(configured);
+    pendingInbox();
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(answer([{ text: '出差准备值得回顾', recordIds: ['i-pending'] }]))
+      .mockResolvedValueOnce(answer([]));
+    const instance = createApp(undefined, undefined, fetcher);
+    const run = () => instance.request('/api/idea-review', { method: 'POST' });
+    const reports = async () => (await instance.request('/api/idea-review')).json();
+    expect((await run()).status).toBe(202);
+    await vi.waitFor(async () => expect(await reports()).toHaveLength(1));
+    expect((await reports())[0].observations[0].recordIds).toEqual(['i-pending']);
+    expect((await run()).status).toBe(409);
+
+    await patch('/api/inbox/i-pending', { text: '新的出差笔记' });
+    expect((await run()).status).toBe(202);
+    await vi.waitFor(async () => expect(await reports()).toHaveLength(2));
+    expect(readInbox()[0]).toMatchObject({ text: '新的出差笔记', originalText: '随手记的一条' });
+  });
+
+  it('定期回顾共享 AI 调度，连续一周内不会因新记录重复运行', async () => {
+    vi.useFakeTimers();
+    try {
+      writeSettings({ ...configured, weeklyIdeaReview: true, autoExpand: false });
+      pendingInbox();
+      const fetcher = vi.fn(async () => answer([]));
+      const instance = createApp(new Bus(), undefined, fetcher);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      await patch('/api/inbox/i-pending', { text: '新想法' });
+      await vi.advanceTimersByTimeAsync(6 * 24 * 60 * 60 * 1000);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1000);
+      expect(fetcher).toHaveBeenCalledTimes(2);
+      expect(await (await instance.request('/api/idea-review')).json()).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
 
 describe('health', () => {
   it('回 ok:true —— 端口占用检查靠它认出「占着的是我自己」', async () => {
@@ -223,7 +299,7 @@ describe('收件箱', () => {
     const res = await post('/api/inbox', { text: '  下周要交季度总结  ' });
     expect(res.status).toBe(201);
     const item = (await res.json()) as InboxItem;
-    expect(item.text).toBe('下周要交季度总结');   // 首尾空白去掉
+    expect(item.text).toBe('  下周要交季度总结  ');
     expect(item.processed).toBe(false);
     expect(item.taskIds).toEqual([]);
 
@@ -267,8 +343,8 @@ describe('收件箱', () => {
     const item = (await (await post('/api/inbox', { text: '原文' })).json()) as InboxItem;
     const res = await patch(`/api/inbox/${item.id}`, { text: '  改过的文字  ' });
     expect(res.status).toBe(200);
-    expect(((await res.json()) as InboxItem).text).toBe('改过的文字');
-    expect(readInbox()[0].text).toBe('改过的文字');
+    expect(((await res.json()) as InboxItem).text).toBe('  改过的文字  ');
+    expect(readInbox()[0]).toMatchObject({ text: '  改过的文字  ', originalText: '原文' });
   });
 
   it('PATCH text：空文本（或纯空白）拒掉，跟 POST 一样', async () => {
@@ -1088,14 +1164,14 @@ describe('设置', () => {
       method: 'PUT',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
-        webhookUrl: 'https://example.com/hook', toastEnabled: false, autoExpand: false,
+        webhookUrl: 'https://example.com/hook', toastEnabled: false, autoExpand: false, weeklyIdeaReview: true,
         autoExpandDelaySec: 120, focusMinutes: 45, breakMinutes: 5, dailySummaryAt: null, dailySummaryOn: null, defaultListId: 'L1', defaultPriority: 3,
       }),
     });
     expect(res.status).toBe(200);
     expect(await (await app.request('/api/settings')).json())
       .toEqual({
-        webhookUrl: 'https://example.com/hook', toastEnabled: false, autoExpand: false,
+        webhookUrl: 'https://example.com/hook', toastEnabled: false, autoExpand: false, weeklyIdeaReview: true,
         autoExpandDelaySec: 120, focusMinutes: 45, breakMinutes: 5, dailySummaryAt: null, dailySummaryOn: null, defaultListId: 'L1', defaultPriority: 3,
         // 请求体里没给的那几个落默认值——「任务默认值」那几个默认不预填，
         // 识别那四个开关默认开，合起来就是它们存在之前的行为。
@@ -3313,25 +3389,27 @@ describe('POST /api/inbox/:id/redo：拆得不对，带一句要求再来一轮'
     expect(readTrash().map((t) => t.id).sort()).toEqual([...ids].sort());
   });
 
-  it('那句要求追加到原文后面，条目翻回未处理、taskIds 清空', async () => {
+  it('单独保存要求并保留原文，条目翻回未处理、taskIds 清空', async () => {
     seed('买猫粮');
     await withRunner().request('/api/inbox/i1/redo', {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ note: '按周分开' }),
     });
 
     const [item] = readInbox();
-    expect(item.text).toBe('买猫粮\n\n补充要求（第 2 轮）：按周分开');
+    expect(item.text).toBe('买猫粮');
+    expect(item.analysisNotes).toEqual(['按周分开']);
     expect(item.processed).toBe(false);
     expect(item.taskIds).toEqual([]);
   });
 
   /** 一轮一行，轮次自己数文本里已有的几行，不信任任何传进来的数字。 */
   it('再来一轮就是第 3 轮', async () => {
-    seed('买猫粮\n\n补充要求（第 2 轮）：按周分开');
+    seed('买猫粮');
+    writeInbox(readInbox().map((item) => ({ ...item, analysisNotes: ['按周分开'] })));
     await withRunner().request('/api/inbox/i1/redo', {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ note: '还是太粗' }),
     });
-    expect(readInbox()[0].text).toMatch(/补充要求（第 3 轮）：还是太粗$/);
+    expect(readInbox()[0]).toMatchObject({ text: '买猫粮', analysisNotes: ['按周分开', '还是太粗'] });
   });
 
   it('不写要求就是原样重拆一遍——原文一个字不动', async () => {
@@ -3372,7 +3450,7 @@ describe('POST /api/inbox/:id/redo：拆得不对，带一句要求再来一轮'
     expect(res.status).toBe(200);
     expect((await res.json() as { started: boolean }).started).toBe(false);
     expect(readInbox()[0].processed).toBe(false);
-    expect(readInbox()[0].text).toMatch(/再拆细点$/);
+    expect(readInbox()[0]).toMatchObject({ text: '原话', analysisNotes: ['再拆细点'] });
     expect(readTrash()).toHaveLength(2);
   });
 

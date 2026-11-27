@@ -7441,3 +7441,33 @@ textarea.ink-field-bare:focus {
     background: var(--sheet) !important;
   }
 }
+
+.ink-record-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  margin-block: 8px 16px;
+}
+.ink-record-toolbar > .ant-input-search { flex: 1 1 240px; }
+.ink-record-action {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  margin-block: 10px;
+  border-inline-start: 2px solid currentColor;
+  overflow-wrap: anywhere;
+}
+.ink-note-list .ant-list-item:focus-visible { outline-offset: 2px; }
+.ink-record-desktop-composer {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  padding-block: 6px;
+  max-width: var(--measure);
+  background: var(--paper);
+}
+.ink-review-tabs { display: flex; gap: 8px; margin-block: 8px 16px; }
+.ink-review-tabs [aria-pressed='true'] { font-weight: 600; border-color: currentColor; }
+.ink-idea-review { max-width: var(--measure); }
+.ink-idea-review li { margin-block: 12px; overflow-wrap: anywhere; }

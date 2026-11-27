@@ -2,7 +2,7 @@ import type { Bus } from './events.js';
 import { emitAgentStatus, type createAgentRunner } from './expand.js';
 import { readInbox, readSettings } from './store.js';
 
-type ExpandRunner = ReturnType<typeof createAgentRunner>;
+type ExpandRunner = Pick<ReturnType<typeof createAgentRunner>, 'start' | 'isRunning' | 'setOnSettled'>;
 
 const MIN_DELAY_SEC = 10;
 const MAX_DELAY_SEC = 3600;

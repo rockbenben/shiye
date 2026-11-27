@@ -394,7 +394,7 @@ const unlocked = {
     if (!trimmed) throw new Error('文本不能为空');
     const item: InboxItem = {
       id: globalThis.crypto.randomUUID(),
-      text: trimmed,
+      text,
       createdAt: new Date().toISOString(),
       processed: false,
       taskIds: [],
@@ -409,7 +409,14 @@ const unlocked = {
     const all = await localInbox.read();
     const i = all.findIndex((x) => x.id === id);
     if (i < 0) throw new Error('没有这一条');
-    const next = { ...all[i], ...patch };
+    const current = all[i];
+    if (patch.text !== undefined && (!patch.text.trim() || current.processed)) {
+      throw new Error('只有待整理的记录可以编辑，且原文不能为空');
+    }
+    const next = { ...current, ...patch,
+      ...(patch.text !== undefined && patch.text !== current.text
+        ? { originalText: current.originalText ?? current.text } : {}),
+    };
     await localInbox.write(all.map((x, k) => (k === i ? next : x)));
     await dirtyInbox.mark([[id, all[i]]]);
     return next;

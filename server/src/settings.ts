@@ -154,6 +154,7 @@ export function sanitizeSettings(body: Record<string, unknown>, stored: Settings
   const next: Settings = {
     webhookUrl: typeof body.webhookUrl === 'string' ? body.webhookUrl.trim() : DEFAULT_SETTINGS.webhookUrl,
     toastEnabled: typeof body.toastEnabled === 'boolean' ? body.toastEnabled : DEFAULT_SETTINGS.toastEnabled,
+    weeklyIdeaReview: typeof body.weeklyIdeaReview === 'boolean' ? body.weeklyIdeaReview : stored.weeklyIdeaReview ?? false,
     autoExpand: typeof body.autoExpand === 'boolean' ? body.autoExpand : DEFAULT_SETTINGS.autoExpand,
     autoExpandDelaySec: clampAutoExpandDelaySec(body.autoExpandDelaySec),
     focusMinutes: clampFocusMinutes(body.focusMinutes),

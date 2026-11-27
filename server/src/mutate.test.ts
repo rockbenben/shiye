@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  appendExpandNote, applyReorder, applyTaskPatch, cascadeChildrenDone, cascadeListToChildren, checkParentLink,
+  applyReorder, applyTaskPatch, cascadeChildrenDone, cascadeListToChildren, checkParentLink,
   depthOf, descendantIds, detachDeletedTasks, subtreeHeight,
   hasTwinInstance,
   maybeSpawnNextInstance, patchMany, restoreFromTrash, rollUpParentDone, softDeleteTasks,
@@ -741,29 +741,6 @@ describe('多级连带：整棵子树', () => {
     expect(out.find((t) => t.id === 'k')!.status).toBe('done');
     // p 还有一个没做完的孩子 k2，不该被收掉。
     expect(out.find((t) => t.id === 'p')!.status).not.toBe('done');
-  });
-});
-
-describe('appendExpandNote：一轮一行，轮次自己数', () => {
-  it('第一次补要求算第 2 轮——第一次拆解就是第 1 轮', () => {
-    expect(appendExpandNote('买猫粮', '按周分开')).toBe('买猫粮\n\n补充要求（第 2 轮）：按周分开');
-  });
-
-  it('已经有一行就接着数', () => {
-    const once = appendExpandNote('买猫粮', '按周分开');
-    expect(appendExpandNote(once, '还是太粗')).toMatch(/补充要求（第 3 轮）：还是太粗$/);
-    // 前面几轮原样留着——他自己得看得见提过什么。
-    expect(appendExpandNote(once, '还是太粗')).toContain('补充要求（第 2 轮）：按周分开');
-  });
-
-  /**
-   * 只认行首。他自己在原话里写了「……我的补充要求（第 2 轮）：……」这种句子的话，
-   * 不该被当成一轮——轮次数错了，下一轮的编号就跟着错，而这串编号是 AI 判断
-   * 「最后一轮要求是哪句」的唯一依据。
-   */
-  it('句子中间出现同样的字不算一轮', () => {
-    expect(appendExpandNote('我写了补充要求（第 2 轮）：随便说说', '按周分开'))
-      .toMatch(/补充要求（第 2 轮）：按周分开$/);
   });
 });
 

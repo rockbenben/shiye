@@ -200,7 +200,7 @@ export const clockLine = (): string => {
 type ChatMessage = { role: 'system' | 'user'; content: string };
 
 /** 组装本次模型请求，同时记录指定清单回顾实际发送的任务范围。 */
-function prepareMessages(kind: AgentKind, scope?: AgentScope, pendingInbox?: InboxItem[]): {
+function prepareMessages(kind: Exclude<AgentKind, 'ideas'>, scope?: AgentScope, pendingInbox?: InboxItem[]): {
   messages: ChatMessage[];
   reviewTaskIds?: ReadonlySet<string>;
 } {
@@ -303,7 +303,7 @@ function prepareMessages(kind: AgentKind, scope?: AgentScope, pendingInbox?: Inb
   };
 }
 
-export function buildMessages(kind: AgentKind, scope?: AgentScope, pendingInbox?: InboxItem[]): ChatMessage[] {
+export function buildMessages(kind: Exclude<AgentKind, 'ideas'>, scope?: AgentScope, pendingInbox?: InboxItem[]): ChatMessage[] {
   return prepareMessages(kind, scope, pendingInbox).messages;
 }
 
@@ -365,7 +365,7 @@ export async function chat(cfg: AiConfig, messages: ChatMessage[], fetchFn: Fetc
  * 回 `false` 表示模型明确说「没什么可产出」（空数组）——那是 `skipped`，不是
  * 失败，跟 CLI 那条路「跑完了但没写出任何文件」是同一件事，界面上不该标红。
  */
-export async function runViaApi(kind: AgentKind, cfg: AiConfig, fetchFn: Fetcher, signal: AbortSignal, scope?: AgentScope): Promise<boolean> {
+export async function runViaApi(kind: Exclude<AgentKind, 'ideas'>, cfg: AiConfig, fetchFn: Fetcher, signal: AbortSignal, scope?: AgentScope): Promise<boolean> {
   const pending = kind === 'expand' ? readInbox().filter((item) => !item.processed) : undefined;
   const versions = new Map(pending?.map((item) => [item.id, inboxVersion(item)]));
   const { messages, reviewTaskIds } = prepareMessages(kind, scope, pending);

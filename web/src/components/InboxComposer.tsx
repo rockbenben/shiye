@@ -34,8 +34,8 @@ export function InboxComposer({ onSubmit, compact = false, draftRef }: Props) {
   };
 
   const submit = async () => {
-    const v = text.trim();
-    if (!v || busy) return;
+    const v = text;
+    if (!v.trim() || busy) return;
     setBusy(true);
     try {
       await onSubmit(v);

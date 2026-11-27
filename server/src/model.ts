@@ -506,12 +506,33 @@ export interface TrashItem extends Task {
   deletedAt: string;
 }
 
+export interface IdeaObservation {
+  text: string;
+  recordIds: string[];
+}
+
+export interface IdeaReview {
+  createdAt: string;
+  observations: IdeaObservation[];
+}
+
+export interface RecordAction {
+  id: string;
+  title: string;
+  reason: string;
+  dismissed?: boolean;
+}
+
 export interface InboxItem {
   id: string;
   text: string;
   createdAt: string;
   processed: boolean;
   taskIds: string[];
+  originalText?: string;
+  analysisNotes?: string[];
+  analysisRevision?: string;
+  actions?: RecordAction[];
 }
 
 /**
@@ -554,6 +575,7 @@ export interface Settings {
   webhookUrl: string;
   toastEnabled: boolean;
   autoExpand: boolean;
+  weeklyIdeaReview?: boolean;
   autoExpandDelaySec: number;
   /** 番茄钟一轮的时长，分钟。规格原话「时长可配，默认 25 分钟」。校验（夹到
    *  一个合理范围，不是拒绝）在 settings.ts 的 clampFocusMinutes，跟
@@ -947,6 +969,7 @@ export interface ConflictFile {
  * `task.ts` 的 `checkTaskPatch` 校验，所以这里只留 `unknown[]`。
  */
 export interface OutboxEntry {
+  actions?: Array<{ title: string; reason: string }>;
   inboxId: string;
   inboxVersion?: string;
   tasks: unknown[];
@@ -975,7 +998,7 @@ export interface OutboxInsightEntry {
 }
 
 export const DEFAULT_SETTINGS: Settings = {
-  webhookUrl: '', toastEnabled: true, autoExpand: true, autoExpandDelaySec: 60, focusMinutes: 25, breakMinutes: 5,
+  webhookUrl: '', toastEnabled: true, autoExpand: true, weeklyIdeaReview: false, autoExpandDelaySec: 60, focusMinutes: 25, breakMinutes: 5,
   dailySummaryAt: null, dailySummaryOn: null, defaultListId: null, defaultPriority: 0,
   // 「任务默认值」那几个新字段一律**默认不预填**，识别那四个开关一律
   // **默认开**——两批的默认值合起来就是加它们之前的行为，一个字都没变。

@@ -27,9 +27,10 @@ import { listLabel } from '../lib/listIcon.js';
  */
 type Props = ComponentProps<typeof TaskCard> & {
   onClose: () => void;
+  onOpenRecord?: () => void;
 };
 
-export function TaskDetail({ onClose, ...card }: Props) {
+export function TaskDetail({ onClose, onOpenRecord, ...card }: Props) {
   // 打开时把焦点收进来。**键盘走得通是这个面板成立的前提**——不收焦点的话，
   // 用键盘打开一条任务之后，焦点还留在刚才那一行上，Tab 要穿过整份列表才
   // 走到这里，而 Esc 该关掉的那个东西根本没被"进入"过。
@@ -53,6 +54,7 @@ export function TaskDetail({ onClose, ...card }: Props) {
         {/* 「关闭」不是「删除」：这一颗只把面板收起来，任务一个字都不动。
             写成文字而不是一个 × 字形——这一栏里同时还有卡片自己那颗「删除」，
             两个都只有一个字形的时候，点错的那一次是不可逆的。 */}
+        {onOpenRecord && <Button size="small" type="text" onClick={onOpenRecord}>查看原文</Button>}
         <Button size="small" type="text" onClick={onClose}>关闭</Button>
       </div>
       <TaskCard {...card} detail />

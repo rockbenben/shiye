@@ -4,7 +4,7 @@ import { deliverWebhook } from './webhookDelivery.js';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Bus } from './events.js';
-import { readInbox, readSettings, readTasks, writeSettings, writeTasks, type Reminder, type Task } from './store.js';
+import { dataDir, readInbox, readJson, readSettings, readTasks, writeAtomic, writeSettings, writeTasks, type Reminder, type Task } from './store.js';
 import { buildDailyBriefing, buildWeeklyBriefing, readBriefing, recentSuggestions, saveBriefing, weeklyPeriod } from './briefings.js';
 import { localDay, shouldSendSummary, summaryTasks, summaryText } from './dailySummary.js';
 import { isSettled } from './task.js';
@@ -450,16 +450,23 @@ async function publishBriefing(
   return text;
 }
 
-/** 启动时先保存恢复记录，再登记旧提醒并让重复任务顺延。 */
+const pendingRecoveryPath = () => join(dataDir(), '.pending-recovery.json');
+const readPendingRecovery = () => readJson<Briefing | null>(pendingRecoveryPath(), null);
+
+/** 先保存待发送摘要，再登记旧提醒，保证这两步之间重启时还找得到原来的提醒。 */
 export function prepareRecoverySummary(cutoff: Date): Briefing | null {
-  const important: Task[] = [];
+  const queued = readPendingRecovery();
+  const previous = new Map((queued?.sections[1]?.items ?? []).map((item) => [item.taskId, item]));
+  const important: Briefing['sections'][number]['items'] = [];
   const stamp = cutoff.toISOString();
   let changed = false;
   const tasks = readTasks().map((task) => {
     if (isSettled(task.status)) return task;
     const missed = task.reminders.some((reminder) => isDue(reminder, cutoff));
-    if (missed && (task.priority >= 2 || task.persistentReminder || (task.due && Date.parse(task.due) <= cutoff.getTime()))) {
-      important.push(task);
+    const alreadyQueued = previous.get(task.id);
+    if (alreadyQueued) important.push(alreadyQueued);
+    else if (missed && (task.priority >= 2 || task.persistentReminder || (task.due && Date.parse(task.due) <= cutoff.getTime()))) {
+      important.push({ text: task.title, taskId: task.id });
     }
     const reminders = task.reminders.map((reminder) => {
       if (!isDue(reminder, cutoff) && !isDueAgain(task, reminder, cutoff)) return reminder;
@@ -470,19 +477,22 @@ export function prepareRecoverySummary(cutoff: Date): Briefing | null {
   });
   const pending = readInbox().filter((item) => !item.processed);
   const day = localDay(cutoff);
-  const id = 'recovery-' + cutoff.getTime();
-  let report = readBriefing(id);
-  if (!report && (pending.length || important.length)) {
+  const id = queued?.id ?? 'recovery-' + cutoff.getTime();
+  let report: Briefing | null = null;
+  if (pending.length || important.length) {
     report = {
-      id, kind: 'recovery', from: day, through: day, createdAt: stamp,
+      id, kind: 'recovery', from: queued?.from ?? day, through: day, createdAt: stamp,
       sections: [
         { title: '仍待拆解', items: pending.map((item) => ({
           text: item.text.trim().slice(0, 120), recordIds: [item.id],
         })) },
-        { title: '错过的重要提醒', items: important.map((task) => ({ text: task.title, taskId: task.id })) },
+        { title: '错过的重要提醒', items: important },
       ],
     };
+    writeAtomic(pendingRecoveryPath(), report);
     saveBriefing(report);
+  } else if (queued) {
+    writeAtomic(pendingRecoveryPath(), null);
   }
   if (changed) writeTasks(tasks);
   return report;
@@ -498,4 +508,5 @@ export async function fireRecoverySummary(bus: Bus, report: Briefing, now = new 
   await publishBriefing(bus, settings, now, report.id, 'recovery-summary', {
     title: '服务恢复摘要', body: lines.filter(Boolean).join('\n'),
   });
+  if (readPendingRecovery()?.id === report.id) writeAtomic(pendingRecoveryPath(), null);
 }

@@ -655,6 +655,29 @@ describe('fireDailySummary', () => {
     expect(events).toEqual(['daily-summary', 'reminder']);
   });
 
+  it('保存恢复摘要后、推送前再次退出，下一次启动仍汇总原来错过的提醒', async () => {
+    const past = new Date(NOW_LOCAL.getTime() - 600_000).toISOString();
+    writeTasks([newTask({ id: 'urgent', title: '停机期间的优先提醒', priority: 2,
+      reminders: [{ at: past, firedAt: null }] })]);
+    writeInbox([{ id: 'pending', text: '待拆解原文', createdAt: past, processed: false, taskIds: [] }]);
+
+    const first = prepareRecoverySummary(NOW_LOCAL)!;
+    const restartTime = new Date(NOW_LOCAL.getTime() + 60_000);
+    const resumed = prepareRecoverySummary(restartTime)!;
+    const bus = new Bus();
+    await fireRecoverySummary(bus, resumed, restartTime);
+
+    expect(bus.recentRecoveryNotice).toMatchObject({
+      briefingId: first.id,
+      body: expect.stringContaining('停机期间的优先提醒'),
+    });
+    expect(readBriefings()).toHaveLength(1);
+    expect(await fireReminders(bus, restartTime)).toEqual([]);
+    writeInbox([]);
+    expect(prepareRecoverySummary(new Date(restartTime.getTime() + 60_000))).toBeNull();
+    expect(readBriefings()).toHaveLength(1);
+  });
+
   it('每天轮换一件长期无日期的活，保留当时的任务快照', async () => {
     const old = (id: string, day: number) => newTask({
       id, title: id, createdAt: new Date(2026, 6, day).toISOString(), updatedAt: new Date(2026, 6, day).toISOString(),

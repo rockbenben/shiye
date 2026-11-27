@@ -2,7 +2,8 @@ import { serve } from '@hono/node-server';
 import { getConnInfo } from '@hono/node-server/conninfo';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { exec } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Context } from 'hono';
@@ -108,6 +109,8 @@ const app = createApp(bus, undefined, undefined, {
   deviceToken: process.env.SHIYE_DEVICE_TOKEN,
   adminToken: process.env.SHIYE_ADMIN_TOKEN,
   instanceId: loadInstanceId(dataDir(), `${deviceConfigPath()}.instance`),
+  // 桌面端用实际目录核对服务，避免复制的实例 ID 被误认成同一份数据。
+  dataRootId: createHash('sha256').update(realpathSync.native(dataDir())).digest('hex'),
 });
 
 /**

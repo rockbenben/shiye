@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { App as AntApp, Button, ConfigProvider, DatePicker, InputNumber } from 'antd';
+import { App as AntApp, Button, DatePicker, InputNumber } from 'antd';
 import dayjs, { type Dayjs } from 'dayjs';
 import type { Task, WeekStart } from '../types.js';
 import {
@@ -10,7 +10,7 @@ import { dateRangeText } from '../lib/calendar.js';
 import { formatWhen } from '../lib/taskView.js';
 import { Heatmap } from './Heatmap.js';
 import { HEATMAP_DAYS } from '../lib/heatmap.js';
-import { boardLocalTheme } from '../theme.js';
+import { BoardConfigProvider } from '../ThemeProvider.js';
 import { DATETIME_FORMAT, TIME_FORMAT } from './TaskFields.js';
 
 /** 趋势图看最近多少天。两周：一屏摆得下、又够看出「哪几天没干活」这种规律。 */
@@ -132,7 +132,7 @@ export function FocusStats({ tasks, lists, now, onPatch, onOpen, weekStart }: Pr
     // 局部 ConfigProvider 压 colorPrimary：DatePicker/InputNumber/Button 都
     // 直接读全局 colorPrimary（群青），而群青是配给制、只标 AI 产出。跟
     // TaskComposer/FilterBar 的既有解法一致，见 theme.ts 顶部的注释。
-    <ConfigProvider theme={boardLocalTheme}>
+    <BoardConfigProvider>
       <div className="ink-fstat-backfill">
         <select
           className="ink-list-select"
@@ -176,7 +176,7 @@ export function FocusStats({ tasks, lists, now, onPatch, onOpen, weekStart }: Pr
           onClick={submitBackfill}
         >补记</Button>
       </div>
-    </ConfigProvider>
+    </BoardConfigProvider>
   );
 
   // 一次都没专注过：不画三张空图表，说一句话。空的柱状图和空的排行榜看着
@@ -278,7 +278,7 @@ export function FocusStats({ tasks, lists, now, onPatch, onOpen, weekStart }: Pr
       {/* 时间花在哪一类事情上（仿滴答清单的「专注时长分布」）。跟下面那份
           「按任务」不重复：那份回答「哪几件事」，这份回答「哪一类事」。 */}
       <h2 className="ink-fstat-title">花在哪一类上</h2>
-      <ConfigProvider theme={boardLocalTheme}>
+      <BoardConfigProvider>
         <select
           className="ink-list-select"
           aria-label="分布按什么分"
@@ -291,7 +291,7 @@ export function FocusStats({ tasks, lists, now, onPatch, onOpen, weekStart }: Pr
               得到孤零零一行「没分情境」，跟不选一样，却多一次点击。 */}
           {hasContext ? <option value="context">按情境</option> : null}
         </select>
-      </ConfigProvider>
+      </BoardConfigProvider>
       <ul className="ink-fstat-rank" aria-label="按类别的分布">
         {groups.map((g) => (
           <li className="ink-fstat-rank-row" key={g.key ?? '__none__'}>

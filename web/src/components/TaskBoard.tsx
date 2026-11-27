@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
-import { Button, ConfigProvider, Masonry } from 'antd';
+import { Button, Masonry } from 'antd';
 import type { InboxItem, List, Task } from '../types.js';
 import {
   asArray,
@@ -14,7 +14,7 @@ import {
   type StatusFilter,
   type TaskGroup,
 } from '../lib/taskView.js';
-import { boardLocalTheme } from '../theme.js';
+import { BoardConfigProvider } from '../ThemeProvider.js';
 import { useColumns } from '../lib/useColumns.js';
 import { FIRST_RUN_HINT, isFirstRun } from '../lib/firstRun.js';
 import { TaskCard } from './TaskCard.js';
@@ -293,7 +293,7 @@ export function TaskBoard({ tasks, preRead, inbox, now, onPatch, onEditTask, onD
     // 时/分/秒格背景连带压成中灰（见 theme.ts 顶部注释），这份导出额外把
     // controlItemBgActive 覆盖回可读的浅灰，两个用到它的地方都得走这份，
     // 不能各自 inline 一份改一处漏一处。
-    <ConfigProvider theme={boardLocalTheme}>
+    <BoardConfigProvider>
       <div>
         <div className="ink-filters" role="group" aria-label="按状态筛选">
           {FILTERS.map((f) => (
@@ -350,6 +350,6 @@ export function TaskBoard({ tasks, preRead, inbox, now, onPatch, onEditTask, onD
           />
         ))}
       </div>
-    </ConfigProvider>
+    </BoardConfigProvider>
   );
 }

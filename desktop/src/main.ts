@@ -12,7 +12,7 @@ import { parseProtocolUri, patchForAction, routeSecondInstance, type ReminderLik
 import { decideLink } from './links.js';
 import { subscribeSse } from './sse.js';
 import { createUpdater, type Updater } from './updater.js';
-import { loadAutoCheck, saveAutoCheck } from './updatePrefs.js';
+import { hasNsisInstallation, loadAutoCheck, saveAutoCheck } from './updatePrefs.js';
 import { linuxLoginItem, loginItemReadOptions, loginItemWrite, shouldOpenHidden, supportsNativeLoginItem } from './loginItem.js';
 import { fetchSummary, progressFraction } from './progress.js';
 
@@ -21,9 +21,7 @@ import { fetchSummary, progressFraction } from './progress.js';
 // 读它就会构造平台更新器（mac 上给 Electron 原生 autoUpdater 注册监听器、
 // 构造时还对 app.version 做 semver 校验、可能抛），没接线的环境不该付这笔
 // 钱。而 import 本身只把模块加载进来，不触发 getter。所以解构放在
-// bootstrap 里那道「打包的 Windows」门内——门外的平台一次都不读，不会构造
-// 任何更新器。门的两个条件各有一条场景钉住：isPackaged 那半见「未打包形
-// 态」，平台那半见「打包的非 Windows」（main.test.ts）。
+// bootstrap 里确认是 Windows NSIS 安装版后才读取。
 
 // 跟 server/src/index.ts 里 `port` 的默认值对齐——子进程用这个端口起服务，这里才
 // 知道往哪个地址 loadURL、探活、订阅 SSE。不读 process.env.PORT：Electron 主
@@ -71,7 +69,7 @@ const ICON_PATH = iconPath(here);
 // 记在中文安装路径上——方向对但避开了真正的危险，那时它其实还在 asar 里面。）
 const ICON_FILE_URL = pathToFileURL(ICON_PATH).href;
 
-const TIMEOUT_HTML = `<!doctype html><meta charset="utf-8">
+const TIMEOUT_HTML = `<!doctype html><meta charset="utf-8"><meta name="color-scheme" content="light dark">
 <body style="font-family:system-ui,sans-serif;padding:2rem;line-height:1.6">
 <h1>办事师爷服务没能在 10 秒内应答</h1>
 <p>后台服务可能还在启动，或者出了问题。托盘图标还在的话再等一会儿，左键点一下重新打开看看；
@@ -236,6 +234,7 @@ function openTask(id: string): void {
 // 真的会走到这里」这件事本身，见 desktop/冒烟清单.md，只能靠拥有者在真机
 // 上点一次确认。
 async function applyProtocolAction(uri: string): Promise<void> {
+  if (!serverReady) return;
   const parsed = parseProtocolUri(uri);
   if (!parsed) return;
   // 「推迟」要先把这条任务取回来：不取的话只能整个替换掉 reminders 数组，
@@ -547,6 +546,7 @@ async function bootstrap(): Promise<void> {
         // 记下来的教训。killedByUs 为 true 时是我们自己在退出流程里主动
         // stop() 的，那种不用告诉用户。
         if (killedByUs) return;
+        serverReady = false;
         showNotification({
           // **「起不来」和「退了」分开说**：前者压根没有退出码，只有 errno
           // 说得清原因（serverChild.ts 的 describeLaunchFailure）。混成一句
@@ -560,7 +560,7 @@ async function bootstrap(): Promise<void> {
     }
 
     // 3. 等服务真的能答复了再 loadURL，不然是白屏或者连接被拒。
-    const healthy = await waitUntilHealthy(PORT);
+    const healthy = await waitUntilHealthy(PORT, paths.dataDir);
     // 「这次是不是开机拉起的那一次」只在这里问一次，之后没人再读：Windows 的答案
     // 写在 argv 里（登录项就是注册表里那条「路径 + 参数」，参数传得进去），
     // macOS 的参数传不进去，只能问系统（loginItem.ts 的 HIDDEN_FLAG 上面那段）。
@@ -571,20 +571,12 @@ async function bootstrap(): Promise<void> {
       app.getLoginItemSettings(loginItemReadOptions(process.platform)).wasOpenedAtLogin;
     createWindow(healthy, shouldOpenHidden(process.argv, openedAtLogin));
     createTray();
-    subscribeReminders();
-
-    // 任务栏进度条：起一次、跟着数据改动刷、每分钟兜一次。
-    // **那个每分钟**是给「跨零点」兜底的——零点一过，「今天」换了一批任务，
-    // 而那一刻没有任何数据改动，不主动去问就永远停在昨天那一条。
-    // unref：别让这个定时器把进程钉住（跟 sse.ts 那颗心跳同一条理由）。
-    void refreshTaskbarProgress();
-    setInterval(() => { void refreshTaskbarProgress(); }, 60_000).unref?.();
 
     // 自动更新只在「装了 NSIS 的 Windows」上点亮：zip 免安装版没有可覆盖的
     // 安装根目录，mac 未签名走不通 ShipIt（见 spec §0），dev 形态压根没有
     // app-update.yml。electron-updater 默认「正常退出时顺手装」——那不是
     // 「用户点重启」，是它自己决定，关死。
-    if (process.platform === 'win32' && app.isPackaged) {
+    if (process.platform === 'win32' && app.isPackaged && hasNsisInstallation(process.execPath, process.resourcesPath)) {
       // 解构放在门内：见文件顶部那段——autoUpdater 是惰性 getter，门外的平
       // 台读它才会构造更新器，这里没通过门就一次都不读。
       const { autoUpdater } = electronUpdater;
@@ -606,6 +598,12 @@ async function bootstrap(): Promise<void> {
       refreshTrayMenu();
     }
 
+    if (!healthy) return;
+    subscribeReminders();
+    void refreshTaskbarProgress();
+    // 跨零点时任务进度会变，即使那一刻没有数据变更事件。
+    setInterval(() => { void refreshTaskbarProgress(); }, 60_000).unref?.();
+
     // I1（code review 修复）：`second-instance` 只覆盖「应用已经在跑」这一种
     // 情况——托盘退出过、或者机器重启过之后，通知中心里留着的旧 toast 被点
     // 「完成/推迟」时，协议激活拉起的是一个全新的进程，直接走这条
@@ -615,14 +613,9 @@ async function bootstrap(): Promise<void> {
     // 条路也要用同一个 routeSecondInstance() 扫一遍 process.argv（跟
     // second-instance 那边共用同一份判断，不是各写一份），放在
     // waitUntilHealthy 之后——PATCH 需要服务已经起来才能成功。
+    serverReady = true;
     const coldStartRoute = routeSecondInstance(process.argv);
     if (coldStartRoute.kind === 'protocol') void applyProtocolAction(coldStartRoute.uri);
-
-    // macOS 的 'open-url' 走的是事件不是 argv，而且**可能在这之前就到**（冷启动
-    // 时点通知按钮：系统先拉起进程、再把 URL 发过来，不等我们的服务起好）。
-    // 早到的先攒在 pendingUris 里，到这儿服务已经健康了，一起补发——直接在
-    // 事件里 PATCH 的话那一次点击会静默失败，正是 I1 那条修的同一种坏法。
-    serverReady = true;
     for (const uri of pendingUris.splice(0)) void applyProtocolAction(uri);
   } catch (e) {
     dialog.showErrorBox('办事师爷启动失败', (e as Error).message);
@@ -652,7 +645,8 @@ if (!app.requestSingleInstanceLock()) {
     // 重复启动，照旧只是把窗口打开，跟这一批改动之前的行为一致。
     const route = routeSecondInstance(argv);
     if (route.kind === 'protocol') {
-      void applyProtocolAction(route.uri);
+      if (serverReady) void applyProtocolAction(route.uri);
+      else pendingUris.push(route.uri);
     } else {
       openWindow();
     }

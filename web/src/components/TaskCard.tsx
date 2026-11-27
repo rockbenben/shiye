@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { App as AntApp, Button, Card, Checkbox, ConfigProvider, DatePicker, Dropdown, Input, Space, Typography } from 'antd';
+import { App as AntApp, Button, Card, Checkbox, DatePicker, Dropdown, Input, Space, Typography } from 'antd';
 import dayjs from 'dayjs';
 import type { DraggableAttributes, DraggableSyntheticListeners } from '@dnd-kit/core';
 import type { List, Status, Task, Subtask } from '../types.js';
@@ -18,7 +18,7 @@ import { POSTPONE_MIN } from '../lib/suggest.js';
 import { listLabel } from '../lib/listIcon.js';
 import { decodeTaskMenu, taskMenuItems } from '../lib/taskMenu.js';
 import { deleteOneConfirm } from '../lib/deleteConfirm.js';
-import { boardLocalTheme } from '../theme.js';
+import { BoardConfigProvider } from '../ThemeProvider.js';
 import { TaskFields, PRI_LABEL, TIME_FORMAT, type TaskDraft } from './TaskFields.js';
 import { NotesEditor } from './NotesEditor.js';
 import { describeRepeat } from './RepeatFields.js';
@@ -913,7 +913,7 @@ export function TaskCardImpl({
           是因为 TaskGrid 的多数调用方（看板/四象限/全部/已完成……）不像
           TaskBoard/TodayView 那样整棵子树套了 boardLocalTheme。 */}
       {select?.showCheckbox && (
-        <ConfigProvider theme={boardLocalTheme}>
+        <BoardConfigProvider>
           <Checkbox
             className="ink-sel-check"
             aria-label={`选中「${t.title}」`}
@@ -921,7 +921,7 @@ export function TaskCardImpl({
             onClick={(e) => e.stopPropagation()}
             onChange={() => select.onClick({ shift: false, ctrlOrMeta: true })}
           />
-        </ConfigProvider>
+        </BoardConfigProvider>
       )}
       {/* 序号：网格里每张卡自己带着「第几位」，不靠位置推断。也是拖拽抓手。
           `rank` 和 `drag` 任一给了就画这个手柄——只给 `drag`（看板/四象限）
@@ -986,7 +986,7 @@ export function TaskCardImpl({
           // 点开一张卡改时间，日期面板里「今天」的圈、选中那天的底色全是
           // 群青——是选中态那批（2026-08-17-selection）修子任务勾选框时
           // 留下的同一个盲区，这次一起补上，见 final-review.md I3。
-          <ConfigProvider theme={boardLocalTheme}>
+          <BoardConfigProvider>
             <TaskFields
               value={draft}
               onChange={setDraft}
@@ -1013,7 +1013,7 @@ export function TaskCardImpl({
               onSubmit={() => void save()}
               onCancel={cancelEdit}
             />
-          </ConfigProvider>
+          </BoardConfigProvider>
         ) : (
           <>
             {/* 详情面板顶上那一行（仿滴答清单）：左边一个勾选圈，右边这条任务的
@@ -1043,7 +1043,7 @@ export function TaskCardImpl({
                 >
                   {t.status === 'done' && <span aria-hidden="true">✓</span>}
                 </button>
-                <ConfigProvider theme={boardLocalTheme}>
+                <BoardConfigProvider>
                   <DatePicker
                     className="ink-dt-date"
                     variant="borderless"
@@ -1065,7 +1065,7 @@ export function TaskCardImpl({
                     value={t.due ? dayjs(t.due) : null}
                     onChange={(d) => onPatch(t.id, { due: d ? d.toISOString() : null })}
                   />
-                </ConfigProvider>
+                </BoardConfigProvider>
                 {/* 优先级旗靠右（`.ink-dt-flag` 自己 margin-left: auto，不写成
                     祖先打头的选择器——那种写法会从 theme.css.test.ts 那条前缀
                     扫描里整条隐形）。**它在这一行，不在标题旁边**：竖排的
@@ -1569,7 +1569,7 @@ export function TaskCardImpl({
             </span>
           </div>
         )}
-        <ConfigProvider theme={boardLocalTheme}>
+        <BoardConfigProvider>
           {subs.map((s, i) => (
             <div className="ink-subtask-row" key={`${t.id}-${i}`}>
               <Checkbox
@@ -1644,7 +1644,7 @@ export function TaskCardImpl({
               }}
             />
           )}
-        </ConfigProvider>
+        </BoardConfigProvider>
 
         {/* 附件（规格第六节最后一项）。**查看态下 attachments 为空整段不渲染
             列表/拾取框**——`data/` 里现有任务没有一条带附件，默认状态每张卡

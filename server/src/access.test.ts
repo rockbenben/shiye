@@ -7,10 +7,20 @@ function appFor(address: string) {
     remoteAddress: () => address,
     deviceToken: 'test-device',
     adminToken: 'test-admin',
+    dataRootId: 'data-root',
   });
 }
 
 describe('服务访问权限', () => {
+  it('仅通过回环地址访问时才返回数据目录标识', async () => {
+    const local = appFor('127.0.0.1');
+    const remote = appFor('192.0.2.1');
+    expect(await (await local.request('http://localhost/api/health')).json()).toMatchObject({ dataRootId: 'data-root' });
+    expect(await (await remote.request('http://localhost/api/health', {
+      headers: { authorization: 'Bearer test-admin' },
+    })).json()).not.toHaveProperty('dataRootId');
+  });
+
   it('健康检查可以探活, 私有接口需要配对, 配对设备可以读写任务', async () => {
     const app = appFor('192.0.2.1');
     const health = await app.request('/api/health');

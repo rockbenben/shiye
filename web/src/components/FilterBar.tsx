@@ -1,11 +1,11 @@
 import { useState } from 'react';
-import { Button, Checkbox, ConfigProvider, Input, Select } from 'antd';
+import { Button, Checkbox, Input, Select } from 'antd';
 import type { List, SmartFilter } from '../types.js';
 import { CONTEXT_LABEL, CONTEXTS, STATUS_LABEL, STATUSES } from '../lib/taskView.js';
 import { emptyFilter, isFilterEmpty } from '../lib/smartFilter.js';
 import { fileableLists } from '../lib/listIcon.js';
 import { describeFilter, type FilterLabels } from '../lib/describeFilter.js';
-import { boardLocalTheme } from '../theme.js';
+import { BoardConfigProvider } from '../ThemeProvider.js';
 import { PRI_LABEL_ALL } from './TaskFields.js';
 
 // 值和顺序从 `taskView.ts` 的 `STATUSES` 单一出处拿，不在这儿手抄一份——
@@ -296,7 +296,7 @@ export function FilterBar({ filter, onChange, lists, allTags, matched, total, on
   const tagOptions = allTags.map((t) => ({ value: t, label: t }));
 
   return (
-    <ConfigProvider theme={boardLocalTheme}>
+    <BoardConfigProvider>
       {/* 修复轮 1 · A：收起来的是一颗按钮，不是一个面板——边框/底色/内边距
           （`.ink-filter-bar-open`）只在展开时才套上，收起时容器只剩纯布局
           的 `.ink-filter-bar`（flex 对齐 + 间距），没有边框也没有 --sheet
@@ -404,6 +404,6 @@ export function FilterBar({ filter, onChange, lists, allTags, matched, total, on
           </>
         )}
       </div>
-    </ConfigProvider>
+    </BoardConfigProvider>
   );
 }

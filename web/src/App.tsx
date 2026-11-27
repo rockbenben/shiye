@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Alert, App as AntApp, Button, Col, ConfigProvider, Dropdown, Input, Modal, Row, Space } from 'antd';
+import { Alert, App as AntApp, Button, Col, Dropdown, Input, Modal, Row, Space } from 'antd';
 import { api, subscribe, type AgentStatus, type DataFile } from './api.js';
 import { BatchBar } from './components/BatchBar.js';
 import { BoardErrorBoundary } from './components/BoardErrorBoundary.js';
@@ -85,7 +85,7 @@ import { onLocalWrite, takeDirtyReadFailure } from './lib/localStore.js';
 import { useNotificationSchedule } from './lib/useNotificationSchedule.js';
 import { pushBackIfDirty, type PushSummary } from './lib/pushBack.js';
 import { nativeSharePort, subscribeShare } from './lib/shareNative.js';
-import { boardLocalTheme } from './theme.js';
+import { BoardConfigProvider } from './ThemeProvider.js';
 import type { AiReadiness, ConflictFile, Countdown, Folder, InboxItem, Insight, List, Proposal, Settings, SmartFilter, Status, Task, TaskContext, TrashItem } from './types.js';
 import type { StatusFilter } from './lib/taskView.js';
 
@@ -4654,7 +4654,7 @@ export function App() {
           `onSaveAsList` 不传：在「编辑这一份」的弹窗里再放一颗「存成新的」
           是两个动作挤在一处。
           局部 ConfigProvider 压 colorPrimary，理由同下面那个弹窗。 */}
-      <ConfigProvider theme={boardLocalTheme}>
+      <BoardConfigProvider>
         <Modal
           title={`编辑「${editingFilterList?.name ?? ''}」的筛选条件`}
           open={editingFilterList !== null}
@@ -4679,7 +4679,7 @@ export function App() {
             total={tasks.length}
           />
         </Modal>
-      </ConfigProvider>
+      </BoardConfigProvider>
 
       {/* 「存成智能清单」的命名弹窗——见 openSaveAsList/submitSaveAsList 定义
           处的注释。局部 ConfigProvider 压 colorPrimary：Modal 的 OK 按钮是
@@ -4687,7 +4687,7 @@ export function App() {
           群青），这两颗是用户自己按的/打的字，不是 AI 产出，照 FilterBar/
           TaskComposer 的既有解法局部压回 ink.you，见 theme.ts 顶部
           boardLocalTheme 的注释。 */}
-      <ConfigProvider theme={boardLocalTheme}>
+      <BoardConfigProvider>
         <Modal
           title="存成智能清单"
           open={savingList}
@@ -4724,7 +4724,7 @@ export function App() {
             只存筛选栏这几项，不含当前视图——比如在「已完成」视图上筛，存下的智能清单打开后不会只显示已完成的任务。
           </div>
         </Modal>
-      </ConfigProvider>
+      </BoardConfigProvider>
 
       <SettingsModal
         open={settingsOpen}

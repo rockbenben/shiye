@@ -31,7 +31,7 @@
     "dist:desktop": "npm run build && npm run build -w desktop && electron-builder --config desktop/electron-builder.yml --publish never"
   },
   "devDependencies": {
-    "@capacitor/cli": "^8.5.3",
+    "@capacitor/cli": "^8.6.3",
     "@testing-library/react": "^16.3.3",
     "@vitejs/plugin-react": "^6.1.2",
     "concurrently": "^10.0.6",
@@ -40,9 +40,13 @@
     "vitest": "^5.0.5"
   },
   "dependencies": {
-    "@capacitor/android": "^8.5.2",
-    "@capacitor/core": "^8.5.2",
+    "@capacitor/android": "^8.6.3",
+    "@capacitor/core": "^8.6.3",
     "@capacitor/local-notifications": "^8.3.1",
     "@capacitor/preferences": "^8.0.1"
+  },
+  "overrides": {
+    "glob@13": "^14.0.6",
+    "minimatch@>=7 <11.0.1": "^11.0.9"
   }
 }

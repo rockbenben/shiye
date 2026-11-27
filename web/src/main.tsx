@@ -1,10 +1,9 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { App as AntApp, ConfigProvider } from 'antd';
-import zhCN from 'antd/locale/zh_CN';
+import { App as AntApp } from 'antd';
 import 'antd/dist/reset.css';
 import './theme.css';
-import { theme } from './theme.js';
+import { ThemeProvider } from './ThemeProvider.js';
 import { App as TodoApp } from './App.js';
 import { apiBaseReady } from './lib/apiBase.js';
 
@@ -25,7 +24,7 @@ createRoot(document.getElementById('root')!).render(
         已归档的 docs/superpowers/specs/2026-08-12-ux-audit.md「两字按钮的空格不一致」。
         组件测试里用 `.textContent?.replace(/\s/g, '')` 按中文找按钮的写法
         仍然成立（这些测试本来就是防两种写法都能命中，不用因为这里关了就去改）。 */}
-    <ConfigProvider locale={zhCN} theme={theme} button={{ autoInsertSpace: false }}>
+    <ThemeProvider>
       {/* message.top：把提示浮层压到页眉下面。默认是 top: 8，浮层正好盖住整条
           页眉——而页眉上挂着「收件箱 N 条待拆解」「AI 建议 N 条待确认」这两个
           实时计数，提示要报告的往往就是它们的变化（接受一条建议、存下一条笔记），
@@ -35,6 +34,6 @@ createRoot(document.getElementById('root')!).render(
       <AntApp message={{ top: 76 }}>
         <TodoApp />
       </AntApp>
-    </ConfigProvider>
+    </ThemeProvider>
   </StrictMode>,
 );

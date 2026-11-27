@@ -127,6 +127,7 @@ const state = vi.hoisted(() => {
     /** `startServer` 要不要返回一个子进程句柄：false = 端口上已经有健康的自己
      *  （main.ts 走 null 那一支，不注册 onExit），true = 返回一个假句柄。 */
     startServerReturnsChild: false,
+    hasNsisInstallation: false,
     /** 假 `app.isPackaged` 由它供值：main.ts 的接线路由是 async 的，取值时刻
      *  晚于用例里翻标志的那一刻，所以必须是 getter（见下面 electron mock）。 */
     isPackaged: false,
@@ -295,6 +296,10 @@ vi.mock('./sse.js', () => ({
   subscribeSse: vi.fn((_url: string, cb: (event: string, data: unknown) => void) => {
     state.sseCallback = cb;
   }),
+}));
+vi.mock('./updatePrefs.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./updatePrefs.js')>()),
+  hasNsisInstallation: () => state.hasNsisInstallation,
 }));
 vi.mock('./agentFiles.js', () => ({
   ensureAgentFiles: vi.fn(),
@@ -652,6 +657,7 @@ describe('main.ts 真行为：打包的 Windows 上接线', () => {
   beforeAll(async () => {
     restorePlatform = usePackagedWindows();
     state.isPackaged = true;
+    state.hasNsisInstallation = true;
     vi.resetModules();
     state.handlers = {};
     state.lastWindow = null;
@@ -674,6 +680,7 @@ describe('main.ts 真行为：打包的 Windows 上接线', () => {
   afterAll(() => {
     restorePlatform();
     state.isPackaged = false;
+    state.hasNsisInstallation = false;
   });
 
   it('接线把 autoDownload 设 true、autoInstallOnAppQuit 显式设 false', () => {
@@ -961,12 +968,14 @@ describe('main.ts 真行为：Windows 开机那一次（argv 带 --hidden）', (
   // 这条是上面那条的反向证人：只测「带 --hidden 就藏」的话，把 `show` 写成
   // 常量 false 也全绿，而真实后果是双击 exe、点开始菜单快捷方式都只出托盘图标
   // ——窗口再也叫不出来，除非用户知道去点托盘。
-  it('同一台机器、同一个登录项，手动双击（argv 里没有 --hidden）→ 窗口照旧露面', async () => {
+  it('手动双击 ZIP 版会显示窗口，托盘不提供安装版的更新命令', async () => {
     restore = usePackagedWindows();
     state.isPackaged = true;
     process.argv = ['C:\\app.exe'];
     await bootAgain();
     expect(state.lastWindowOptions!.show).toBe(true);
+    expect(lastMenuLabels()).not.toContain('检查更新');
+    expect(lastMenuLabels()).not.toContain('自动检查更新');
   });
 
   // 「开机自启」开着 ≠ 这台机器上双击 exe 也要藏起来。两个信号各管各的：

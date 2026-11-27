@@ -1,8 +1,8 @@
 import { useState, type KeyboardEvent } from 'react';
-import { App as AntApp, Button, ConfigProvider, Input } from 'antd';
+import { App as AntApp, Button, Input } from 'antd';
 import type { Countdown } from '../types.js';
 import { countdownState, sortCountdowns } from '../lib/countdown.js';
-import { boardLocalTheme } from '../theme.js';
+import { BoardConfigProvider } from '../ThemeProvider.js';
 
 interface Props {
   rows: Countdown[];
@@ -82,7 +82,7 @@ export function CountdownView({ rows, now, onAdd, onDelete, onToggleYearly, onTo
 
   return (
     <div className="ink-cd-root">
-      <ConfigProvider theme={boardLocalTheme}>
+      <BoardConfigProvider>
         <div className="ink-cd-form">
           <Input
             className="ink-cd-title"
@@ -118,7 +118,7 @@ export function CountdownView({ rows, now, onAdd, onDelete, onToggleYearly, onTo
             添加
           </Button>
         </div>
-      </ConfigProvider>
+      </BoardConfigProvider>
 
       {rows.length === 0 ? (
         <p className="ink-empty-note">还没有纪念日。上面填一个日期就行——考试、生日、纪念日这种「不是任务、但想知道还有几天」的事。</p>

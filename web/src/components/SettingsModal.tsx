@@ -1,7 +1,8 @@
 import { claimUnboundChanges, unboundOfflineChanges } from '../lib/localStore.js';
 import { getApiBase, getInstanceId } from '../lib/apiBase.js';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
-import { App as AntApp, Button, ConfigProvider, Form, Input, Modal, Select, Typography } from 'antd';
+import { App as AntApp, Button, Form, Input, Modal, Select, Typography } from 'antd';
+import { GithubOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { api } from '../api.js';
 import type { List, Settings, WeekStart } from '../types.js';
@@ -10,7 +11,7 @@ import { NAV_GROUPS, NAV_GROUP_LABEL, RAIL_GROUPS, type NavGroup } from '../lib/
 import { REMIND_PRESETS } from '../lib/remindPreset.js';
 import { getShowCodingPlans } from '../lib/showCodingPlans.js';
 import { getAiBaseUrlHistory, pushAiBaseUrl } from '../lib/aiBaseUrlHistory.js';
-import { boardLocalTheme } from '../theme.js';
+import { BoardConfigProvider } from '../ThemeProvider.js';
 import { ServerSetup } from './ServerSetup.js';
 import { PRI_LABEL_ALL } from './TaskFields.js';
 import { AiSettingsSection, SwitchItem, NumberItem } from './AiSettingsSection.js';
@@ -49,8 +50,7 @@ interface Props {
  * 更多设置 / 关联与导入 / 共享协作 / 快捷键 / 关于）。
  *
  * 少掉的那几段是**这个应用里不存在的东西**，不是漏了：没有账户（本地优先、
- * 不登录）、没有会员、没有共享协作。「外观」也没有——这一套配色是这个应用的
- * 立意（暖纸 + 双色墨水，群青是配给制），做成可换的主题等于把它拆了。
+ * 不登录）、没有会员、没有共享协作。明暗外观跟随系统。
  *
  * `needsDraft` = 这一页要不要「读得到服务上的设置」。分区里有两页不需要
  * （导航显示存 localStorage、服务地址存这台设备本地）——**离线时它们照样得
@@ -447,6 +447,11 @@ export function SettingsModal({ open, value, onClose, onSave, navOptions, navMod
     if (section === 'about') {
       return (
         <>
+          <Typography.Paragraph>
+            <Typography.Link href="https://github.com/rockbenben/shiye" target="_blank" rel="noopener noreferrer">
+              <GithubOutlined aria-hidden="true" /> GitHub 项目主页
+            </Typography.Link>
+          </Typography.Paragraph>
           <Typography.Paragraph type="secondary" style={{ marginTop: 0, fontSize: 12 }}>
             数据存在这个文件夹的 data/ 下，一条记录一个文件。AI 不直接改这些文件，只写 outbox-*.json，服务发现后自动合并进去再删掉它——所以 data/ 下偶尔会看到一闪而过的 outbox-*.json，是正常现象。这里的设置（webhook 地址、系统通知开关…）不在 data/ 里，存在这台机器本地，不会跟着 data/ 一起同步到别的设备——手机上关掉系统通知，电脑上的不会跟着没。这个页面会跟着改动自己刷新。
           </Typography.Paragraph>
@@ -496,7 +501,7 @@ export function SettingsModal({ open, value, onClose, onSave, navOptions, navMod
        行内样式，也不是 CSS hack。boardLocalTheme 是跟 TaskBoard.tsx 共用的
        同一份具名导出，不是这里再 inline 一份。 */
     return (
-      <ConfigProvider theme={boardLocalTheme}>
+      <BoardConfigProvider>
         {/* ink-settings-form：拉开每一项之间的距离。antd 默认的间距下，一项的
             说明文字跟下一项的标签挨得跟它自己的控件一样近，几项设置糊成一段。 */}
         <Form layout="vertical" className="ink-settings-form">
@@ -670,7 +675,7 @@ export function SettingsModal({ open, value, onClose, onSave, navOptions, navMod
             </>
           )}
         </Form>
-      </ConfigProvider>
+      </BoardConfigProvider>
     );
   };
 
@@ -699,6 +704,7 @@ export function SettingsModal({ open, value, onClose, onSave, navOptions, navMod
       title="设置"
       className="ink-setmodal"
       classNames={{ body: 'ink-set' }}
+      centered
       destroyOnHidden
     >
       {/* 左边一列分区、右边正文——照滴答清单那张设置弹层的形状。

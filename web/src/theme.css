@@ -20,6 +20,7 @@
      原样（`theme.test.ts` 里那几条 AA 断言盯着）；`--dim` 顺带压深了 1%
      明度，把它对纸的对比度从 4.69 补回 4.90——纯转色相会让它的 AA 余量从
      0.44 缩到 0.19，太薄。 */
+  color-scheme: light dark;
   --paper: #EFEDE8;
   --sheet: #FAF8F5;
   --ink-you: #211F1D;
@@ -109,6 +110,30 @@
   --font-cjk: "PingFang SC", "Microsoft YaHei", "Hiragino Sans GB", sans-serif;
   --font-serif: "Songti SC", "SimSun", "Noto Serif SC", Constantia, Cambria, serif;
   --font-mono: Consolas, "Cascadia Code", ui-monospace, monospace;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #1D1B19;
+    --sheet: #282522;
+    --ink-you: #F1ECE4;
+    --ink-ai: #AEB8FF;
+    --overdue: #FFAB83;
+    --rule: #615950;
+    --scrollbar: #908477;
+    --dim: #C0B4A6;
+    --rail-surface: #211F1D;
+    --workspace-canvas: var(--paper);
+    --workspace-panel: var(--sheet);
+    --workspace-subtle: #302B26;
+    --workspace-hover: #3B342E;
+    --workspace-line: #4D453E;
+    --workspace-accent: var(--ink-you);
+    --workspace-active: #433A32;
+    --pri-3: #FA9B90;
+    --pri-2: #F3C486;
+    --pri-1: #B5BECA;
+  }
 }
 
 html,
@@ -4017,7 +4042,7 @@ body {
   gap: 0;
   /* 高度钉住：分区多的那几页（任务默认值有五项）和只有一句话的那几页
      （关于）之间，弹层不该整个跳一下高度。 */
-  min-height: 420px;
+  min-height: min(420px, 70vh);
   max-height: 70vh;
 }
 
@@ -4063,6 +4088,7 @@ body {
 .ink-set-pane {
   flex: 1 1 auto;
   min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   padding-left: 20px;
@@ -4072,7 +4098,10 @@ body {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  overflow-wrap: break-word;
 }
+
+.ink-set-body code { overflow-wrap: anywhere; }
 
 /* 「保存」那一条。上面一道线跟正文分开——它不属于最后那一项设置。 */
 .ink-set-foot {

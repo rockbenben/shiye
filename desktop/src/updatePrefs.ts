@@ -1,5 +1,16 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, extname, join } from 'node:path';
+
+export function hasNsisInstallation(executable: string, resources: string): boolean {
+  // electron-builder 的 NSIS 向导才会在 EXE 同级写入卸载器。ZIP 也含更新配置。
+  const uninstall = `Uninstall ${basename(executable, extname(executable))}.exe`;
+  try {
+    return !!statSync(join(dirname(executable), uninstall), { throwIfNoEntry: false })?.isFile()
+      && !!statSync(join(resources, 'app-update.yml'), { throwIfNoEntry: false })?.isFile();
+  } catch {
+    return false;
+  }
+}
 
 /**
  * 托盘那个「自动检查更新」checkbox 的持久化（D1：默认关——这项目对外承诺

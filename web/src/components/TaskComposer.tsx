@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { App as AntApp, Button, Card, ConfigProvider, Space } from 'antd';
+import { App as AntApp, Button, Card, Space } from 'antd';
 import type { List, Task } from '../types.js';
 import type { StatusFilter } from '../lib/taskView.js';
 import { createdNote } from '../lib/createdNote.js';
@@ -7,7 +7,7 @@ import { clearDraft, stashDraft, takeDraft } from '../lib/draftStash.js';
 import { parseIgnoring } from '../lib/smartInput.js';
 import { mergePicked, type ComposeDefaults } from '../lib/composeDefaults.js';
 import { presetToRemindAt } from '../lib/remindPreset.js';
-import { boardLocalTheme } from '../theme.js';
+import { BoardConfigProvider } from '../ThemeProvider.js';
 import { TaskFields, emptyDraft, type TaskDraft } from './TaskFields.js';
 import { SmartHint } from './SmartHint.js';
 
@@ -282,7 +282,7 @@ export function TaskComposer({ onCreate, onClose, pinnedDue, view, boardFilter, 
             TaskFields 外层这层 ConfigProvider 的注释）——不套的话「新任务」
             表单里的截止/提醒 DatePicker 是群青，跟这个应用「群青是配给制」
             的规矩冲突，见 final-review.md I3。 */}
-        <ConfigProvider theme={boardLocalTheme}>
+        <BoardConfigProvider>
           <TaskFields
             value={draft}
             onChange={setDraft}
@@ -300,7 +300,7 @@ export function TaskComposer({ onCreate, onClose, pinnedDue, view, boardFilter, 
             onSubmit={() => void submit()}
             onCancel={dismiss}
           />
-        </ConfigProvider>
+        </BoardConfigProvider>
         {/* 识别到什么、原话里哪几个字被读走了，都摆出来再让他按「添加」——**认走的
             那几个字会从标题里消失**，这是最需要提前说清楚的一件事，事后才发现标题
             少了半句跟建错了没区别。「取消识别」就在旁边，一步能退回原样。 */}

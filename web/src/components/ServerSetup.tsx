@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { Alert, Button, ConfigProvider, Input, Space } from 'antd';
+import { Alert, Button, Input, Space } from 'antd';
 import { deviceHeaders, getApiBase, getDeviceToken, saveConnection } from '../lib/apiBase.js';
-import { boardLocalTheme } from '../theme.js';
+import { BoardConfigProvider } from '../ThemeProvider.js';
 
 /**
  * 客户端认的接口版本号。跟 `server/src/app.ts` 的 `API_VERSION` 手动保持一致
@@ -144,7 +144,7 @@ export function ServerSetup({ onSaved = () => window.location.reload() }: Props)
   };
 
   return (
-    <ConfigProvider theme={boardLocalTheme}>
+    <BoardConfigProvider>
       <div className="ink-server-setup">
         <Input
           aria-label="服务地址"
@@ -175,6 +175,6 @@ export function ServerSetup({ onSaved = () => window.location.reload() }: Props)
         )}
         {saveError && <Alert type="error" message={saveError} />}
       </div>
-    </ConfigProvider>
+    </BoardConfigProvider>
   );
 }

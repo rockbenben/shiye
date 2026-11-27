@@ -1,4 +1,4 @@
-import type { ThemeConfig } from 'antd';
+import { theme as antTheme, type ThemeConfig } from 'antd';
 
 /**
  * 两种墨水的调色板——唯一定义这几个色值的地方。`theme.css` 里 `:root` 的
@@ -36,6 +36,19 @@ export const FONT_CJK = '"PingFang SC","Microsoft YaHei","Hiragino Sans GB",sans
 export const FONT_SERIF = '"Songti SC","SimSun","Noto Serif SC",Constantia,Cambria,serif';
 export const FONT_MONO = 'Consolas,"Cascadia Code",ui-monospace,monospace';
 
+type InkPalette = { [Key in keyof typeof ink]: string };
+
+// 与 theme.css 的系统深色调色板同步。
+export const darkInk: InkPalette = {
+  paper: '#1D1B19',
+  sheet: '#282522',
+  you: '#F1ECE4',
+  ai: '#AEB8FF',
+  overdue: '#FFAB83',
+  rule: '#615950',
+  dim: '#C0B4A6',
+};
+
 /**
  * antd 6 的 ThemeConfig。视觉全部走 token——不在组件上写行内样式覆盖。
  *
@@ -61,13 +74,15 @@ export const FONT_MONO = 'Consolas,"Cascadia Code",ui-monospace,monospace';
  * 就是这份局部值，不是全局的群青。这是 antd 官方支持的嵌套主题机制，不是行内
  * 样式或 CSS hack，分别见 SettingsModal.tsx 和 TaskBoard.tsx。
  */
-export const theme: ThemeConfig = {
+const createTheme = (ink: InkPalette, dark: boolean): ThemeConfig => ({
+  algorithm: dark ? antTheme.darkAlgorithm : antTheme.defaultAlgorithm,
   token: {
     colorPrimary: ink.ai,
     colorBgLayout: ink.paper,
     colorBgContainer: ink.sheet,
     colorBgElevated: ink.sheet,
     colorTextBase: ink.you,
+    ...(dark ? { colorTextLightSolid: ink.paper } : {}),
     /**
      * **次要文字也走 `ink.dim`，不留 antd 那份 45% 墨。**
      *
@@ -115,7 +130,7 @@ export const theme: ThemeConfig = {
     colorTextSecondary: ink.dim,
     colorTextTertiary: ink.dim,
     colorTextQuaternary: ink.dim,
-    colorTextDisabled: 'rgba(33,31,29,0.25)',
+    colorTextDisabled: dark ? 'rgba(241,236,228,0.35)' : 'rgba(33,31,29,0.25)',
     /**
      * **禁用态必须显式钉回去。**
      *
@@ -203,7 +218,10 @@ export const theme: ThemeConfig = {
       borderRadiusLG: 12,
     },
   },
-};
+});
+
+export const theme = createTheme(ink, false);
+export const darkTheme = createTheme(darkInk, true);
 
 /**
  * SettingsModal 的两个 Switch、TaskBoard 的子任务 Checkbox 和编辑态的
@@ -238,4 +256,8 @@ export const theme: ThemeConfig = {
  */
 export const boardLocalTheme: ThemeConfig = {
   token: { colorPrimary: ink.you, controlItemBgActive: ink.rule, controlHeightSM: 24 },
+};
+
+export const darkBoardLocalTheme: ThemeConfig = {
+  token: { colorPrimary: darkInk.you, controlItemBgActive: darkInk.rule, controlHeightSM: 24 },
 };

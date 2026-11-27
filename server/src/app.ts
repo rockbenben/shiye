@@ -385,9 +385,7 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
     return result.ok ? c.json(result, 202) : c.json(result, 409);
   });
 
-  // version：桌面本机探活（index.ts 的 alreadyOurs()、desktop/src/serverChild.ts
-  // 的 isHealthy()）只看 ok，多出这个字段不影响它们——两处都只判断
-  // `json.ok === true`，没有校验整个对象形状。加它是为了手机那条路：
+  // version 用于手机上的连接测试：
   // ServerSetup.tsx 的「测试连接」要能分清「不是办事师爷」和「是办事师爷但版本对不上」，
   // 没有这个字段就永远只有二选一。
   //
@@ -400,6 +398,7 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
     const pairingRequired = decision && !decision.admin && !decision.hasCredential;
     return c.json({
       ok: true, version: API_VERSION,
+      ...(decision?.local && access?.dataRootId ? { dataRootId: access.dataRootId } : {}),
       ...(pairingRequired ? { pairingRequired } : access?.instanceId ? { instanceId: access.instanceId } : {}),
     });
   });

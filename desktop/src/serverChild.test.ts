@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
+import { createHash } from 'node:crypto';
+import { realpathSync } from 'node:fs';
 import { startServer, waitUntilHealthy, describeLaunchFailure } from './serverChild.js';
 import type { ResolvedPaths } from './paths.js';
 
@@ -24,14 +26,19 @@ function fakeChild() {
 const spawn = () => vi.fn((..._args: unknown[]) => fakeChild());
 
 const notOurs = vi.fn(async () => { throw new Error('ECONNREFUSED'); }) as unknown as typeof fetch;
-const isOurs = vi.fn(async () => new Response(JSON.stringify({ ok: true }), {
-  status: 200, headers: { 'content-type': 'application/json' },
-})) as unknown as typeof fetch;
+const existingDir = process.cwd();
+const health = () => Response.json({
+  ok: true,
+  dataRootId: createHash('sha256').update(realpathSync.native(existingDir)).digest('hex'),
+});
+const isOurs = vi.fn(async () => health()) as unknown as typeof fetch;
 
 describe('startServer：端口上已经有一个我们自己', () => {
   it('不重复起——用户可能已经双击过启动.cmd', async () => {
     const spawnFn = vi.fn();
-    const h = await startServer({ paths, port: 30035, spawnFn: spawnFn as never, fetchFn: isOurs });
+    const h = await startServer({
+      paths: { ...paths, dataDir: existingDir }, port: 30035, spawnFn: spawnFn as never, fetchFn: isOurs,
+    });
     expect(h).toBeNull();
     expect(spawnFn).not.toHaveBeenCalled();
   });
@@ -43,19 +50,31 @@ describe('startServer：端口上已经有一个我们自己', () => {
     const seen: string[] = [];
     const probe = (async (u: string) => {
       seen.push(String(u));
-      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      return health();
     }) as unknown as typeof fetch;
-    await startServer({ paths, port: 31111, spawnFn: vi.fn() as never, fetchFn: probe });
+    await startServer({
+      paths: { ...paths, dataDir: existingDir }, port: 31111, spawnFn: vi.fn() as never, fetchFn: probe,
+    });
     expect(seen[0]).toContain('/api/health');
     expect(seen[0]).toContain('31111');
   });
 
-  it('回的不是 ok:true 就当没有——别的程序占着这个端口', async () => {
+  it('别的程序占着端口时拒绝连接和启动', async () => {
     const someoneElse = (async () => new Response('<html>别人的服务</html>', { status: 200 })) as unknown as typeof fetch;
     const spawnFn = spawn();
-    const h = await startServer({ paths, port: 30035, spawnFn: spawnFn as never, fetchFn: someoneElse });
-    expect(h).not.toBeNull();
-    expect(spawnFn).toHaveBeenCalled();
+    await expect(startServer({ paths, port: 30035, spawnFn: spawnFn as never, fetchFn: someoneElse }))
+      .rejects.toThrow('端口 30035');
+    expect(spawnFn).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, 'different-root'])('拒绝回了 ok:true 但无法核对目录的服务（%s）', async (dataRootId) => {
+    const fetchFn = vi.fn(async () => Response.json({ ok: true, dataRootId })) as unknown as typeof fetch;
+    const spawnFn = spawn();
+    await expect(startServer({
+      paths: { ...paths, dataDir: existingDir }, port: 30035, spawnFn: spawnFn as never, fetchFn,
+    })).rejects.toThrow('无法确认使用同一个数据目录');
+    expect(spawnFn).not.toHaveBeenCalled();
+    await expect(waitUntilHealthy(30035, existingDir, { fetchFn })).rejects.toThrow('端口 30035');
   });
 });
 
@@ -221,7 +240,7 @@ describe('startServer：停', () => {
 describe('waitUntilHealthy：main.ts 在 loadURL 之前拿它等服务真的起来', () => {
   it('第一次探测就通——不 sleep，直接返回 true', async () => {
     const sleepFn = vi.fn(async () => {});
-    const ok = await waitUntilHealthy(30035, { fetchFn: isOurs, sleepFn });
+    const ok = await waitUntilHealthy(30035, existingDir, { fetchFn: isOurs, sleepFn });
     expect(ok).toBe(true);
     expect(sleepFn).not.toHaveBeenCalled();
   });
@@ -231,10 +250,10 @@ describe('waitUntilHealthy：main.ts 在 loadURL 之前拿它等服务真的起�
     const fetchFn = (async () => {
       calls += 1;
       if (calls < 3) throw new Error('ECONNREFUSED');
-      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      return health();
     }) as unknown as typeof fetch;
     const sleepFn = vi.fn(async () => {});
-    const ok = await waitUntilHealthy(30035, { fetchFn, sleepFn });
+    const ok = await waitUntilHealthy(30035, existingDir, { fetchFn, sleepFn });
     expect(ok).toBe(true);
     expect(calls).toBe(3);
     expect(sleepFn).toHaveBeenCalledTimes(2); // 两次失败之间各等一次
@@ -245,10 +264,10 @@ describe('waitUntilHealthy：main.ts 在 loadURL 之前拿它等服务真的起�
     const fetchFn = (async () => {
       calls += 1;
       if (calls < 2) throw new Error('ECONNREFUSED');
-      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      return health();
     }) as unknown as typeof fetch;
     const sleepFn = vi.fn(async () => {});
-    await waitUntilHealthy(30035, { fetchFn, sleepFn, intervalMs: 777 });
+    await waitUntilHealthy(30035, existingDir, { fetchFn, sleepFn, intervalMs: 777 });
     expect(sleepFn).toHaveBeenCalledWith(777);
   });
 
@@ -265,7 +284,7 @@ describe('waitUntilHealthy：main.ts 在 loadURL 之前拿它等服务真的起�
       fetchCalls += 1;
       throw new Error('ECONNREFUSED');
     }) as unknown as typeof fetch;
-    const ok = await waitUntilHealthy(30035, { fetchFn, sleepFn, nowFn, timeoutMs: 20 });
+    const ok = await waitUntilHealthy(30035, existingDir, { fetchFn, sleepFn, nowFn, timeoutMs: 20 });
     expect(ok).toBe(false);
     expect(fetchCalls).toBe(2);
     expect(sleepFn).toHaveBeenCalledTimes(1);
@@ -280,7 +299,7 @@ describe('waitUntilHealthy：main.ts 在 loadURL 之前拿它等服务真的起�
     let nowCalls = 0;
     const nowFn = () => (nowCalls++ === 0 ? 0 : 1000); // 第一次探测完，deadline 已经过去了
     const sleepFn = vi.fn(async () => {});
-    await waitUntilHealthy(30035, { fetchFn, sleepFn, nowFn, timeoutMs: 20 });
+    await waitUntilHealthy(30035, existingDir, { fetchFn, sleepFn, nowFn, timeoutMs: 20 });
     expect(sleepFn).not.toHaveBeenCalled();
     expect(fetchCalls).toBe(1);
   });

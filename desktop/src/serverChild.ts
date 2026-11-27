@@ -1,4 +1,6 @@
 import { spawn as spawnNode } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { realpathSync } from 'node:fs';
 import type { ResolvedPaths } from './paths.js';
 
 /**
@@ -64,15 +66,28 @@ export interface StartOptions {
 /** 跟 server/src/index.ts 的 `alreadyOurs()` 一个数——同一个探测超时。 */
 const PROBE_TIMEOUT_MS = 1500;
 
-// 导出给 main.ts 复用（见下面的 waitUntilHealthy）：起服务和探活是不是我们自己
-// 用的是同一条判断，不该抄两份。
-export async function isHealthy(port: number, fetchFn: typeof fetch): Promise<boolean> {
+async function probeServer(port: number, dataDir: string, fetchFn: typeof fetch): Promise<'unreachable' | 'match' | 'occupied'> {
+  let response: Response;
   try {
-    const r = await fetchFn(`http://localhost:${port}/api/health`, { signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
-    return r.ok && ((await r.json()) as { ok?: unknown }).ok === true;
+    response = await fetchFn(`http://localhost:${port}/api/health`, {
+      redirect: 'manual',
+      signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+    });
   } catch {
-    return false;
+    return 'unreachable';
   }
+  if (!response.ok) return 'occupied';
+  try {
+    const report = await response.json() as { ok?: unknown; dataRootId?: unknown };
+    const expected = createHash('sha256').update(realpathSync.native(dataDir)).digest('hex');
+    return report.ok === true && report.dataRootId === expected ? 'match' : 'occupied';
+  } catch {
+    return 'occupied';
+  }
+}
+
+function occupiedPort(port: number): Error {
+  return new Error(`端口 ${port} 上的服务无法确认使用同一个数据目录。请关闭占用端口的服务后重试。`);
 }
 
 export interface WaitOptions {
@@ -93,7 +108,7 @@ export interface WaitOptions {
  * 先探一次再决定要不要等：`startServer` 返回 `null`（端口上已经有一个健康的
  * 我们自己）时不该再白等一个 `intervalMs`。
  */
-export async function waitUntilHealthy(port: number, opts: WaitOptions = {}): Promise<boolean> {
+export async function waitUntilHealthy(port: number, dataDir: string, opts: WaitOptions = {}): Promise<boolean> {
   const fetchFn = opts.fetchFn ?? fetch;
   const sleepFn = opts.sleepFn ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const nowFn = opts.nowFn ?? Date.now;
@@ -102,7 +117,9 @@ export async function waitUntilHealthy(port: number, opts: WaitOptions = {}): Pr
 
   const deadline = nowFn() + timeoutMs;
   for (;;) {
-    if (await isHealthy(port, fetchFn)) return true;
+    const probe = await probeServer(port, dataDir, fetchFn);
+    if (probe === 'match') return true;
+    if (probe === 'occupied') throw occupiedPort(port);
     if (nowFn() >= deadline) return false;
     await sleepFn(intervalMs);
   }
@@ -116,9 +133,9 @@ export async function startServer(o: StartOptions): Promise<ChildHandle | null> 
   // 用户可能已经双击过 启动.cmd：旧进程占着这个端口时，新进程绑端口会
   // EADDRINUSE 悄悄死掉（server/src/index.ts 的 'error' 处理会 exit(1)），
   // 窗口一闪就没了。先探一下，是我们自己就直接复用，不重复起第二个。
-  if (await isHealthy(o.port, fetchFn)) {
-    return null;
-  }
+  const probe = await probeServer(o.port, o.paths.dataDir, fetchFn);
+  if (probe === 'match') return null;
+  if (probe === 'occupied') throw occupiedPort(o.port);
 
   // process.execPath 而不是字面量 'node'：打包后用户机器上不一定装了 node，
   // 但 Electron 自带的那个二进制本身就是一份 Node 运行时——加

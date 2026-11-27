@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { loadAutoCheck, saveAutoCheck } from './updatePrefs.js';
+import { hasNsisInstallation, loadAutoCheck, saveAutoCheck } from './updatePrefs.js';
 
 let dir: string; const file = () => join(dir, 'update-prefs.json');
 const logs: string[] = []; const log = (m: string) => { logs.push(m); };
@@ -10,6 +10,18 @@ beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'shiye-prefs-')); logs.lengt
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 describe('updatePrefs', () => {
+  it('ZIP 带更新配置也不算安装版，NSIS 卸载器和配置都在时才开启更新', () => {
+    const executable = join(dir, '办事师爷.exe');
+    const feed = join(dir, 'app-update.yml');
+    const uninstaller = join(dir, 'Uninstall 办事师爷.exe');
+    writeFileSync(feed, '');
+    expect(hasNsisInstallation(executable, dir)).toBe(false);
+    writeFileSync(uninstaller, '');
+    expect(hasNsisInstallation(executable, dir)).toBe(true);
+    rmSync(feed);
+    expect(hasNsisInstallation(executable, dir)).toBe(false);
+  });
+
   it('文件不存在 = 默认关（D1 拍板：不联网是默认，开是选择）', () => {
     expect(loadAutoCheck(file(), log)).toBe(false);
     expect(existsSync(file())).toBe(false); // 读不该顺手造文件

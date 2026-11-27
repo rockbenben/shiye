@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { theme as antdTheme } from 'antd';
-import { boardLocalTheme, ink, theme } from './theme.js';
+import { boardLocalTheme, darkInk, darkTheme, ink, theme } from './theme.js';
 
 const { getDesignToken } = antdTheme;
 
@@ -80,6 +80,20 @@ describe('调色板：theme.ts 和 theme.css 是同一批值', () => {
   it('清点：这张表覆盖了 ink 里的每一个颜色——新加一个颜色而忘了在 CSS 里加，这儿会红', () => {
     const colors = Object.entries(ink).filter(([, v]) => /^#[0-9A-Fa-f]{6}$/.test(String(v))).map(([k]) => k);
     expect(PAIRS.map(([k]) => k).sort()).toEqual(colors.sort());
+  });
+
+  it('深色 CSS 与 Ant Design 使用同一批颜色，正文、次要字和时间状态达到 AA', () => {
+    const darkCss = css.split('@media (prefers-color-scheme: dark)')[1]?.split('}')[0] ?? '';
+    for (const [key, cssVar] of PAIRS) {
+      expect(darkCss).toContain(`--${cssVar}: ${darkInk[key]};`);
+    }
+    const tokens = getDesignToken(darkTheme);
+    expect(contrastRatio(tokens.colorTextLightSolid, darkInk.ai)).toBeGreaterThanOrEqual(4.5);
+    for (const surface of [darkInk.paper, darkInk.sheet]) {
+      for (const foreground of [tokens.colorText, tokens.colorTextSecondary, darkInk.ai, darkInk.overdue]) {
+        expect(contrastRatio(foreground, surface)).toBeGreaterThanOrEqual(4.5);
+      }
+    }
   });
 });
 

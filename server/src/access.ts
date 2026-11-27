@@ -6,6 +6,7 @@ export interface ApiAccessOptions {
   deviceToken?: string;
   adminToken?: string;
   instanceId?: string;
+  dataRootId?: string;
 }
 
 const loopback = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
@@ -25,7 +26,7 @@ export function requestAccess(c: Context, options: ApiAccessOptions) {
   const token = presented.startsWith('Bearer ') ? presented.slice(7) : '';
   const local = loopback.has(options.remoteAddress(c) ?? '') && localHost.has(new URL(c.req.url).hostname);
   const adminToken = matches(token, options.adminToken);
-  return { admin: local || adminToken, hasCredential: adminToken || matches(token, options.deviceToken) };
+  return { local, admin: local || adminToken, hasCredential: adminToken || matches(token, options.deviceToken) };
 }
 
 export function apiAccess(options: ApiAccessOptions): MiddlewareHandler {

@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { Button, ConfigProvider, DatePicker, Input, InputNumber, Space } from 'antd';
+import { Button, DatePicker, Input, InputNumber, Space } from 'antd';
 import dayjs from 'dayjs';
 import type { List, Reminder, Repeat, TaskContext } from '../types.js';
 import { CONTEXT_LABEL, CONTEXTS } from '../lib/taskView.js';
@@ -9,7 +9,7 @@ import { NotesEditor } from './NotesEditor.js';
 import { activePresets, choiceKey, choiceToRemindAt, REMIND_CHOICES, setNthReminder, togglePreset } from '../lib/remindPreset.js';
 import { fileableLists } from '../lib/listIcon.js';
 import { formKey } from '../lib/keymap.js';
-import { boardLocalTheme } from '../theme.js';
+import { BoardConfigProvider } from '../ThemeProvider.js';
 
 /**
  * 一张任务卡能手填的字段。**名单不在这儿抄**——正本是下面的 `TaskDraft`，
@@ -679,7 +679,7 @@ export function TaskFields({ value, onChange, smartPreview, autoFocusTitle, list
           colorPrimary（群青），而群青是配给制、只标 AI 产出——「选一档提醒」
           是人的动作。跟 FocusStats 补记那排同一个解法。 */}
           {shownChoices.length > 0 ? (
-            <ConfigProvider theme={boardLocalTheme}>
+            <BoardConfigProvider>
               <Space wrap size={4}>
                 {shownChoices.map((c) => {
               const on = lit.has(choiceKey(c));
@@ -699,7 +699,7 @@ export function TaskFields({ value, onChange, smartPreview, autoFocusTitle, list
                 );
                 })}
               </Space>
-            </ConfigProvider>
+            </BoardConfigProvider>
           ) : (
             /* 算不出锚点时整排消失 —— **但不能就这么没了**。
              *

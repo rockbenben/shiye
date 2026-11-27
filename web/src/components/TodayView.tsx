@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { App as AntApp, Button, ConfigProvider } from 'antd';
+import { App as AntApp, Button } from 'antd';
 import {
   DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent,
 } from '@dnd-kit/core';
@@ -9,7 +9,7 @@ import { applyMove, isDoneToday, isInTodayView, isTaskOverdue, moveTo, sortToday
 import { FIRST_RUN_HINT, isFirstRun } from '../lib/firstRun.js';
 import { todayMetaLabel } from '../lib/workload.js';
 import { habitStreak } from '../lib/habit.js';
-import { boardLocalTheme } from '../theme.js';
+import { BoardConfigProvider } from '../ThemeProvider.js';
 import type { Density } from '../lib/density.js';
 import { useCancelStuckDrag } from '../lib/dnd.js';
 import { clickToSelection, type SelState } from '../lib/selection.js';
@@ -436,7 +436,7 @@ export function TodayView({ tasks, preRead, now, onPatch, onEditTask, onDelete, 
   const dragTitle = status === null ? '拖动可以调整顺序' : '上一次调整还没落定';
 
   return (
-    <ConfigProvider theme={boardLocalTheme}>
+    <BoardConfigProvider>
       {/* 「按来源」给每一组都包了 <section aria-labelledby> + <h2>——不然渲染出来
           是一个没有名字的 region，标题导航（屏幕阅读器按 H 跳）也无从可跳，见
           TaskBoard.tsx 的 GroupSection。这个视图取代了原来的默认落地页，同一条
@@ -665,6 +665,6 @@ export function TodayView({ tasks, preRead, now, onPatch, onEditTask, onDelete, 
           </details>
         )}
       </section>
-    </ConfigProvider>
+    </BoardConfigProvider>
   );
 }

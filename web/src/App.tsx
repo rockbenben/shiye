@@ -275,7 +275,7 @@ const BANNER_CLOSE = (
 export function App() {
   const { message, modal } = AntApp.useApp();
   const [inbox, setInbox] = useState<InboxItem[]>([]);
-  const [recordRequest, setRecordRequest] = useState<{ id?: string; query?: string }>();
+  const [recordRequest, setRecordRequest] = useState<{ id?: string; query?: string; suggestions?: boolean }>();
   const [reviewTab, setReviewTab] = useState<'tasks' | 'ideas'>('tasks');
   const [inboxLoaded, setInboxLoaded] = useState(false);
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -2490,17 +2490,9 @@ export function App() {
         taskTitle={(id) => tasks.find((t) => t.id === id)?.title}
         onOpenTask={openTask}
         onDelete={(id) => guard(() => api.deleteInbox(id))}
-        // **不经 guard()**：失败必须让 RedoButton 自己 await 到，把他刚打的那句
-        // 要求留在框里——跟下面 onEditText 是同一条理由。成功那句话在这儿说，
-        // 因为 `trashed` / `started` 两个数只有这一层拿得到。
         onRedo={async (id, note) => {
-          const r = await api.redoInbox(id, note);
-          const moved = r.trashed > 0 ? `上一轮的 ${r.trashed} 条已经移进垃圾箱，` : '';
-          // `started: false` = 单飞锁挡住了（正有一次拆解或回顾在跑）。前三件事
-          // 都已经落盘了，不能说成失败，但也不能说「正在重新拆解」——那是假话。
-          void message[r.started ? 'success' : 'warning'](r.started
-            ? `${moved}AI 正在重新拆解`
-            : `${moved}这条已经翻回未处理；有一次 AI 正在跑，等它结束后再拆一次`);
+          await api.redoInbox(id, note);
+          void message.success('AI 正在准备预览');
         }}
         onMakeTask={makeTaskFromInbox}
         // 同一类：失败要让 InboxRow await 到，把拆到一半的草稿留着。
@@ -3227,7 +3219,7 @@ export function App() {
     // 没发生」一模一样。skipped（没产出汇报）仍然是普通告知，照走。
     if (agentState === 'ok' && agentKind === 'board') return undefined;
     // 拆解成功那条带着「查看任务」，10 秒——6 秒不够读完再抬手点；其余仍按 6 秒。
-    let left = agentState === 'ok' && (agentKind === 'expand' || agentKind === undefined)
+    let left = agentState === 'ok' && (agentKind === 'expand' || agentKind === 'redo' || agentKind === undefined)
       ? AGENT_OK_EXPAND_TOAST_MS
       : AGENT_TOAST_MS;
     let since: number | null = null;
@@ -3989,8 +3981,17 @@ export function App() {
                   <Button size="small" onClick={() => { setSettingsSection('ai'); setSettingsOpen(true); }}>
                     去设置
                   </Button>
-                ) : agentResult.state === 'ok' && (agentResult.kind === 'expand' || agentResult.kind === undefined) ? (
-                  <Button size="small" onClick={() => navigate('source')}>查看任务</Button>
+                ) : agentResult.state === 'ok' && (agentResult.actionCount || agentResult.kind === 'expand' || agentResult.kind === undefined) ? (
+                  <Space wrap>
+                    {(agentResult.kind === 'expand' || agentResult.kind === undefined) &&
+                      <Button size="small" onClick={() => navigate('source')}>查看任务</Button>}
+                    {!!agentResult.actionCount && (
+                      <Button size="small" onClick={() => {
+                        setRecordRequest({ suggestions: true });
+                        navigate('inbox');
+                      }}>待确认建议</Button>
+                    )}
+                  </Space>
                 ) : undefined
               }
               onClose={() => setAgentResult(null)}

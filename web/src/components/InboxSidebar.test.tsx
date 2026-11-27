@@ -65,8 +65,8 @@ describe('InboxSidebar：重新拆解按钮', () => {
     const onRedo = vi.fn();
     const confirm = openRedo(onRedo);
 
-    await waitFor(() => expect(screen.getByPlaceholderText(/拆得太粗/)).toBeDefined());
-    fireEvent.change(screen.getByPlaceholderText(/拆得太粗/), { target: { value: '  按周分开  ' } });
+    await waitFor(() => expect(screen.getByPlaceholderText(/报告延期到周五/)).toBeDefined());
+    fireEvent.change(screen.getByPlaceholderText(/报告延期到周五/), { target: { value: '  按周分开  ' } });
     fireEvent.click(confirm());
 
     // 首尾空白在这一层就去掉——服务端会把它追加进收件箱原文，带着空白进去
@@ -78,28 +78,28 @@ describe('InboxSidebar：重新拆解按钮', () => {
     const onRedo = vi.fn();
     const confirm = openRedo(onRedo);
 
-    await waitFor(() => expect(screen.getByPlaceholderText(/拆得太粗/)).toBeDefined());
+    await waitFor(() => expect(screen.getByPlaceholderText(/报告延期到周五/)).toBeDefined());
     fireEvent.click(confirm());
 
     expect(onRedo).toHaveBeenCalledWith('done-1', '');
   });
 
-  it('点之前就说清楚旧任务会被搬走——而且捞得回来', async () => {
+  it('点之前说明逐项确认', async () => {
     openRedo(vi.fn());
-    await waitFor(() => expect(screen.getByText(/上一轮拆出来的任务会移进垃圾箱，捞得回来/)).toBeDefined());
+    await waitFor(() => expect(screen.getByText(/先生成预览，再逐项确认新增任务或修改/)).toBeDefined());
   });
 
   it('重拆失败时那句要求留在框里，气泡不关——他刚打的字没有第二个来源', async () => {
     const onRedo = vi.fn(async () => { throw new Error('服务没起来'); });
     const confirm = openRedo(onRedo);
 
-    await waitFor(() => expect(screen.getByPlaceholderText(/拆得太粗/)).toBeDefined());
-    const box = screen.getByPlaceholderText(/拆得太粗/) as HTMLTextAreaElement;
+    await waitFor(() => expect(screen.getByPlaceholderText(/报告延期到周五/)).toBeDefined());
+    const box = screen.getByPlaceholderText(/报告延期到周五/) as HTMLTextAreaElement;
     fireEvent.change(box, { target: { value: '按周分开' } });
     fireEvent.click(confirm());
 
     await waitFor(() => expect(onRedo).toHaveBeenCalled());
-    await waitFor(() => expect((screen.getByPlaceholderText(/拆得太粗/) as HTMLTextAreaElement).value).toBe('按周分开'));
+    await waitFor(() => expect((screen.getByPlaceholderText(/报告延期到周五/) as HTMLTextAreaElement).value).toBe('按周分开'));
   });
 });
 

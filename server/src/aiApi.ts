@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AgentKind } from './expand.js';
 import { inboxVersion } from './inboxVersion.js';
+import { markReminderEvidence } from './expandReminder.js';
 import type { InboxItem } from './model.js';
 import {
   agentCwd, nowIso, readInbox, readInsights, readLastOutboxError, readLists, readProposals, readTasks, writeOutboxFile,
@@ -200,7 +201,7 @@ export const clockLine = (): string => {
 type ChatMessage = { role: 'system' | 'user'; content: string };
 
 /** 组装本次模型请求，同时记录指定清单回顾实际发送的任务范围。 */
-function prepareMessages(kind: Exclude<AgentKind, 'ideas'>, scope?: AgentScope, pendingInbox?: InboxItem[]): {
+function prepareMessages(kind: Exclude<AgentKind, 'ideas' | 'redo'>, scope?: AgentScope, pendingInbox?: InboxItem[]): {
   messages: ChatMessage[];
   reviewTaskIds?: ReadonlySet<string>;
 } {
@@ -303,7 +304,7 @@ function prepareMessages(kind: Exclude<AgentKind, 'ideas'>, scope?: AgentScope, 
   };
 }
 
-export function buildMessages(kind: Exclude<AgentKind, 'ideas'>, scope?: AgentScope, pendingInbox?: InboxItem[]): ChatMessage[] {
+export function buildMessages(kind: Exclude<AgentKind, 'ideas' | 'redo'>, scope?: AgentScope, pendingInbox?: InboxItem[]): ChatMessage[] {
   return prepareMessages(kind, scope, pendingInbox).messages;
 }
 
@@ -365,7 +366,7 @@ export async function chat(cfg: AiConfig, messages: ChatMessage[], fetchFn: Fetc
  * 回 `false` 表示模型明确说「没什么可产出」（空数组）——那是 `skipped`，不是
  * 失败，跟 CLI 那条路「跑完了但没写出任何文件」是同一件事，界面上不该标红。
  */
-export async function runViaApi(kind: Exclude<AgentKind, 'ideas'>, cfg: AiConfig, fetchFn: Fetcher, signal: AbortSignal, scope?: AgentScope): Promise<boolean> {
+export async function runViaApi(kind: Exclude<AgentKind, 'ideas' | 'redo'>, cfg: AiConfig, fetchFn: Fetcher, signal: AbortSignal, scope?: AgentScope): Promise<boolean> {
   const pending = kind === 'expand' ? readInbox().filter((item) => !item.processed) : undefined;
   const versions = new Map(pending?.map((item) => [item.id, inboxVersion(item)]));
   const { messages, reviewTaskIds } = prepareMessages(kind, scope, pending);
@@ -378,7 +379,7 @@ export async function runViaApi(kind: Exclude<AgentKind, 'ideas'>, cfg: AiConfig
     if (kind === 'expand') {
       const version = typeof entry.inboxId === 'string' ? versions.get(entry.inboxId) : undefined;
       if (!version || !Array.isArray(entry.tasks)) throw new Error('AI 拆解指向了本次未提交的收件箱条目');
-      return { ...entry, inboxVersion: version };
+      return { ...entry, inboxVersion: version, tasks: entry.tasks.map(markReminderEvidence) };
     }
     if (kind === 'breakdown') {
       const valid = scope && 'taskId' in scope && Object.keys(entry).length === 1 && Array.isArray(entry.updates)

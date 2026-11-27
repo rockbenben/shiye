@@ -411,7 +411,7 @@ describe('runViaApi：结果落成 outbox 文件', () => {
     const files = outboxFiles();
     expect(files).toHaveLength(1);
     expect(files[0]).toMatch(/outbox-.+\.json$/);
-    expect(JSON.parse(readFileSync(files[0], 'utf8'))).toEqual([{ ...entry, inboxVersion: inboxVersion(original) }]);
+    expect(JSON.parse(readFileSync(files[0], 'utf8'))).toEqual([{ ...entry, inboxVersion: inboxVersion(original), tasks: [{ title: '买猫粮', reminderQuote: null }] }]);
   });
 
   /** 空数组 = 模型明确说「没什么可产出」，等价于 CLI 那条路「跑完了什么都没写」。 */

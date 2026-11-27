@@ -50,9 +50,10 @@ export function IdeaReviewPanel({ records, openRecord, lastResult, weekly, block
           <summary>{new Date(review.createdAt).toLocaleString('zh-CN')}</summary>
           {review.observations.length ? (
             <ul>
-              {review.observations.map(({ text, recordIds }, n) => (
+              {review.observations.map(({ text, recordIds, followsUpOn }, n) => (
                 <li key={n}>
                   <p>{text}</p>
+                  {followsUpOn && <details><summary>接续的观察</summary><p>{followsUpOn}</p></details>}
                   <Space wrap>
                     {recordIds.flatMap((id) => {
                       const record = records.find((item) => item.id === id);

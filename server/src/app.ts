@@ -1,3 +1,5 @@
+import { inboxVersion } from './inboxVersion.js';
+import { previewAlreadyApplied, previewTaskVersion, taskTitleKey } from './redoPreview.js';
 import { Hono } from 'hono';
 import type { Context } from 'hono';
 import { streamSSE } from 'hono/streaming';
@@ -585,67 +587,14 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
     return c.json({ item: next, tasks: created }, 201);
   });
 
-  /**
-   * 「重新拆解」——**可以带一句「哪儿不合适」**，不满意就再来一轮，直到拆出
-   * 想要的为止。这是这个应用里唯一一处「跟 AI 来回聊」的地方。
-   *
-   * 为什么不复用上面的 `PATCH`（把 `processed` 翻回 false 那条）：这一趟要一次
-   * 做完四件互相有依赖的事，拆成几个请求的话，中间任何一步断了都会留下一个
-   * 说不清的中间态（旧任务删了但条目没翻回未处理，等等）。
-   *
-   *   1. 上一轮拆出来的任务**搬进垃圾箱**（不是抹掉——万一新一轮拆得更差，
-   *      旧的还捞得回来；垃圾箱本来就是干这个的）
-   *   2. 把本轮要求存进 analysisNotes，保留原文
-   *   3. 条目翻回未处理、`taskIds` 清空
-   *   4. 立刻再拆一次
-   *
-   * 第 4 步失败（单飞锁把它挡了）**不影响前三步的成功**：搬垃圾箱和改原文都已经
-   * 落盘了，回 409 会让界面以为整件事没发生。用 `started` 如实说这次有没有跑起来。
-   */
   app.post('/api/inbox/:id/redo', async (c) => {
-    const body = (await jsonBody(c)) as { note?: unknown } | null;
+    const body = await jsonBody(c) as { note?: unknown } | null;
     const note = typeof body?.note === 'string' ? body.note.trim() : '';
-
-    // 四个文件全部读在第一次写之前，跟 DELETE /api/tasks/:id 同一个规矩。
-    const inbox = readInbox();
-    const i = inbox.findIndex((x) => x.id === c.req.param('id'));
-    if (i < 0) return c.json({ error: '没有这一条' }, 404);
-    const item = inbox[i];
-    const tasks = readTasks();
-    const proposals = readProposals();
-    const trash = readTrash();
-
-    // `taskIds` 里可能有他自己早就删掉的——过滤掉，不然 softDeleteTasks 会
-    // 拿到一堆找不到的 id。
-    const doomed = item.taskIds.filter((id) => tasks.some((t) => t.id === id));
-    const soft = softDeleteTasks(tasks, trash, doomed, nowIso());
-    const refs = detachDeletedTasks(inbox, proposals, new Set(doomed));
-
-    // `refs.inbox` 已经把被删任务的 id 从各条目的 taskIds 里摘掉了，在它上面
-    // 再改这一条——顺序反了的话 detach 的结果会被这次覆盖盖掉。
-    const nextInbox = (refs.inbox ?? inbox).map((x) => (x.id === item.id
-      ? {
-        ...x, processed: false, taskIds: [], analysisRevision: randomUUID(),
-        ...(note ? { analysisNotes: [...(x.analysisNotes ?? []), note] } : {}),
-      }
-      : x));
-
-    if (doomed.length > 0) {
-      writeTrash(soft.trash);
-      writeTasks(soft.tasks);
-    }
-    if (refs.proposals) writeProposals(refs.proposals);
-    writeInbox(nextInbox);
-
-    // 不摘的话这条又会符合「未处理」却永远进不了自动触发的候选池，
-    // 跟上面 PATCH 里那处是同一个理由。
-    autoExpand.forget(item.id);
-
-    // 手动要求的重来不受自动拆解的重试限制，跟 POST /api/expand 一致。
-    autoExpand.clearAll();
-    const started = agentRunner.start().ok;
-
-    return c.json({ item: nextInbox.find((x) => x.id === item.id), trashed: doomed.length, started });
+    const item = readInbox().find(({ id }) => id === c.req.param('id'));
+    if (!item) return c.json({ error: '没有这一条' }, 404);
+    if (!item.processed) return c.json({ error: '请先整理这条记录' }, 409);
+    const result = agentRunner.startRedo(item, note);
+    return result.ok ? c.json(result, 202) : c.json(result, 409);
   });
 
   app.post('/api/inbox/:id/actions/:actionId', async (c) => {
@@ -659,12 +608,31 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
 
     let taskIds = item.taskIds;
     if (body.accept) {
-      const tasks = readTasks();
-      if (!tasks.some((task) => task.id === action.id)) {
-        const task = { ...newTask({ title: action.title }), id: action.id };
-        writeTasks([...tasks, task]);
+      if (action.sourceVersion && action.sourceVersion !== inboxVersion(item)) {
+        return c.json({ error: '原文或预览已更新，请重新拆解后再确认' }, 409);
       }
-      taskIds = [...new Set([...taskIds, action.id])];
+      const tasks = readTasks();
+      if (action.targetTaskId) {
+        const target = tasks.find(({ id }) => id === action.targetTaskId && taskIds.includes(id));
+        const patch = action.taskPatch;
+        if (!target || !patch) return c.json({ error: '原任务已不存在' }, 409);
+        if (!previewAlreadyApplied(target, patch)) {
+          if (previewTaskVersion(target, patch) !== action.targetVersion) {
+            return c.json({ error: '原任务已变动，请重新拆解后再确认' }, 409);
+          }
+          writeTasks(tasks.map((task) => task.id === target.id ? applyTaskPatchPure(task, patch, nowIso()) : task));
+        }
+      } else {
+        const title = action.taskPatch?.title ?? action.title;
+        if (!tasks.some((task) => task.id === action.id)) {
+          if (action.preview && tasks.some((task) => taskIds.includes(task.id) && taskTitleKey(task.title) === taskTitleKey(title))) {
+            return c.json({ error: '这条记录已有同名任务' }, 409);
+          }
+          const task = { ...newTask({ ...action.taskPatch, title }), id: action.id };
+          writeTasks([...tasks, task]);
+        }
+        taskIds = [...new Set([...taskIds, action.id])];
+      }
     }
     const next: InboxItem = {
       ...item, taskIds,

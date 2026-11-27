@@ -509,6 +509,7 @@ export interface TrashItem extends Task {
 export interface IdeaObservation {
   text: string;
   recordIds: string[];
+  followsUpOn?: string;
 }
 
 export interface IdeaReview {
@@ -521,6 +522,11 @@ export interface RecordAction {
   title: string;
   reason: string;
   dismissed?: boolean;
+  preview?: boolean;
+  taskPatch?: Partial<Task>;
+  targetTaskId?: string;
+  targetVersion?: string;
+  sourceVersion?: string;
 }
 
 export interface InboxItem {

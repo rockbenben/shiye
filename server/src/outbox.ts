@@ -1,6 +1,7 @@
 import { basename, join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { inboxVersion } from './inboxVersion.js';
+import { applyExpandReminder } from './expandReminder.js';
 import { readCliOutboxScope, removeCliOutboxScope } from './cliScopedOutbox.js';
 import { mkdirSync, unlinkSync, writeFileSync, existsSync } from 'node:fs';
 import type { Bus } from './events.js';
@@ -8,7 +9,7 @@ import { isSafeId, renameIntoPlace } from './entityStore.js';
 import { emitAgentStatus, type AgentStatus } from './expand.js';
 import { bad, checkProposalPatch, checkTaskPatch, type SanitizeResult } from './task.js';
 import {
-  dataDir, deleteOutboxFile, newTask, nowIso, outboxFiles, readInbox, readInsights, readOutboxFile, readProposals, readTasks,
+  dataDir, deleteOutboxFile, newTask, nowIso, outboxFiles, readInbox, readInsights, readOutboxFile, readProposals, readSettings, readTasks,
   strayOutboxFiles, writeInbox, writeInsights, writeProposals, writeTasks,
   type InboxItem, type Insight, type OutboxEntry, type OutboxInsightEntry, type OutboxUpdateEntry, type Proposal, type Task,
 } from './store.js';
@@ -92,7 +93,9 @@ function stripForced(raw: unknown): unknown {
 }
 
 function checkTask(raw: unknown): SanitizeResult<Task> {
-  const r = checkTaskPatch(stripForced(raw));
+  const input = stripForced(raw);
+  if (input && typeof input === 'object' && 'reminderQuote' in input) delete input.reminderQuote;
+  const r = checkTaskPatch(input);
   if (!r.ok) {
     // status 的原因单独换一句：task.ts 里的共用文案（「要是 todo / doing /
     // done / later / abandoned 之一」）对 PATCH /api/tasks/:id 是对的——人经
@@ -388,6 +391,7 @@ function mergeOneFile(file: string): FileResult {
   const newInsights: Insight[] = [];
   const idsByInbox = new Map<string, string[]>();
   const actionsByInbox = new Map<string, NonNullable<InboxItem['actions']>>();
+  let reminderMinutes: number | null | undefined;
   const skippedIds: string[] = [];
   const duplicateIds: string[] = [];
   const droppedProposals: string[] = [];
@@ -563,7 +567,15 @@ function mergeOneFile(file: string): FileResult {
       if (!t.ok) {
         return { newTaskCount: 0, proposalCount: 0, skippedCount: 0, duplicateCount: 0, droppedCount: 0, entryCount: 0, failure: `${base} 第 ${ei + 1} 项第 ${ti + 1} 个任务没通过校验：${t.field} ${t.reason}` };
       }
-      const task = t.value;
+      if (t.value.due && reminderMinutes === undefined) {
+        try {
+          reminderMinutes = readSettings().defaultRemindMinutes ?? null;
+        } catch (e) {
+          return { newTaskCount: 0, proposalCount: 0, skippedCount: 0, duplicateCount: 0, droppedCount: 0, entryCount: 0,
+            failure: `${base} 无法读取提醒设置：${(e as Error).message}` };
+        }
+      }
+      const task = applyExpandReminder(t.value, (raw as Record<string, unknown>).reminderQuote, source, reminderMinutes ?? null);
       // 投递回执：文件名 + 收件箱 id + 条目下标 + 任务序号 + 原文一起算哈希，随任务
       // 落盘（见上面 `taskReceipts`）。重扫时它能把「上次已经写成功的这条」认回来，
       // 而不是当成 id 撞车把整份文件退回去。
@@ -868,7 +880,7 @@ export function mergeOutbox(bus: Bus): void {
     if (proposalCount > 0) bits.push(`提了 ${proposalCount} 条修改建议，在「按来源」对应的任务卡上等你确认`);
     if (insightCount > 0) bits.push(`记录了 ${insightCount} 条观察`);
     if (actionCount > 0) bits.push(`在「记录」里留下 ${actionCount} 条待确认的行动建议`);
-    emitAgentStatus(bus, { state: 'ok', message: `分析完成，AI ${bits.join('；')}${duplicateNote}${droppedNote}${notTaskNote}`, kind });
+    emitAgentStatus(bus, { state: 'ok', message: `分析完成，AI ${bits.join('；')}${duplicateNote}${droppedNote}${notTaskNote}`, kind, ...(actionCount ? { actionCount } : {}) });
     return;
   }
 
@@ -887,5 +899,9 @@ export function mergeOutbox(bus: Bus): void {
   }
 
   const skippedNote = skippedCount > 0 ? `，跳过 ${skippedCount} 条已处理过的` : '';
-  emitAgentStatus(bus, { state: 'ok', message: `拆解完成，新增 ${newTaskCount} 个任务${proposalNote}${insightNote}${skippedNote}${duplicateNote}${droppedNote}${notTaskNote}`, kind });
+  const actionNote = actionCount ? `，${actionCount} 条行动建议待确认` : '';
+  emitAgentStatus(bus, {
+    state: 'ok', message: `拆解完成，新增 ${newTaskCount} 个任务${actionNote}${proposalNote}${insightNote}${skippedNote}${duplicateNote}${droppedNote}${notTaskNote}`,
+    kind, ...(actionCount ? { actionCount } : {}),
+  });
 }

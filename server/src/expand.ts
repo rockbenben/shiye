@@ -2,6 +2,9 @@ import { type ChildProcess } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { ideaReviewInput, ideaReviewPrompt, saveIdeaReview } from './ideaReview.js';
+import { markReminderEvidence } from './expandReminder.js';
+import { redoPreviewPrompt, saveRedoPreview } from './redoPreview.js';
+import type { InboxItem } from './model.js';
 import { basename, isAbsolute, join, resolve } from 'node:path';
 import crossSpawn from 'cross-spawn';
 import type { Bus } from './events.js';
@@ -28,6 +31,7 @@ export interface AgentStatus {
   // 看不到新建议，得知道为什么。
   state: 'scheduled' | 'running' | 'ok' | 'failed' | 'skipped' | 'idle';
   message?: string;
+  actionCount?: number;
   /** 只有 state === 'scheduled' 时才有意义。 */
   at?: string;
   /**
@@ -58,7 +62,7 @@ export function emitAgentStatus(bus: Bus | undefined, status: AgentStatus): void
  * `breakdown`（「让 AI 拆细这条」）是四件里唯一**必须带范围**的——它的范围就是
  * 它要处理的全部内容，没有范围就无从谈起。别的三件不带范围时都是「全量」。
  */
-export type AgentKind = 'expand' | 'review' | 'board' | 'breakdown' | 'ideas';
+export type AgentKind = 'expand' | 'review' | 'board' | 'breakdown' | 'ideas' | 'redo';
 
 /**
  * 服务端只指路，不抄规则。规则的正本在 `workflows/` 下那四份（`expand.md` /
@@ -81,7 +85,7 @@ export type AgentKind = 'expand' | 'review' | 'board' | 'breakdown' | 'ideas';
  * （见 `aiApi.ts`），不写进这句：这句是四件事各自的固定开头，AGENTS.md 逐字抄的
  * 就是它，带上会变的部分就没法对账了。
  */
-export const PROMPT: Record<Exclude<AgentKind, 'ideas'>, string> = {
+export const PROMPT: Record<Exclude<AgentKind, 'ideas' | 'redo'>, string> = {
   expand: '读 AGENTS.md 和 workflows/expand.md，处理收件箱里还没处理的条目。',
   review: '读 AGENTS.md 和 workflows/review.md，回顾一遍现有任务。',
   board: '读 AGENTS.md 和 workflows/board.md，汇总当前看板状态。',
@@ -91,7 +95,7 @@ export const PROMPT: Record<Exclude<AgentKind, 'ideas'>, string> = {
 
 
 /** 报错和状态里怎么称呼这件事——这些字符串会原样出现在界面上，别把 'expand' 漏出去。 */
-const WORD: Record<AgentKind, string> = { expand: '拆解', review: '回顾', board: '总览', breakdown: '拆细', ideas: '想法回顾' };
+const WORD: Record<AgentKind, string> = { expand: '拆解', review: '回顾', board: '总览', breakdown: '拆细', ideas: '想法回顾', redo: '重新拆解' };
 
 /** 跑完了却什么都没写出来时，各自该说的实话。见下面 'exit' 里那段长注释。 */
 const NOTHING: Record<AgentKind, string> = {
@@ -99,6 +103,7 @@ const NOTHING: Record<AgentKind, string> = {
   review: 'AI 跑完了，但没有提出任何建议（现有的任务里可能没什么值得说的）',
   board: 'AI 跑完了，但没有产出任何汇报',
   ideas: 'AI 跑完了，未交付想法回顾',
+  redo: 'AI 跑完了，未交付重新拆解预览',
   // 「没有建议」在这儿多半是好消息，不是坏消息——他点「拆细」是因为觉得这条
   // 太粗，而 AI 看完认为它已经够具体了。说成「失败」会让他以为白烧了一次额度。
   breakdown: 'AI 跑完了，但没有提出拆细建议（这条可能已经够具体了）',
@@ -292,7 +297,7 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
    * 就是一个真的运行时循环依赖。让文件监听器去触发，跟 AI 自己写文件时走的是
    * 同一条路，一个分支都不多。
    */
-  function startApi(kind: Exclude<AgentKind, 'ideas'>, scope?: AgentScope): { ok: true } | { ok: false; error: string } {
+  function startApi(kind: Exclude<AgentKind, 'ideas' | 'redo'>, scope?: AgentScope): { ok: true } | { ok: false; error: string } {
     const s = readSettings();
     // 当前选中那条记录解析成三样（地址、它的密钥、它的模型名）。没选中就是全空，
     // 下面 `configProblem` 会如实说「接口地址还没填」。
@@ -351,7 +356,7 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
   // `scope` 只有回顾和拆细用得上（拆解的对象是收件箱、总览是全局，两者都不属于
   // 任何清单/单条任务）。默认 undefined 就是老行为：扫全部任务。
   // 拆细那条路上 `scope` 是**必须**的——没有它就没有要拆的对象，路由保证一定带上。
-  function start(kind: Exclude<AgentKind, 'ideas'> = 'expand', scope?: AgentScope): { ok: true } | { ok: false; error: string } {
+  function start(kind: Exclude<AgentKind, 'ideas' | 'redo'> = 'expand', scope?: AgentScope): { ok: true } | { ok: false; error: string } {
     if (child) {
       return { ok: false, error: `上一次${WORD[child.kind]}还在跑，等它跑完或者超时（最多 10 分钟）再试一次` };
     }
@@ -537,7 +542,10 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
             }
             seen.add(id);
           }
-          if (entries.length) writeOutboxFile(entries);
+          if (entries.length) writeOutboxFile(entries.map((raw) => {
+            const entry = raw as { tasks: unknown[] };
+            return { ...entry, tasks: entry.tasks.map(markReminderEvidence) };
+          }));
           else if (bus?.lastStatus === statusAtStart) emit({ state: 'skipped', message: NOTHING.expand });
         } catch (e) {
           emit({ state: 'failed', message: (e as Error).message });
@@ -574,19 +582,15 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
     return { ok: true };
   }
 
-  function startIdeas(weekly = false): { ok: true } | { ok: false; error: string } {
+  function startJsonJob(
+    kind: 'ideas' | 'redo', data: unknown, prompt: string, save: (value: unknown) => Pick<AgentStatus, 'message' | 'actionCount'>,
+  ): { ok: true } | { ok: false; error: string } {
     if (child) return { ok: false, error: 'AI 正在运行，请稍后再试' };
-    const input = ideaReviewInput(weekly);
-    if (!input) return weekly ? { ok: true } : { ok: false, error: '没有新增或修改的记录' };
-
-    const kind = 'ideas';
     activeKind = kind;
     const settings = readSettings();
     const cfg = activeAi(settings);
     const bad = settings.aiMode === 'api' && configProblem(cfg);
     if (bad) return { ok: false, error: `设置里的 AI ${bad}` };
-    const { changed, context, previous } = input;
-    const reviewData = { changed, context, previous };
     const ac = new AbortController();
     let temp: string | undefined;
     let settled = false;
@@ -607,12 +611,11 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
       }
     };
     const complete = (raw: string) => {
-      saveIdeaReview(input, extractJson(raw));
-      emit({ state: 'ok', message: '已保存到「回顾 → 想法回顾」' });
+      emit({ state: 'ok', ...save(extractJson(raw)) });
     };
     const timer = setTimeout(() => {
       child?.stop();
-      finish(() => emit({ state: 'failed', message: '想法回顾超过 10 分钟，已经中止' }));
+      finish(() => emit({ state: 'failed', message: `${WORD[kind]}超过 10 分钟，已经中止` }));
     }, timeoutMs);
     timer.unref?.();
     emit({ state: 'running' });
@@ -620,24 +623,24 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
     if (settings.aiMode === 'api') {
       child = { kind, stop: () => ac.abort() };
       void chat(cfg, [
-        { role: 'system', content: ideaReviewPrompt },
-        { role: 'user', content: JSON.stringify(reviewData) },
+        { role: 'system', content: prompt },
+        { role: 'user', content: JSON.stringify(data) },
       ], fetchFn, ac.signal)
         .then((raw) => finish(() => complete(raw)))
         .catch((e: Error) => finish(() => { throw e; }));
     } else {
       try {
-        temp = mkdtempSync(join(tmpdir(), 'shiye-ideas-'));
-        writeFileSync(join(temp, 'records.json'), JSON.stringify(reviewData));
+        temp = mkdtempSync(join(tmpdir(), 'shiye-analysis-'));
+        writeFileSync(join(temp, 'records.json'), JSON.stringify(data));
         const invocation = resolveCliInvocation(settings,
-          `${ideaReviewPrompt} 读取当前目录的 records.json，把 JSON 数组写到当前目录的 review.json。`);
+          `${prompt} 读取当前目录的 records.json，把 JSON 数组写到当前目录的 review.json。`);
         const proc = spawnStaged(spawnFn, invocation, temp, settings.aiCli);
         child = { kind, stop: () => proc.kill() };
         const report = join(temp, 'review.json');
         proc.once('error', (e) => finish(() => { throw e; }));
         proc.once('exit', (code) => finish(() => {
           if (code !== 0) throw new Error(`AI 进程退出码 ${code}`);
-          if (!existsSync(report)) emit({ state: 'skipped', message: NOTHING.ideas });
+          if (!existsSync(report)) emit({ state: 'skipped', message: NOTHING[kind] });
           else complete(readFileSync(report, 'utf8'));
         }));
       } catch (e) {
@@ -648,9 +651,38 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
     return { ok: true };
   }
 
+  function startIdeas(weekly = false) {
+    if (child) return { ok: false as const, error: 'AI 正在运行，请稍后再试' };
+    const input = ideaReviewInput(weekly);
+    if (!input) return weekly ? { ok: true as const } : { ok: false as const, error: '没有新增或修改的记录' };
+    const { changed, context, previous } = input;
+    return startJsonJob('ideas', { changed, context, previous }, ideaReviewPrompt, (value) => {
+      saveIdeaReview(input, value);
+      return { message: '已保存到「回顾 → 想法回顾」' };
+    });
+  }
+
+  function startRedo(source: InboxItem, note: string) {
+    const tasks = readTasks().filter(({ id }) => source.taskIds.includes(id));
+    const actions = source.actions?.filter(({ dismissed, preview }) => !dismissed && !preview)
+      .map(({ title, reason }) => ({ title, reason })) ?? [];
+    const currentTasks = tasks.map(({ id, title, notes, status, due, startAt, endAt, reminders, subtasks }) =>
+      ({ id, title, notes, status, due, startAt, endAt, reminders, subtasks }));
+    return startJsonJob('redo', {
+      record: { text: source.text, analysisNotes: source.analysisNotes ?? [] },
+      note, tasks: currentTasks, actions,
+    }, `${redoPreviewPrompt} ${clockLine()}`, (value) => {
+      const count = saveRedoPreview(source, tasks, note, value);
+      return count
+        ? { message: `有 ${count} 项重新拆解预览待确认`, actionCount: count }
+        : { message: '这一轮没有新的拆解建议' };
+    });
+  }
+
   return {
     start,
     startIdeas,
+    startRedo,
     isRunning: () => child !== null,
     /** autoExpand.ts 用来在「这次运行彻底结束」（正常退出/非零退出/spawn 报错/
      * 超时被杀，四种情况都算）时重新评估要不要排下一次——见上面 'exit' 里的

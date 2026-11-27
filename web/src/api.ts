@@ -97,15 +97,9 @@ export const api = {
     () => localApi.deleteInbox(id),
   ),
 
-  /**
-   * 「拆得不对，再来一轮」。`note` 是他补的那句要求，留空就是单纯重拆一遍。
-   *
-   * 服务端一趟做完四件事（旧任务进垃圾箱、要求追加进原文、条目翻回未处理、
-   * 立刻再拆一次），见 app.ts 那条路由。`started` 说的是第四件——单飞锁挡住
-   * 时它是 false，而前三件已经成了，界面得照实说。
-   */
+  /** 请求生成逐项确认的重新拆解预览。 */
   redoInbox: (id: string, note: string) => route(
-    () => req<{ item: InboxItem; trashed: number; started: boolean }>(
+    () => req<{ ok: true }>(
       `/api/inbox/${id}/redo`, { method: 'POST', body: body({ note }) },
     ),
     offlineUnsupported('重新拆解'),
@@ -431,13 +425,14 @@ export const api = {
 /** SSE agent-status 事件的 payload，跟 server/src/expand.ts 的 AgentStatus 手动对齐——
  * 只是个字面量联合类型，飘了 TypeScript 会在字面量比较的地方直接标红，不需要一份同步测试。 */
 export interface AgentStatus {
+  actionCount?: number;
   state: 'scheduled' | 'running' | 'ok' | 'failed' | 'skipped' | 'idle';
   message?: string;
   /** 只有 state === 'scheduled' 时才有意义：排定的绝对触发时间（ISO）。 */
   at?: string;
   /** 这条状态是拆解/回顾/总览/拆细哪一件跑出来的；scheduled/idle 和启动时补合并
    *  的历史状态不带，缺省按拆解的通用文案回退。跟 server/src/expand.ts 对齐。 */
-  kind?: 'expand' | 'review' | 'board' | 'breakdown' | 'ideas';
+  kind?: 'expand' | 'review' | 'board' | 'breakdown' | 'ideas' | 'redo';
 }
 
 /** 服务端 data-changed 事件里的 file。跟 server/src/events.ts 的 WATCHED 对齐。 */

@@ -7930,6 +7930,22 @@ describe('App：AI 拆解结果那条提示', () => {
     await screen.findByRole('heading', { level: 1, name: '按来源' });
   });
 
+  it('拆解完成提示可以打开待确认建议并排除无待确认项的记录', async () => {
+    currentInbox = [
+      { id: 'to-review', text: '有待确认的原文', processed: true, taskIds: [], createdAt: new Date().toISOString(),
+        actions: [{ id: 'proposal', title: '试做模板', reason: '先考虑' }] },
+      { id: 'no-review', text: '没有待确认的原文', processed: true, taskIds: [], createdAt: new Date().toISOString() },
+    ];
+    render(<NoMotion><AntApp><App /></AntApp></NoMotion>);
+    await waitFor(() => expect(handlers.onAgentStatus).toBeDefined());
+    act(() => { handlers.onAgentStatus?.({ state: 'ok', kind: 'expand', message: '新增 1 条任务，1 条行动建议待确认', actionCount: 1 }); });
+    fireEvent.click(await screen.findByRole('button', { name: /^待确认建议$/ }));
+    const records = await screen.findByRole('region', { name: '记录' });
+    expect(within(records).getByRole('button', { name: '待确认建议 1 条' }).getAttribute('aria-pressed')).toBe('true');
+    expect(within(records).getByText('有待确认的原文')).toBeTruthy();
+    expect(within(records).queryByText('没有待确认的原文')).toBeNull();
+  });
+
   it('回顾跑完不给「查看任务」——没有一处「刚做出来的东西」可看', async () => {
     render(<NoMotion><AntApp><App /></AntApp></NoMotion>);
     await act(async () => { await Promise.resolve(); });

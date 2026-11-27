@@ -7471,3 +7471,7 @@ textarea.ink-field-bare:focus {
 .ink-review-tabs [aria-pressed='true'] { font-weight: 600; border-color: currentColor; }
 .ink-idea-review { max-width: var(--measure); }
 .ink-idea-review li { margin-block: 12px; overflow-wrap: anywhere; }
+
+.ink-record-preview-fields { display: grid; gap: 4px; margin: 0; }
+.ink-record-preview-fields > div { display: grid; grid-template-columns: 5em 1fr; gap: 8px; }
+.ink-record-preview-fields dd { margin: 0; white-space: pre-wrap; }

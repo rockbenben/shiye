@@ -109,24 +109,50 @@ describe('从记录整理行动和回顾想法', () => {
     expect(readInbox()[0].text).toBe(raw);
   });
 
-  it('回顾结果引用原文，成功后跳过无变化的记录并保留上一轮结果', async () => {
+  it('回顾可以接着旧观察继续，引用新旧原文并保留历史', async () => {
     writeSettings(configured);
     pendingInbox();
     const fetcher = vi.fn()
       .mockResolvedValueOnce(answer([{ text: '出差准备值得回顾', recordIds: ['i-pending'] }]))
-      .mockResolvedValueOnce(answer([]));
+      .mockResolvedValueOnce(answer([{ text: '这次又忘了带线，可以试做检查表', previousRef: 1, recordIds: ['i-pending', 'i-new'] }]));
     const instance = createApp(undefined, undefined, fetcher);
     const run = () => instance.request('/api/idea-review', { method: 'POST' });
     const reports = async () => (await instance.request('/api/idea-review')).json();
     expect((await run()).status).toBe(202);
     await vi.waitFor(async () => expect(await reports()).toHaveLength(1));
-    expect((await reports())[0].observations[0].recordIds).toEqual(['i-pending']);
     expect((await run()).status).toBe(409);
 
-    await patch('/api/inbox/i-pending', { text: '新的出差笔记' });
+    writeInbox([...readInbox(), { id: 'i-new', text: '这次又忘带了充电线', createdAt: nowIso(), processed: false, taskIds: [] }]);
     expect((await run()).status).toBe(202);
     await vi.waitFor(async () => expect(await reports()).toHaveLength(2));
-    expect(readInbox()[0]).toMatchObject({ text: '新的出差笔记', originalText: '随手记的一条' });
+    expect((await reports())[0].observations).toEqual([{
+      text: '这次又忘了带线，可以试做检查表', recordIds: ['i-pending', 'i-new'], followsUpOn: '出差准备值得回顾',
+    }]);
+  });
+
+  it.each([null, 30])('真实拆解入口按设备提前量补提醒（%s）并保留明确提醒', async (defaultRemindMinutes) => {
+    writeSettings({ ...configured, defaultRemindMinutes });
+    writeInbox([{ id: 'i1', text: '明天交报告。下午四点提醒我。买菜。', createdAt: nowIso(), processed: false, taskIds: [] }]);
+    const due = '2027-05-04T10:00:00.000Z';
+    const explicit = '2027-05-04T08:00:00.000Z';
+    const bus = new Bus();
+    const instance = createApp(bus, undefined, async () => answer([{
+      inboxId: 'i1',
+      tasks: [
+        { title: '交报告', due, reminders: [{ at: explicit }] },
+        { title: '明确提醒', due, reminders: [{ at: explicit }], reminderQuote: '下午四点提醒我' },
+        { title: '买菜' },
+      ],
+      actions: [{ title: '整理菜谱', reason: '可考虑' }],
+    }]));
+    expect((await instance.request('/api/expand', { method: 'POST' })).status).toBe(200);
+    await vi.waitFor(() => expect(store.outboxFiles()).toHaveLength(1));
+    mergeOutbox(bus);
+    const byTitle = Object.fromEntries(readTasks().map((task) => [task.title, task]));
+    expect(byTitle['交报告'].reminders[0].at).toBe(defaultRemindMinutes ? '2027-05-04T09:30:00.000Z' : due);
+    expect(byTitle['明确提醒'].reminders[0].at).toBe(explicit);
+    expect(byTitle['买菜'].reminders).toEqual([]);
+    expect(bus.lastStatus).toMatchObject({ state: 'ok', actionCount: 1, message: expect.stringContaining('1 条行动建议待确认') });
   });
 
   it('定期回顾共享 AI 调度，连续一周内不会因新记录重复运行', async () => {
@@ -3363,127 +3389,70 @@ describe('POST /api/tasks/:id/skip', () => {
   });
 });
 
-describe('POST /api/inbox/:id/redo：拆得不对，带一句要求再来一轮', () => {
-  const fakeProc = (): ChildProcess => Object.assign(new EventEmitter() as unknown as ChildProcess, { kill: vi.fn() });
-  /** 这条路由末尾会真的触发一次拆解，不注入假 spawner 就会去起真的 `claude`。 */
-  const withRunner = (spawnFn: Spawner = vi.fn(() => fakeProc())) => createApp(undefined, spawnFn);
+describe('重新拆解预览', () => {
+  const request = (instance: ReturnType<typeof createApp>, paths: string, value: unknown) =>
+    instance.request(paths, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(value) });
 
-  /** 一条已拆解的收件箱记录 + 它拆出来的两条任务。 */
-  const seed = (text = '原话') => {
-    const t1 = newTask({ title: '第一条' });
-    const t2 = newTask({ title: '第二条' });
-    writeTasks([t1, t2]);
-    writeInbox([{ id: 'i1', text, createdAt: nowIso(), processed: true, taskIds: [t1.id, t2.id] }]);
-    return [t1.id, t2.id];
-  };
-
-  it('上一轮拆出来的任务搬进垃圾箱——不是抹掉，捞得回来', async () => {
-    const ids = seed();
-    const res = await withRunner().request('/api/inbox/i1/redo', {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ note: '拆得太粗' }),
+  function setup() {
+    const done = newTask({ title: '旧的已完成任务', status: 'done' });
+    const target = newTask({ title: '把报告发给小林', due: '2027-01-03T10:00:00.000Z' });
+    writeTasks([done, target]);
+    writeInbox([{ id: 'i1', text: '买猫粮；把报告发给小林', createdAt: nowIso(), processed: true, taskIds: [done.id, target.id] }]);
+    writeSettings({
+      ...DEFAULT_SETTINGS, aiMode: 'api', defaultRemindMinutes: 45, aiEndpointId: 'sample',
+      aiEndpoints: { sample: { baseUrl: 'https://sample.test/v1', model: 'sample', key: '' } },
     });
+    let deliver!: (res: Response) => void;
+    const fetcher = vi.fn(() => new Promise<Response>((resolve) => { deliver = resolve; }));
+    const instance = createApp(undefined, undefined, fetcher);
+    return {
+      instance, done, target,
+      run: (note = '') => request(instance, '/api/inbox/i1/redo', { note }),
+      reply: (value: unknown) => deliver(Response.json({ choices: [{ message: { content: JSON.stringify(value) } }] })),
+      resolve: (id: string, accept: boolean) => request(instance, `/api/inbox/i1/actions/${id}`, { accept }),
+    };
+  }
 
-    expect(res.status).toBe(200);
-    expect((await res.json() as { trashed: number }).trashed).toBe(2);
-    expect(readTasks()).toEqual([]);
-    expect(readTrash().map((t) => t.id).sort()).toEqual([...ids].sort());
-  });
-
-  it('单独保存要求并保留原文，条目翻回未处理、taskIds 清空', async () => {
-    seed('买猫粮');
-    await withRunner().request('/api/inbox/i1/redo', {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ note: '按周分开' }),
-    });
-
+  it('保留任务和原文，只有确认的预览才逐项生效', async () => {
+    const t = setup();
+    expect((await t.run('报告延期一天')).status).toBe(202);
+    expect((await t.run('再试一次')).status).toBe(409);
+    expect(readTasks()).toEqual([t.done, t.target].sort((a, b) => a.id.localeCompare(b.id)));
+    expect(readTrash()).toEqual([]);
+    t.reply([
+      { title: '截止推迟一天', reason: '这轮补充', targetTaskId: t.target.id, patch: { due: '2027-01-04T10:00:00.000Z' } },
+      { title: '买猫粮', reason: '明确任务', patch: { due: '2027-01-04T09:00:00.000Z' } },
+      { title: '研究库存记录', reason: '可以考虑' },
+      { title: t.target.title, reason: '已经存在' },
+    ]);
+    await vi.waitFor(() => expect(readInbox()[0].actions).toHaveLength(3));
     const [item] = readInbox();
-    expect(item.text).toBe('买猫粮');
-    expect(item.analysisNotes).toEqual(['按周分开']);
-    expect(item.processed).toBe(false);
-    expect(item.taskIds).toEqual([]);
+    expect(item).toMatchObject({ text: '买猫粮；把报告发给小林', processed: true, analysisNotes: ['报告延期一天'] });
+    expect(readTasks()).toHaveLength(2);
+    const [update, add, ignore] = item.actions!;
+    expect((await t.resolve(update.id, true)).status).toBe(200);
+    expect(readTasks().find(({ id }) => id === t.target.id)).toMatchObject({
+      due: '2027-01-04T10:00:00.000Z', reminders: [{ at: '2027-01-04T09:15:00.000Z', firedAt: null }],
+    });
+    expect((await t.resolve(add.id, true)).status).toBe(200);
+    expect((await t.resolve(add.id, true)).status).toBe(200);
+    expect((await t.resolve(ignore.id, false)).status).toBe(200);
+    expect(readTasks()).toHaveLength(3);
+    expect(readTasks().find(({ id }) => id === add.id)).toMatchObject({
+      title: '买猫粮', due: '2027-01-04T09:00:00.000Z', reminders: [{ at: '2027-01-04T08:15:00.000Z', firedAt: null }],
+    });
+    expect(readTasks().find(({ id }) => id === t.done.id)).toEqual(t.done);
+    expect(readTrash()).toEqual([]);
   });
 
-  /** 一轮一行，轮次自己数文本里已有的几行，不信任任何传进来的数字。 */
-  it('再来一轮就是第 3 轮', async () => {
-    seed('买猫粮');
-    writeInbox(readInbox().map((item) => ({ ...item, analysisNotes: ['按周分开'] })));
-    await withRunner().request('/api/inbox/i1/redo', {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ note: '还是太粗' }),
-    });
-    expect(readInbox()[0]).toMatchObject({ text: '买猫粮', analysisNotes: ['按周分开', '还是太粗'] });
-  });
-
-  it('不写要求就是原样重拆一遍——原文一个字不动', async () => {
-    seed('买猫粮');
-    await withRunner().request('/api/inbox/i1/redo', {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({}),
-    });
-    const [item] = readInbox();
-    expect(item.text).toBe('买猫粮');
-    expect(item.processed).toBe(false);
-  });
-
-  it('顺手把这条重新拆一次，不用再点一下「立即拆解」', async () => {
-    seed();
-    const spawnFn: Spawner = vi.fn(() => fakeProc());
-    const res = await withRunner(spawnFn).request('/api/inbox/i1/redo', {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({}),
-    });
-    expect(spawnFn).toHaveBeenCalledTimes(1);
-    expect((await res.json() as { started: boolean }).started).toBe(true);
-  });
-
-  /**
-   * 单飞锁挡住第四步**不影响前三步**：搬垃圾箱和改原文都已经落盘了，回 409
-   * 会让界面以为整件事没发生。`started: false` 是这条路上唯一说得清的话。
-   */
-  it('正有一次拆解在跑：前三件事照样做完，started 回 false，不回 409', async () => {
-    seed();
-    const app2 = withRunner();
-    // 占单飞锁用的是「回顾」而不是「拆解」：`/api/expand` 现在看见收件箱里没有
-    // 待拆解的条目就直接 409、压根不起进程（那正是它该做的），而锁是同一把
-    // ——这一条要测的是「有一次 AI 正在跑」，不是「跑的是哪一件」。
-    await app2.request('/api/review', { method: 'POST' });
-
-    const res = await app2.request('/api/inbox/i1/redo', {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ note: '再拆细点' }),
-    });
-    expect(res.status).toBe(200);
-    expect((await res.json() as { started: boolean }).started).toBe(false);
-    expect(readInbox()[0].processed).toBe(false);
-    expect(readInbox()[0]).toMatchObject({ text: '原话', analysisNotes: ['再拆细点'] });
-    expect(readTrash()).toHaveLength(2);
-  });
-
-  /** `taskIds` 里可能有他自己早就删掉的，不过滤的话 softDeleteTasks 会拿到找不到的 id。 */
-  it('taskIds 指着已经被删掉的任务时不报错，trashed 只数真的搬走的', async () => {
-    const t1 = newTask({ title: '还在的' });
-    writeTasks([t1]);
-    writeInbox([{ id: 'i1', text: '原话', createdAt: nowIso(), processed: true, taskIds: [t1.id, '早没了'] }]);
-
-    const res = await withRunner().request('/api/inbox/i1/redo', {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({}),
-    });
-    expect(res.status).toBe(200);
-    expect((await res.json() as { trashed: number }).trashed).toBe(1);
-  });
-
-  it('这条任务名下的建议一起摘掉，不留成看不见的孤儿', async () => {
-    const ids = seed();
-    writeProposals([{
-      id: 'p1', taskId: ids[0], patch: { title: '改个名' }, reason: '', createdAt: nowIso(), dismissed: false,
-    } as unknown as Proposal]);
-
-    await withRunner().request('/api/inbox/i1/redo', {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({}),
-    });
-    expect(readProposals()).toEqual([]);
-  });
-
-  it('没有这一条时回 404', async () => {
-    const res = await withRunner().request('/api/inbox/没有这条/redo', {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({}),
-    });
-    expect(res.status).toBe(404);
+  it('任务在预览后改期时，旧预览不会覆盖用户的修改', async () => {
+    const t = setup();
+    await t.run();
+    t.reply([{ title: '新截止日期', reason: '用户要求', targetTaskId: t.target.id, patch: { due: '2027-01-04T10:00:00.000Z' } }]);
+    await vi.waitFor(() => expect(readInbox()[0].actions).toHaveLength(1));
+    expect((await patch(`/api/tasks/${t.target.id}`, { due: '2027-01-05T10:00:00.000Z' })).status).toBe(200);
+    expect((await t.resolve(readInbox()[0].actions![0].id, true)).status).toBe(409);
+    expect(readTasks().find(({ id }) => id === t.target.id)?.due).toBe('2027-01-05T10:00:00.000Z');
   });
 });
 

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { App as AntApp, Button, Dropdown, Input, List, Popconfirm, Popover, Space } from 'antd';
 import { DownOutlined, EditOutlined, RedoOutlined, ThunderboltOutlined } from '@ant-design/icons';
-import type { InboxItem } from '../types.js';
+import type { InboxItem, Task } from '../types.js';
 import { whenText } from '../lib/dueChip.js';
 import { splitCaptureSegments } from '../lib/composeDefaults.js';
 import { Markdown } from './Markdown.js';
@@ -10,7 +10,7 @@ import { searchRecords } from '../lib/search.js';
 
 interface Props {
   active?: boolean;
-  openRequest?: { id?: string; query?: string };
+  openRequest?: { id?: string; query?: string; suggestions?: boolean };
   onResolveAction?: (id: string, actionId: string, accept: boolean) => Promise<void>;
   offline?: boolean;
   items: InboxItem[];
@@ -21,7 +21,7 @@ interface Props {
    * 「拆得不对，再来一轮」。`note` 是他补的那句要求，空串 = 单纯原样重拆。
    *
    * **不叫 `onReopen` 了**：这颗按钮原来只是把 `processed` 翻回 false，现在还会
-   * 把上一轮拆出来的任务搬进垃圾箱（见服务端 `POST /api/inbox/:id/redo`）。
+   * 为新任务或已有任务的变动生成逐项预览。
    * 一个会删东西的回调不该顶着「重新打开」这种听着什么都不动的名字。
    */
   onRedo: (id: string, note: string) => void | Promise<void>;
@@ -81,7 +81,7 @@ interface RowProps {
    * 「拆得不对，再来一轮」。`note` 是他补的那句要求，空串 = 单纯原样重拆。
    *
    * **不叫 `onReopen` 了**：这颗按钮原来只是把 `processed` 翻回 false，现在还会
-   * 把上一轮拆出来的任务搬进垃圾箱（见服务端 `POST /api/inbox/:id/redo`）。
+   * 为新任务或已有任务的变动生成逐项预览。
    * 一个会删东西的回调不该顶着「重新打开」这种听着什么都不动的名字。
    */
   onRedo: (id: string, note: string) => void | Promise<void>;
@@ -163,7 +163,7 @@ function RedoButton({ id, onRedo }: { id: string; onRedo: (id: string, note: str
             value={note}
             onChange={(e) => setNote(e.target.value)}
             autoSize={{ minRows: 2, maxRows: 6 }}
-            placeholder="比如「拆得太粗，按周分开」。留空就是原样再拆一遍。"
+            placeholder="比如「报告延期到周五」。也可以留空。"
             onKeyDown={(e) => {
               // 跟这个应用别处的多行框同一套键位：回车换行，Ctrl+回车提交。
               if (e.key !== 'Enter' || !(e.ctrlKey || e.metaKey)) return;
@@ -171,9 +171,7 @@ function RedoButton({ id, onRedo }: { id: string; onRedo: (id: string, note: str
               void go();
             }}
           />
-          {/* 会动到已有数据，得在点之前说清楚——垃圾箱里捞得回来这半句同样重要，
-              不然这颗按钮读起来像是会把上一轮的成果毁掉。 */}
-          <div className="ink-hint" style={{ margin: '8px 0' }}>上一轮拆出来的任务会移进垃圾箱，捞得回来。</div>
+          <div className="ink-hint" style={{ margin: '8px 0' }}>先生成预览，再逐项确认新增任务或修改。已有任务会保留。</div>
           <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
             <Button size="small" disabled={busy} onClick={() => setOpen(false)}>取消</Button>
             {/* color="default"：全站约定，你自己按的按钮一律不用 `type="primary"`
@@ -187,6 +185,20 @@ function RedoButton({ id, onRedo }: { id: string; onRedo: (id: string, note: str
     >
       <Button size="small" type="text" icon={<RedoOutlined />}>重新拆解</Button>
     </Popover>
+  );
+}
+
+function PreviewFields({ patch }: { patch: Partial<Task> }) {
+  const time = (value: string | null) => value ? new Date(value).toLocaleString('zh-CN') : '清空';
+  return (
+    <dl className="ink-record-preview-fields">
+      {patch.title !== undefined && <div><dt>任务标题</dt><dd>{patch.title}</dd></div>}
+      {patch.notes !== undefined && <div><dt>备注</dt><dd>{patch.notes || '清空'}</dd></div>}
+      {patch.startAt !== undefined && <div><dt>开始</dt><dd>{time(patch.startAt)}</dd></div>}
+      {patch.endAt !== undefined && <div><dt>结束</dt><dd>{time(patch.endAt)}</dd></div>}
+      {patch.due !== undefined && <div><dt>截止</dt><dd>{time(patch.due)}</dd></div>}
+      {patch.reminders !== undefined && <div><dt>提醒</dt><dd>{patch.reminders.map(({ at }) => time(at)).join('、') || '清空'}</dd></div>}
+    </dl>
   );
 }
 
@@ -423,11 +435,17 @@ function InboxRow({ x, now, taskTitle, onOpenTask, onSplit, onDelete, onRedo, on
           )}
           {x.actions?.filter((action) => !action.dismissed).map((action) => (
             <div className="ink-record-action" key={action.id}>
+              {action.preview && (
+                <span className="ink-hint">{action.targetTaskId
+                  ? `重拆预览 · 修改「${taskTitle?.(action.targetTaskId) ?? '原任务'}」`
+                  : action.taskPatch ? '重拆预览 · 新增任务' : '重拆预览 · 行动建议'}</span>
+              )}
               <strong>{action.title}</strong>
               <div>{action.reason}</div>
+              {action.taskPatch && <PreviewFields patch={action.taskPatch} />}
               <Space wrap>
                 <Button size="small" disabled={!onResolveAction || !!resolvingAction}
-                  onClick={() => void resolveAction(action.id, true)}>建为任务</Button>
+                  onClick={() => void resolveAction(action.id, true)}>{action.targetTaskId ? '应用修改' : '建为任务'}</Button>
                 <Button size="small" type="text" disabled={!onResolveAction || !!resolvingAction}
                   onClick={() => void resolveAction(action.id, false)}>忽略</Button>
               </Space>
@@ -492,30 +510,37 @@ export function InboxSidebar({
   aiBlocked, taskTitle, onOpenTask, onResolveAction, openRequest, offline, active = true,
 }: Props) {
   const [query, setQuery] = useState('');
-  const [onlyPending, setOnlyPending] = useState(false);
+  const [filter, setFilter] = useState<'pending' | 'suggestions' | null>(null);
   const [editingIds, setEditingIds] = useState<Set<string>>(new Set());
   const requestedId = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (!openRequest) return;
     setQuery(openRequest.query ?? '');
-    setOnlyPending(false);
+    setFilter(openRequest.suggestions ? 'suggestions' : null);
     requestedId.current = openRequest.id;
   }, [openRequest]);
   useEffect(() => {
-    if (!active || !requestedId.current || query || onlyPending) return;
+    if (!active || !requestedId.current || query || filter) return;
     const row = document.getElementById(`record-${requestedId.current}`);
     if (row) {
       row.scrollIntoView?.({ block: 'center' });
       row.focus({ preventScroll: true });
       requestedId.current = undefined;
     }
-  }, [active, openRequest, query, onlyPending, items]);
+  }, [active, openRequest, query, filter, items]);
 
   const pendingCount = items.filter((item) => !item.processed).length;
   const matches = query.trim()
     ? searchRecords(items, query)
     : [...items].sort((a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0));
-  const visible = onlyPending ? matches.filter((item) => !item.processed || editingIds.has(item.id)) : matches;
+  const pendingActions = (item: InboxItem) => item.actions?.filter(({ dismissed }) => !dismissed).length ?? 0;
+  const suggestionCount = items.reduce((total, item) => total + pendingActions(item), 0);
+  const visible = matches.filter((item) => {
+    if (editingIds.has(item.id)) return true;
+    if (filter === 'pending') return !item.processed;
+    if (filter === 'suggestions') return pendingActions(item) > 0;
+    return true;
+  });
 
   return (
     <div className="ink-sidebar">
@@ -523,8 +548,12 @@ export function InboxSidebar({
         <Input.Search type="search" aria-label="搜索记录原文" placeholder="搜索记录原文"
           value={query} onChange={(event) => setQuery(event.target.value)} allowClear />
         <Space wrap>
-          <Button size="small" aria-pressed={onlyPending} onClick={() => setOnlyPending(!onlyPending)}>
+          <Button size="small" aria-pressed={filter === 'pending'} onClick={() => setFilter(filter === 'pending' ? null : 'pending')}>
             待整理 {pendingCount} 条
+          </Button>
+          <Button size="small" aria-pressed={filter === 'suggestions'}
+            onClick={() => setFilter(filter === 'suggestions' ? null : 'suggestions')}>
+            待确认建议 {suggestionCount} 条
           </Button>
           <Button size="small" icon={<ThunderboltOutlined />} loading={expanding}
             disabled={expanding || !pendingCount || !!aiBlocked} title={aiBlocked ?? undefined}
@@ -533,7 +562,7 @@ export function InboxSidebar({
       </div>
       {aiBlocked && <p className="ink-hint"><span>{aiBlocked}</span>{items.length > 0 && '「变成任务」不用配 AI 也能用。'}</p>}
       <List className="ink-note-list" size="small" dataSource={visible} rowKey="id"
-        locale={{ emptyText: query.trim() ? '没有匹配的记录' : onlyPending ? '没有待整理的记录' : '用「随手记」保存第一条记录' }}
+        locale={{ emptyText: query.trim() ? '没有匹配的记录' : filter === 'pending' ? '没有待整理的记录' : filter === 'suggestions' ? '没有待确认的建议' : '用「随手记」保存第一条记录' }}
         renderItem={(item) => <InboxRow x={item} now={now} taskTitle={taskTitle}
           onOpenTask={onOpenTask} onDelete={onDelete} onRedo={onRedo} onMakeTask={onMakeTask}
           onSplit={onSplit} onEditText={onEditText} onResolveAction={offline ? undefined : onResolveAction}

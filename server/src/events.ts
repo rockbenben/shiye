@@ -1,5 +1,7 @@
 import type { WebhookStatus } from './webhookDelivery.js';
 import { statSync, watch } from 'node:fs';
+import type { AgentStatus } from './expand.js';
+import { pendingCliDeliveries } from './cliScopedOutbox.js';
 import { join } from 'node:path';
 import { invalidate, invalidateAll } from './entityStore.js';
 import { mergeOutbox } from './outbox.js';
@@ -249,37 +251,37 @@ export function watchData(bus: Bus, dir: string, debounceMs = 200, pollOutbox = 
     }
     return files;
   };
-  let poll: NodeJS.Timeout | undefined;
-  if (pollOutbox) {
-    let previous = versions(); // 已存在的文件由启动时的 mergeOutbox 处理
-    poll = setInterval(() => {
-      try {
-        const current = versions();
-        const changed = [...current].some(([file, version]) => previous.get(file) !== version);
-        if (changed) {
-          mergeOutbox(bus);
-          // 共享挂载也可能漏掉服务自己的写入通知，显式刷新合并涉及的表。
+  let previous = pollOutbox ? versions() : new Map<string, string>();
+  const poll = setInterval(() => {
+    try {
+      const current = pollOutbox ? versions() : previous;
+      const changed = [...current].some(([file, version]) => previous.get(file) !== version);
+      if (changed || ((bus.lastStatus as AgentStatus | undefined)?.state !== 'running' && pendingCliDeliveries(dir).length > 0)) {
+        mergeOutbox(bus);
+        // 共享挂载也可能漏掉服务自己的写入通知。
+        if (pollOutbox) {
           for (const table of ['inbox', 'tasks', 'proposals', 'insights']) {
             bus.emit('data-changed', { file: table });
           }
         }
-        previous = current;
-      } catch (e) {
-        console.warn('[outbox] 扫描共享目录失败：', (e as Error).message);
       }
-    }, 1000);
-  }
+      previous = current;
+    } catch (e) {
+      console.warn('[outbox] 扫描交付文件失败：', (e as Error).message);
+    }
+  }, 1000);
+  poll.unref?.();
 
   const watcher = watch(dir, { recursive: true }, (_type, filename) => {
     if (!filename) return;
     const raw = filename.toString();
 
     // 顶层的 outbox-*.json 没有分隔符，这一条判断照旧。
-    if (OUTBOX_RE.test(raw)) {
+    if (OUTBOX_RE.test(raw) || /^\.outbox-[^/\\]+\.json\.(scope|proposal-basis)$/.test(raw)) {
       // 合并本身会去写 tasks.json / inbox.json，那两个写入会各自再触发一轮这个
       // 监听器，data-changed 是在那一轮里发出去的——前端因此照样会刷新，
       // 不需要在这里另外处理。
-      if (!pollOutbox) schedule('outbox', () => mergeOutbox(bus));
+      if (!pollOutbox || raw.startsWith('.')) schedule('outbox', () => mergeOutbox(bus));
       return;
     }
 

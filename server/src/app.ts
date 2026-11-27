@@ -1249,14 +1249,13 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
 
     const target = all[i];
     const currentVersion = taskPatchVersion(target, patch);
-    const stale = p.targetVersion
-      ? p.targetVersion !== currentVersion
-      : target.updatedAt !== target.createdAt && Date.parse(target.updatedAt) > Date.parse(p.createdAt);
+    const stale = p.targetVersion !== currentVersion;
     if (stale) {
       writeProposals(proposals.filter((x) => x.id !== id));
       // 上次接受成功但清理失败时，可以重试清理。
       if (currentVersion === taskPatchVersion({ ...target, ...patch }, patch)) return c.json(target);
-      return c.json({ error: '任务已有改动，旧建议已移除。请重新生成建议后再确认' }, 409);
+      const error = p.targetVersion ? '任务已有改动' : '旧建议缺少任务版本';
+      return c.json({ error: `${error}，这条建议已移除。请重新生成建议后再确认` }, 409);
     }
 
     const next = applyTaskPatch(target, patch, nowIso());

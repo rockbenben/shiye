@@ -1,12 +1,13 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { EventEmitter } from 'node:events';
 import type { ChildProcess } from 'node:child_process';
 import { createApp } from './app.js';
 import { createAgentRunner, parseCustomArgs, resolveCliInvocation, type Spawner } from './expand.js';
-import { Bus } from './events.js';
+import { pendingCliDeliveries } from './cliScopedOutbox.js';
+import { Bus, watchData } from './events.js';
 import { mergeOutbox } from './outbox.js';
 import { agentCwd, aiSeesSameData, dataDir, newTask, readInbox, readInsights, readProposals, readTasks, writeInbox, writeSettings, writeTasks } from './store.js';
 import { DEFAULT_SETTINGS } from './model.js';
@@ -846,6 +847,113 @@ describe('createAgentRunner：拆细', () => {
     expect(readProposals()).toEqual([]);
     expect(readFileSync(file, 'utf8')).toBe(original);
     expect(seen.at(-1)).toMatchObject({ state: 'failed', message: expect.stringContaining('范围登记') });
+  });
+
+  it.skipIf(process.platform !== 'win32')('Windows CMD 超时后终止子进程树，再清理工作目录和登记', async () => {
+    const actualAgentCwd = agentCwd();
+    mkdirSync(join(dir, 'workflows'));
+    copyFileSync(join(actualAgentCwd, 'AGENTS.md'), join(dir, 'AGENTS.md'));
+    copyFileSync(join(actualAgentCwd, 'workflows', 'breakdown.md'), join(dir, 'workflows', 'breakdown.md'));
+    vi.stubEnv('AGENT_CWD', dir);
+    const marker = join(dir, 'child.json');
+    const script = join(dir, 'child.mjs');
+    const shim = join(dir, 'fixture.cmd');
+    writeFileSync(script, [
+      "import { writeFileSync } from 'node:fs';",
+      `writeFileSync(${JSON.stringify(marker)}, JSON.stringify({ pid: process.pid, cwd: process.cwd() }));`,
+      'setTimeout(() => {}, 8000);',
+    ].join('\n'));
+    writeFileSync(shim, `@echo off\r\n"${process.execPath}" "${script}"\r\n`);
+    writeSettings({ ...DEFAULT_SETTINGS, aiMode: 'cli', aiCli: 'custom', aiCliPath: shim, aiCliCustomArgs: '{prompt}' });
+    writeTasks([newTask({ id: 't1', title: '装修' })]);
+    const bus = new Bus();
+    const runner = createAgentRunner(bus, undefined, 2300);
+    let descendant: { pid: number; cwd: string } | undefined;
+    try {
+      expect(runner.start('breakdown', { taskId: 't1', taskTitle: '装修' })).toEqual({ ok: true });
+      await vi.waitFor(() => {
+        descendant = JSON.parse(readFileSync(marker, 'utf8'));
+      }, { timeout: 2200 });
+      expect(runner.isRunning()).toBe(true);
+      await vi.waitFor(() => expect(bus.lastStatus).toMatchObject({
+        state: 'failed', message: expect.stringContaining('已经中止'),
+      }), { timeout: 7000 });
+      expect(() => process.kill(descendant!.pid, 0)).toThrow();
+      expect(existsSync(descendant!.cwd)).toBe(false);
+      expect(existsSync(join(dataDir(), `.${basename(descendant!.cwd)}.scope`))).toBe(false);
+      expect(existsSync(join(dataDir(), `.${basename(descendant!.cwd)}.proposal-basis`))).toBe(false);
+      expect(runner.isRunning()).toBe(false);
+    } finally {
+      if (descendant) {
+        try { process.kill(descendant.pid); } catch { /* 子进程已经退出 */ }
+      }
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('发布失败后自动重试原文件与原版本，旧坏文件不影响新状态', async () => {
+    const task = newTask({ id: 't1', title: '装修' });
+    writeTasks([task]);
+    const first = fakeProc();
+    const second = fakeProc();
+    const spawnFn = vi.fn<Spawner>().mockReturnValueOnce(first).mockReturnValueOnce(second);
+    const bus = new Bus();
+    const runner = createAgentRunner(bus, spawnFn);
+    const scope = { taskId: task.id, taskTitle: task.title };
+
+    runner.start('breakdown', scope);
+    const invalid = scopedFile(spawnFn);
+    writeFileSync(stageFile(spawnFn), JSON.stringify([{ updates: [suggestion('wrong')] }]));
+    first.emitExit(0);
+    mergeOutbox(bus);
+    expect(bus.lastStatus).toMatchObject({ state: 'failed' });
+    spawnFn.mockClear();
+
+    runner.start('breakdown', scope);
+    const dest = scopedFile(spawnFn);
+    const raw = JSON.stringify([{ updates: [suggestion()] }]);
+    writeFileSync(stageFile(spawnFn), raw);
+    mkdirSync(dest);
+    second.emitExit(0);
+    expect(pendingCliDeliveries(dataDir())).toEqual([dest]);
+    expect(readProposals()).toEqual([]);
+    rmdirSync(dest);
+
+    bus.emit('agent-status', { state: 'ok', kind: 'board', message: '新一轮总览' });
+    const stop = watchData(bus, dataDir(), 25);
+    try {
+      await vi.waitFor(() => expect(bus.lastStatus).toMatchObject({ state: 'ok', kind: 'breakdown' }), { timeout: 4000 });
+    } finally { stop(); }
+    expect(spawnFn).toHaveBeenCalledTimes(1);
+    expect(pendingCliDeliveries(dataDir())).toEqual([]);
+    expect(readProposals()).toMatchObject([{ taskId: 't1', patch: suggestion().patch, targetVersion: expect.any(String) }]);
+    expect(existsSync(invalid)).toBe(true);
+    expect(bus.lastStatus).toMatchObject({ state: 'ok', kind: 'breakdown' });
+    mergeOutbox(bus);
+    expect(readProposals()).toHaveLength(1);
+    expect(bus.lastStatus).toMatchObject({ state: 'ok' });
+  });
+
+  it('本轮要求版本登记时，登记缺失会保留交付，补回后才合并', () => {
+    writeTasks([newTask({ id: 't1', title: '装修' })]);
+    const proc = fakeProc();
+    const spawnFn = vi.fn<Spawner>(() => proc);
+    const bus = new Bus();
+    createAgentRunner(bus, spawnFn).start('breakdown', { taskId: 't1', taskTitle: '装修' });
+    const dest = scopedFile(spawnFn);
+    const basis = join(dataDir(), `.${basename(dest)}.proposal-basis`);
+    const original = readFileSync(basis);
+    writeFileSync(stageFile(spawnFn), JSON.stringify([{ updates: [suggestion()] }]));
+    proc.emitExit(0);
+    rmSync(basis);
+    mergeOutbox(bus);
+    expect(bus.lastStatus).toMatchObject({ state: 'failed', message: expect.stringContaining('缺少建议所依据的任务版本') });
+    expect(readProposals()).toEqual([]);
+    expect(existsSync(dest)).toBe(true);
+    writeFileSync(basis, original);
+    mergeOutbox(bus);
+    expect(readProposals()).toHaveLength(1);
+    expect(bus.lastStatus).toMatchObject({ state: 'ok' });
   });
 
   it('下一次拆细不会改变上一轮待核对文件的任务范围', () => {

@@ -1,10 +1,10 @@
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { inboxVersion } from './inboxVersion.js';
 import { readProposalBasis, removeProposalBasis, taskPatchVersion } from './proposalVersion.js';
 import { applyExpandReminder } from './expandReminder.js';
-import { readCliOutboxScope, removeCliOutboxScope } from './cliScopedOutbox.js';
-import { mkdirSync, unlinkSync, writeFileSync, existsSync } from 'node:fs';
+import { cliDeliveryWorkspace, pendingCliDeliveries, publishCliDelivery, readCliOutboxScope, removeCliOutboxScope } from './cliScopedOutbox.js';
+import { mkdirSync, unlinkSync, writeFileSync, existsSync, rmSync, statSync } from 'node:fs';
 import type { Bus } from './events.js';
 import { isSafeId, renameIntoPlace } from './entityStore.js';
 import { emitAgentStatus, type AgentStatus } from './expand.js';
@@ -320,6 +320,9 @@ function mergeOneFile(file: string): FileResult {
   try {
     cliScope = readCliOutboxScope(file);
     proposalBasis = readProposalBasis(file);
+    if (!proposalBasis && (cliScope?.requireBasis || base.startsWith('outbox-api-proposals-'))) {
+      throw new Error(`${base}：缺少建议所依据的任务版本，原文件保留待重试`);
+    }
     entries = readOutboxFile(file);
   } catch (e) {
     return { newTaskCount: 0, proposalCount: 0, skippedCount: 0, duplicateCount: 0, droppedCount: 0, entryCount: 0, failure: (e as Error).message };
@@ -789,8 +792,36 @@ function deleteLastOutboxError(): void {
   if (existsSync(file)) unlinkSync(file);
 }
 
+const reportedFailures = new WeakMap<Bus, Map<string, string>>();
+
+function failureFingerprint(file: string, message: string): string {
+  const companion = join(dirname(file), `.${basename(file)}`);
+  const stats = [file, `${companion}.scope`, `${companion}.proposal-basis`].map((path) => {
+    try {
+      const stat = statSync(path, { bigint: true });
+      return `${stat.ino}/${stat.mtimeNs}/${stat.ctimeNs}/${stat.size}`;
+    } catch { return ''; }
+  });
+  return JSON.stringify([message, stats]);
+}
+
 export function mergeOutbox(bus: Bus): void {
-  const files = outboxFiles();
+  const blocked = new Set(pendingCliDeliveries(dataDir()));
+  const recovered = new Set<string>();
+  const status = bus.lastStatus as AgentStatus | undefined;
+  for (const file of blocked) {
+    if (status?.state === 'running') break;
+    try { publishCliDelivery(file); }
+    catch { continue; } // 保留已完成的交付，由下次扫描重试发布。
+    blocked.delete(file);
+    recovered.add(file);
+    try { rmSync(cliDeliveryWorkspace(file), { recursive: true, force: true, maxRetries: 3 }); }
+    catch (error) { console.warn('[outbox] 清理已发布的 CLI 工作目录失败：', (error as Error).message); }
+  }
+  const files = outboxFiles().filter((file) => !blocked.has(file));
+  const previous = reportedFailures.get(bus) ?? new Map<string, string>();
+  const current = new Map<string, string>();
+  reportedFailures.set(bus, current);
 
   // `data/outbox.json`（没有 `-<unique>`，硬化之前的老名字）这类文件永远匹配不上
   // `OUTBOX_RE`：`outboxFiles()` 扫不到它、events.ts 的监听器也不认它是 outbox
@@ -806,7 +837,8 @@ export function mergeOutbox(bus: Bus): void {
   // running 不过几百毫秒，`bus.lastStatus` 还带着那条 running 的 kind；启动时
   // 补合并历史坏文件则没有正在进行的运行（lastStatus 为空或是 scheduled/idle，
   // 都不带 kind），kind 缺省、前端按拆解的通用文案回退。
-  const kind = (bus?.lastStatus as AgentStatus | undefined)?.kind;
+  const recoveredKinds = new Set([...recovered].map((file) => basename(file).startsWith('outbox-cli-breakdown-') ? 'breakdown' : 'review'));
+  const kind = recovered.size ? (recoveredKinds.size === 1 ? [...recoveredKinds][0] : undefined) : status?.kind;
 
   let newTaskCount = 0;
   let proposalCount = 0;
@@ -819,9 +851,18 @@ export function mergeOutbox(bus: Bus): void {
   let actionCount = 0;
   const validationFailures: string[] = [];
   const writeFailures: string[] = [];
+  const retainedValidationFailures: string[] = [];
+  let newResults = false;
 
   for (const file of files) {
     const result = mergeOneFile(file);
+    if (result.failure) {
+      const fingerprint = failureFingerprint(file, result.failure);
+      current.set(file, fingerprint);
+      if (!result.writeFailure) retainedValidationFailures.push(result.failure);
+      if (previous.get(file) === fingerprint || (recovered.size > 0 && !recovered.has(file))) continue;
+    }
+    newResults = true;
     newTaskCount += result.newTaskCount;
     proposalCount += result.proposalCount;
     insightCount += result.insightCount ?? 0;
@@ -836,6 +877,7 @@ export function mergeOutbox(bus: Bus): void {
     }
   }
 
+  if (!newResults) return;
   // 中断重试按回执认领回来的任务——它们不重复入库，但收件箱那半边已经补上了。
   // 横幅仍提一句，让「这次比预期少几个」有个解释。三个分支（失败/全无新增/
   // 成功）都可能碰到，统一补这一句。**AI 复用旧 id 那种撞车不在这儿**：认不出
@@ -872,14 +914,15 @@ export function mergeOutbox(bus: Bus): void {
     // `readLastOutboxError()` 会读到它，拼进 prompt 末尾，让 self-correcting 闭合。
     // `writeFailures` 不记：那是落盘问题、不是 AI 写错了什么，塞回去当「上次你
     // 写错了」是误导。
-    if (validationFailures.length > 0) writeLastOutboxError(validationFailures);
+    if (retainedValidationFailures.length > 0) writeLastOutboxError(retainedValidationFailures);
     emitAgentStatus(bus, { state: 'failed', message, kind });
     return;
   }
 
   // 成功合并了一次（校验全过、且真有产出）——上次的错误已经被这次成功消化，
   // 删掉它，免得 AI 一直看到陈年旧账。只有全跳过（skipped）的路径不算消化。
-  if (newTaskCount > 0 || proposalCount > 0 || insightCount > 0 || actionCount > 0) deleteLastOutboxError();
+  if (retainedValidationFailures.length > 0) writeLastOutboxError(retainedValidationFailures);
+  else if (newTaskCount > 0 || proposalCount > 0 || insightCount > 0 || actionCount > 0) deleteLastOutboxError();
 
   // 只提了建议/记录了观察、没拆出新任务：这是定期分析的正常结果，不是
   // 「什么都没发生」。两种不能共用「提了 N 条建议，在任务卡上等你确认」这句

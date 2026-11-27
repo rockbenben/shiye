@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { createApp } from './app.js';
 import { Bus } from './events.js';
 import { mergeOutbox } from './outbox.js';
@@ -375,6 +375,17 @@ describe('runViaApi：回顾范围验收', () => {
     const response = await createApp().request(`/api/proposals/${suggestion.id}/accept`, { method: 'POST' });
     expect(response.status).toBe(409);
     expect(readTasks()[0].notes).toBe('用户在 AI 运行中写下的备注');
+  });
+
+  it('接口回顾结果缺少版本登记时保留原文件', async () => {
+    expect(await run([{ updates: [proposal('in')] }])).toBe(true);
+    const [file] = outboxFiles();
+    rmSync(join(dirname(file), `.${basename(file)}.proposal-basis`));
+    const bus = new Bus();
+    mergeOutbox(bus);
+    expect(readProposals()).toEqual([]);
+    expect(existsSync(file)).toBe(true);
+    expect(bus.lastStatus).toMatchObject({ state: 'failed', message: expect.stringContaining('缺少建议所依据的任务版本') });
   });
 
   it('合法结果按原形状交付，观察仍可没有关联任务', async () => {

@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { taskPatchVersion } from './proposalVersion.js';
 import { mergeOutbox } from './outbox.js';
 import { createApp } from './app.js';
 import { Bus } from './events.js';
@@ -239,6 +240,8 @@ describe('接受 / 忽略', () => {
       id: 'p-1', taskId: 'task-1', patch: { reminders: [{ at: '2026-08-20T01:00:00.000Z', firedAt: null }] },
       reason: '过期五天了', createdAt: '2026-08-12T00:00:00.000Z', ...over,
     };
+    const target = readTasks().find((task) => task.id === p.taskId);
+    if (target) p.targetVersion = taskPatchVersion(target, p.patch);
     writeProposals([...readProposals(), p]);
     return p;
   };
@@ -314,6 +317,28 @@ describe('接受 / 忽略', () => {
     writeTasks([{ ...t, subtasks: edited }]);
     expect((await app().request(`/api/proposals/${suggestion.id}/accept`, { method: 'POST' })).status).toBe(409);
     expect(readTasks()[0].subtasks).toEqual(edited);
+    expect(readProposals()).toEqual([]);
+  });
+
+  it.each(['2026-08-12T00:00:00.000Z', '2026-08-11T00:00:00.000Z'])(
+    '旧建议缺少字段版本时保留同毫秒及旧时间戳的用户修改 %s', async (updatedAt) => {
+      const subtasks = [{ text: '已完成', done: true }];
+      const task = seedTask({ subtasks, updatedAt });
+      const legacy = proposal({ patch: { subtasks: [{ text: '旧建议', done: false }] } });
+      delete legacy.targetVersion;
+      writeProposals([legacy]);
+      const response = await app().request('/api/proposals/p-1/accept', { method: 'POST' });
+      expect(response.status).toBe(409);
+      expect(readTasks()[0]).toEqual(task);
+    },
+  );
+
+  it('缺少版本的旧建议如果内容已应用，仍可重试清理', async () => {
+    seedTask({ notes: '已应用' });
+    const legacy = proposal({ patch: { notes: '已应用' } });
+    delete legacy.targetVersion;
+    writeProposals([legacy]);
+    expect((await app().request('/api/proposals/p-1/accept', { method: 'POST' })).status).toBe(200);
     expect(readProposals()).toEqual([]);
   });
 

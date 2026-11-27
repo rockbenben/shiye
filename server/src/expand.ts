@@ -1,15 +1,16 @@
-import { type ChildProcess } from 'node:child_process';
+import { execFile, type ChildProcess } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { ideaReviewInput, ideaReviewPrompt, saveIdeaReview } from './ideaReview.js';
 import { redoPreviewPrompt, saveRedoPreview } from './redoPreview.js';
-import type { InboxItem, Task } from './model.js';
+import type { InboxItem } from './model.js';
 import { basename, isAbsolute, join, resolve } from 'node:path';
 import crossSpawn from 'cross-spawn';
 import type { Bus } from './events.js';
 import { isSafeId } from './entityStore.js';
-import { agentCwd, agentDataDir, aiSeesSameData, dataDir, publishOutbox, readInbox, readInsights, readLastOutboxError, readLists, readProposals, readSettings, readTasks, takeBoardReport, writeOutboxFile, OUTBOX_RE } from './store.js';
-import { registerCliOutbox, removeCliOutboxScope } from './cliScopedOutbox.js';
+import { agentCwd, agentDataDir, aiSeesSameData, dataDir, readInbox, readInsights, readLastOutboxError, readLists, readProposals, readSettings, readTasks, takeBoardReport, writeOutboxFile, OUTBOX_RE } from './store.js';
+import { cliDeliveryWorkspace, publishCliDelivery, registerCliOutbox, removeCliOutboxScope } from './cliScopedOutbox.js';
+import { removeProposalBasis, writeProposalBasis } from './proposalVersion.js';
 import { inboxVersion } from './inboxVersion.js';
 import { chat, extractJson, configProblem, clockLine, captureClockLine, TransientAiError, runBoardViaApi, runViaApi, scopeLine, type AgentScope, type Fetcher, type ReviewScope } from './aiApi.js';
 import { activeAi } from './aiEndpoints.js';
@@ -111,7 +112,7 @@ const NOTHING: Record<AgentKind, string> = {
 const TEN_MINUTES = 10 * 60 * 1000;
 
 /** 测试用换掉真的 spawn（默认是 cross-spawn 那个）。签名对得上，用到的只有 'error' / 'exit' 两个事件和 kill()。 */
-export type Spawner = (command: string, args: string[], options: { cwd: string; stdio: 'inherit'; env?: NodeJS.ProcessEnv }) => ChildProcess;
+export type Spawner = (command: string, args: string[], options: { cwd: string; stdio: 'inherit'; env?: NodeJS.ProcessEnv; detached?: boolean }) => ChildProcess;
 
 /** 解析自定义 CLI 参数模板，按空格分词（保留单双引号），并将 {prompt} 替换为实际提示词。未显式写 {prompt} 时追加提示词。 */
 export function parseCustomArgs(template: string, prompt: string): string[] {
@@ -259,9 +260,36 @@ function spawnStaged(spawn: Spawner, invocation: CliInvocation, cwd: string, cli
   const path = !isAbsolute(command) && /[\\/]/.test(command) ? resolve(agentCwd(), command) : command;
   const stagedArgs = cli === 'codex' ? [args[0], '--skip-git-repo-check', ...args.slice(1)] : args;
   return spawn(path, stagedArgs, {
-    cwd, stdio: 'inherit',
+    cwd, stdio: 'inherit', detached: spawn === crossSpawn && process.platform !== 'win32',
     env: { ...process.env, AGENT_CWD: cwd, DATA_DIR: join(cwd, 'data'), DEVICE_CONFIG: join(cwd, 'device.json') },
   });
+}
+
+function stopCliTree(proc: ChildProcess, realSpawn: boolean): Promise<void> | undefined {
+  const pid = proc.pid;
+  if (!realSpawn || !pid) {
+    proc.kill();
+    return;
+  }
+  const closed = new Promise<void>((done) => proc.once('close', done));
+  if (process.platform === 'win32') {
+    const killed = new Promise<void>((done) => {
+      execFile('taskkill.exe', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, timeout: 5000 }, (error) => {
+        if (error && proc.exitCode === null && proc.signalCode === null) {
+          console.warn('[expand] 清理 Windows CLI 进程树失败：', error.message);
+          proc.kill();
+        }
+        done();
+      });
+    });
+    return Promise.all([closed, killed]).then(() => {});
+  }
+  try { process.kill(-pid, 'SIGKILL'); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ESRCH') console.warn('[expand] 清理 CLI 进程组失败：', error);
+    proc.kill();
+  }
+  return closed;
 }
 
 function isTransientLaunchError(error: unknown): boolean {
@@ -276,7 +304,7 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
   // 存的是 `stop` 而不是进程本身：两条路（CLI 子进程 / HTTP 请求）中止的方式
   // 不一样，一个 kill、一个 abort，但**单飞锁必须是同一把**——两条路读写的是
   // 同一份 `data/`、同一批 outbox 文件，各锁各的等于没锁。
-  let child: { kind: AgentKind; stop: () => void } | null = null;
+  let child: { kind: AgentKind; stop: () => void | Promise<void> } | null = null;
   let onSettled: ((transient?: boolean) => void) | undefined;
   // 这次（或最近一次）运行是三件事里的哪一件。runner 自己的每条状态都经
   // `emit()` 发出、自动带上它；mergeOutbox 拿不到 runner 闭包，走的是另一条
@@ -415,12 +443,16 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
     const tail = `\n${clock}\n${readLastOutboxError() ?? ''}${revisionLine}`;
     let scopedFile: string | undefined;
     let staging: string | undefined;
-    let proposalTargets: Task[] | undefined;
     let delivered = false;
+    let pendingDelivery = false;
     const cleanStaging = () => {
-      if (scopedFile && !delivered) removeCliOutboxScope(scopedFile);
+      if (pendingDelivery) return;
+      if (scopedFile && !delivered) {
+        removeCliOutboxScope(scopedFile);
+        removeProposalBasis(scopedFile);
+      }
       if (!staging) return;
-      try { rmSync(staging, { recursive: true, force: true }); }
+      try { rmSync(staging, { recursive: true, force: true, maxRetries: 3 }); }
       catch (e) { console.warn('[expand] 清理临时工作目录失败', (e as Error).message); }
     };
     let invocation: CliInvocation;
@@ -433,14 +465,16 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
         : taskId !== undefined ? tasks.filter((task) => task.id === taskId || task.parentId === taskId)
           : tasks;
       if (kind === 'review' || kind === 'breakdown') {
-        proposalTargets = taskId === undefined ? visibleTasks : visibleTasks.filter((task) => task.id === taskId);
+        const proposalTargets = taskId === undefined ? visibleTasks : visibleTasks.filter((task) => task.id === taskId);
         scopedFile = registerCliOutbox(dataDir(), kind, taskId === undefined ? proposalTargets.map((task) => task.id) : [taskId]);
+        writeProposalBasis(scopedFile, proposalTargets);
       }
       const delivery = scopedFile
         ? `\n本轮唯一交付路径是 data/${basename(scopedFile)}。按工作流先写该路径加 .tmp，再原子改名。服务会按本轮启动时登记的任务范围校验结果。没有结果时可以不写。`
         : '';
 
-      staging = mkdtempSync(join(tmpdir(), `shiye-${kind}-`));
+      staging = scopedFile ? cliDeliveryWorkspace(scopedFile) : mkdtempSync(join(tmpdir(), `shiye-${kind}-`));
+      mkdirSync(staging, { recursive: true });
       mkdirSync(join(staging, 'workflows'));
       copyFileSync(join(agentCwd(), 'AGENTS.md'), join(staging, 'AGENTS.md'));
       copyFileSync(join(agentCwd(), 'workflows', `${kind}.md`), join(staging, 'workflows', `${kind}.md`));
@@ -449,7 +483,7 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
         ['inbox', kind === 'expand' ? versions : kind === 'board' ? readInbox().filter((item) => !item.processed) : []],
         ['lists', kind === 'board' ? [] : readLists()],
         ['tasks', visibleTasks],
-        ['proposals', proposalTargets ? readProposals().filter((item) => visibleIds.has(item.taskId)) : []],
+        ['proposals', scopedFile ? readProposals().filter((item) => visibleIds.has(item.taskId)) : []],
         ['insights', kind === 'review' ? readInsights().filter((item) => listId === undefined
           || (item.taskIds.length > 0 && item.taskIds.every((id) => visibleIds.has(id)))) : []],
       ];
@@ -475,17 +509,21 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
       return { ok: false, error: message };
     }
 
-    child = { kind, stop: () => proc.kill() };
+    child = { kind, stop: () => stopCliTree(proc, spawnFn === crossSpawn) };
     let settled = false;
 
     const timer = setTimeout(() => {
       if (settled) return;
       settled = true;
-      child = null;
-      proc.kill();
-      cleanStaging();
-      emit({ state: 'failed', message: `${WORD[kind]}超过 10 分钟没结束，已经中止` });
-      onSettled?.(true);
+      const finish = () => {
+        cleanStaging();
+        child = null;
+        emit({ state: 'failed', message: `${WORD[kind]}超过 10 分钟没结束，已经中止` });
+        onSettled?.(true);
+      };
+      const stopped = stopCliTree(proc, spawnFn === crossSpawn);
+      if (stopped) void stopped.then(finish);
+      else finish();
     }, timeoutMs);
     timer.unref?.();
 
@@ -526,11 +564,14 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
             .filter((file) => file.isFile() && OUTBOX_RE.test(file.name));
           if (files.some((file) => file.name !== name)) throw new Error(`AI 使用了错误的交付文件名，本轮只接收 data/${name}`);
           if (files.length) {
-            publishOutbox(scopedFile, readFileSync(join(dir, name), 'utf8'), proposalTargets);
+            pendingDelivery = true;
+            publishCliDelivery(scopedFile, true);
             delivered = true;
+            pendingDelivery = false;
           } else if (bus?.lastStatus === statusAtStart) emit({ state: 'skipped', message: NOTHING[kind] });
         } catch (e) {
-          emit({ state: 'failed', message: (e as Error).message });
+          const message = (e as Error).message;
+          emit({ state: 'failed', message: pendingDelivery ? `交付发布失败，原结果已保留：${message}` : message });
         }
       } else if (staging) {
         try {
@@ -584,8 +625,9 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
     const ac = new AbortController();
     let temp: string | undefined;
     let settled = false;
-    const finish = (result: () => void) => {
-      if (settled) return;
+    let timingOut = false;
+    const finish = (result: () => void, timedOut = false) => {
+      if (settled || (timingOut && !timedOut)) return;
       settled = true;
       clearTimeout(timer);
       child = null;
@@ -594,7 +636,7 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
       finally {
         // The directory was created for this run by mkdtempSync.
         if (temp) {
-          try { rmSync(temp, { recursive: true, force: true }); }
+          try { rmSync(temp, { recursive: true, force: true, maxRetries: 3 }); }
           catch (e) { console.warn('[ideaReview] 清理临时工作目录失败', (e as Error).message); }
         }
         onSettled?.();
@@ -604,8 +646,12 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
       emit({ state: 'ok', ...save(extractJson(raw)) });
     };
     const timer = setTimeout(() => {
-      child?.stop();
-      finish(() => emit({ state: 'failed', message: `${WORD[kind]}超过 10 分钟，已经中止` }));
+      timingOut = true;
+      const stopped = child?.stop();
+      const completeTimeout = () =>
+        finish(() => emit({ state: 'failed', message: `${WORD[kind]}超过 10 分钟，已经中止` }), true);
+      if (stopped) void stopped.then(completeTimeout);
+      else completeTimeout();
     }, timeoutMs);
     timer.unref?.();
     emit({ state: 'running' });
@@ -625,7 +671,7 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
         const invocation = resolveCliInvocation(settings,
           `${prompt} 读取当前目录的 records.json，把 JSON 数组写到当前目录的 review.json。`);
         const proc = spawnStaged(spawnFn, invocation, temp, settings.aiCli);
-        child = { kind, stop: () => proc.kill() };
+        child = { kind, stop: () => stopCliTree(proc, spawnFn === crossSpawn) };
         const report = join(temp, 'review.json');
         proc.once('error', (e) => finish(() => { throw e; }));
         proc.once('exit', (code) => finish(() => {

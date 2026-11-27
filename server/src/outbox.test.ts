@@ -813,7 +813,7 @@ describe('I-1b：坏 id 混在好任务旁边——好任务不能被静默落�
     expect(status.message).not.toContain('没有改动');   // 校验失败的措辞跟写入失败不一样，不该出现这句
   });
 
-  it('重新触发合并（模拟服务重启补检查 / 下一次自动拆解）——每次都是同一句说得清楚的校验失败，不会越滚越乱', () => {
+  it('重新扫描同一份坏文件不会重复广播失败，服务重启后仍可提示', () => {
     writeInbox([inboxItem()]);
     writeOutbox([{
       inboxId: 'inbox-1', inboxVersion: fixtureVersion,
@@ -828,8 +828,11 @@ describe('I-1b：坏 id 混在好任务旁边——好任务不能被静默落�
     expect(readTasks()).toEqual([]);   // 两轮下来磁盘依然是空的，没有累积出半成品
     expect(existsSync(outboxPath())).toBe(true);
 
-    expect(seen).toHaveLength(2);
-    expect(seen[0]).toEqual(seen[1]);   // 两次结果完全一样——稳定的「需要人改」，不是逐步恶化的死循环
+    expect(seen).toHaveLength(1);
+    const restarted = new Bus();
+    const afterRestart = statusEvents(restarted);
+    mergeOutbox(restarted);
+    expect(afterRestart).toEqual(seen);
   });
 });
 

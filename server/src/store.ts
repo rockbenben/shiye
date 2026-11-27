@@ -417,12 +417,13 @@ export const readOutboxFile = (file: string): Array<OutboxEntry | OutboxUpdateEn
  */
 export function writeOutboxFile(entries: unknown[], proposalTargets?: readonly Task[]): string {
   const dir = dataDir();
-  const file = join(dir, `outbox-${Date.now()}-${randomUUID().slice(0, 8)}.json`);
+  const prefix = proposalTargets ? 'outbox-api-proposals' : 'outbox';
+  const file = join(dir, `${prefix}-${Date.now()}-${randomUUID().slice(0, 8)}.json`);
   publishOutbox(file, `${JSON.stringify(entries, null, 2)}\n`, proposalTargets);
   return file;
 }
 
-export function publishOutbox(file: string, contents: string, proposalTargets?: readonly Task[]): void {
+function publishOutbox(file: string, contents: string, proposalTargets?: readonly Task[]): void {
   mkdirSync(dirname(file), { recursive: true });
   const tmp = `${file}.tmp`;
   try {

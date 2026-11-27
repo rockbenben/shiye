@@ -207,6 +207,18 @@ describe('updates 的去重与容错', () => {
     expect(readProposals()).toHaveLength(1);
   });
 
+  it('忽略后换个理由或字段顺序的同一补丁不会再进待确认', () => {
+    const t = seedTask();
+    const patch = { title: '改标题', priority: 2 } as const;
+    writeProposals([{ id: 'ignored', taskId: t.id, patch, reason: '先前的理由', createdAt: t.createdAt, dismissed: true }]);
+    writeOutbox([{ updates: [
+      { id: t.id, patch: { priority: 2, title: '改标题' }, reason: '换个说法' },
+      { id: t.id, patch: { ...patch, priority: 1 }, reason: '新的优先级' },
+    ] }]);
+    mergeOutbox(new Bus());
+    expect(readProposals().filter((p) => !p.dismissed).map((p) => p.patch)).toEqual([{ ...patch, priority: 1 }]);
+  });
+
   it('同一条任务上理由不同的两条建议都留着——不替他合并掉一条他还没看过的意见', () => {
     const t = seedTask();
     writeOutbox([{ updates: [
@@ -288,6 +300,32 @@ describe('接受 / 忽略', () => {
     expect(done.status, '勾满就自动完成，这一步本来就会发生').toBe('done');
     expect(all.length, '没有生成下一次——这条重复链断了').toBe(2);
     expect(all.find((t) => t.id !== 'w')!.status).toBe('todo');
+  });
+
+  it('接受已经过期的拆细建议会保留用户后来新增和勾选的子任务', async () => {
+    const original = [{ text: '已有一步', done: false }];
+    const t = seedTask({ subtasks: original });
+    writeOutbox([{ updates: [{ id: t.id, patch: { subtasks: [...original, { text: 'AI 建议', done: false }] }, reason: '拆细' }] }]);
+    mergeOutbox(new Bus());
+    const [suggestion] = readProposals();
+    expect(suggestion.targetVersion).toBeDefined();
+
+    const edited = [{ text: '已有一步', done: true }, { text: '手动新增', done: false }];
+    writeTasks([{ ...t, subtasks: edited }]);
+    expect((await app().request(`/api/proposals/${suggestion.id}/accept`, { method: 'POST' })).status).toBe(409);
+    expect(readTasks()[0].subtasks).toEqual(edited);
+    expect(readProposals()).toEqual([]);
+  });
+
+  it('无关字段改动后仍可接受拆细建议', async () => {
+    const t = seedTask();
+    const subtasks = [{ text: 'AI 建议', done: false }];
+    writeOutbox([{ updates: [{ id: t.id, patch: { subtasks }, reason: '拆细' }] }]);
+    mergeOutbox(new Bus());
+    writeTasks([{ ...t, notes: '手写备注' }]);
+
+    expect((await app().request(`/api/proposals/${readProposals()[0].id}/accept`, { method: 'POST' })).status).toBe(200);
+    expect(readTasks()[0]).toMatchObject({ subtasks, notes: '手写备注' });
   });
 
   it('接受之后这条建议就没了', async () => {

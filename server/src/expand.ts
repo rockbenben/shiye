@@ -3,12 +3,12 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFile
 import { tmpdir } from 'node:os';
 import { ideaReviewInput, ideaReviewPrompt, saveIdeaReview } from './ideaReview.js';
 import { redoPreviewPrompt, saveRedoPreview } from './redoPreview.js';
-import type { InboxItem } from './model.js';
+import type { InboxItem, Task } from './model.js';
 import { basename, isAbsolute, join, resolve } from 'node:path';
 import crossSpawn from 'cross-spawn';
 import type { Bus } from './events.js';
 import { isSafeId } from './entityStore.js';
-import { agentCwd, agentDataDir, aiSeesSameData, dataDir, readInbox, readLastOutboxError, readLists, readSettings, readTasks, takeBoardReport, writeOutboxFile, OUTBOX_RE } from './store.js';
+import { agentCwd, agentDataDir, aiSeesSameData, dataDir, publishOutbox, readInbox, readInsights, readLastOutboxError, readLists, readProposals, readSettings, readTasks, takeBoardReport, writeOutboxFile, OUTBOX_RE } from './store.js';
 import { registerCliOutbox, removeCliOutboxScope } from './cliScopedOutbox.js';
 import { inboxVersion } from './inboxVersion.js';
 import { chat, extractJson, configProblem, clockLine, captureClockLine, TransientAiError, runBoardViaApi, runViaApi, scopeLine, type AgentScope, type Fetcher, type ReviewScope } from './aiApi.js';
@@ -415,53 +415,59 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
     const tail = `\n${clock}\n${readLastOutboxError() ?? ''}${revisionLine}`;
     let scopedFile: string | undefined;
     let staging: string | undefined;
+    let proposalTargets: Task[] | undefined;
+    let delivered = false;
     const cleanStaging = () => {
+      if (scopedFile && !delivered) removeCliOutboxScope(scopedFile);
       if (!staging) return;
       try { rmSync(staging, { recursive: true, force: true }); }
       catch (e) { console.warn('[expand] 清理临时工作目录失败', (e as Error).message); }
     };
     let invocation: CliInvocation;
     let proc: ChildProcess;
-    const finishScopedDelivery = () => {
-      if (!scopedFile) return false;
-      if (existsSync(scopedFile)) return true;
-      removeCliOutboxScope(scopedFile);
-      return false;
-    };
     try {
-      if (kind === 'review' && scope && 'listId' in scope) {
-        const taskIds = readTasks().filter((task) => task.listId === scope.listId).map((task) => task.id);
-        scopedFile = registerCliOutbox(dataDir(), kind, taskIds);
-      } else if (kind === 'breakdown' && scope && 'taskId' in scope) {
-        scopedFile = registerCliOutbox(dataDir(), kind, [scope.taskId]);
+      const tasks = kind === 'expand' ? [] : readTasks();
+      const listId = kind === 'review' && scope && 'listId' in scope ? scope.listId : undefined;
+      const taskId = kind === 'breakdown' && scope && 'taskId' in scope ? scope.taskId : undefined;
+      const visibleTasks = listId !== undefined ? tasks.filter((task) => task.listId === listId)
+        : taskId !== undefined ? tasks.filter((task) => task.id === taskId || task.parentId === taskId)
+          : tasks;
+      if (kind === 'review' || kind === 'breakdown') {
+        proposalTargets = taskId === undefined ? visibleTasks : visibleTasks.filter((task) => task.id === taskId);
+        scopedFile = registerCliOutbox(dataDir(), kind, taskId === undefined ? proposalTargets.map((task) => task.id) : [taskId]);
       }
       const delivery = scopedFile
-        ? `\n本轮${kind === 'breakdown' ? '单条拆细' : '指定清单回顾'}的唯一交付路径是 data/${basename(scopedFile)}。按工作流先写该路径加 .tmp，再原子改名。请使用指定文件名，服务会按本轮启动时登记的任务范围校验结果。没有结果时可以不写。`
+        ? `\n本轮唯一交付路径是 data/${basename(scopedFile)}。按工作流先写该路径加 .tmp，再原子改名。服务会按本轮启动时登记的任务范围校验结果。没有结果时可以不写。`
         : '';
-      let prompt = `${scope ? `${PROMPT[kind]}${scopeLine(scope)}` : PROMPT[kind]}${tail}${delivery}`;
-      if (kind === 'expand') {
-        staging = mkdtempSync(join(tmpdir(), 'shiye-expand-'));
-        mkdirSync(join(staging, 'workflows'));
-        mkdirSync(join(staging, 'data', 'inbox'), { recursive: true });
-        mkdirSync(join(staging, 'data', 'lists'));
-        copyFileSync(join(agentCwd(), 'AGENTS.md'), join(staging, 'AGENTS.md'));
-        copyFileSync(join(agentCwd(), 'workflows', 'expand.md'), join(staging, 'workflows', 'expand.md'));
-        for (const [table, rows] of [['inbox', versions], ['lists', readLists()]] as const) {
-          for (const row of rows) {
-            if (!isSafeId(row.id)) throw new Error('无法复制带有无效 ID 的记录或清单');
-            writeFileSync(join(staging, 'data', table, `${row.id}.json`), JSON.stringify(row));
-          }
+
+      staging = mkdtempSync(join(tmpdir(), `shiye-${kind}-`));
+      mkdirSync(join(staging, 'workflows'));
+      copyFileSync(join(agentCwd(), 'AGENTS.md'), join(staging, 'AGENTS.md'));
+      copyFileSync(join(agentCwd(), 'workflows', `${kind}.md`), join(staging, 'workflows', `${kind}.md`));
+      const visibleIds = new Set(visibleTasks.map((task) => task.id));
+      const tables: Array<[string, Array<{ id: string }>]> = [
+        ['inbox', kind === 'expand' ? versions : kind === 'board' ? readInbox().filter((item) => !item.processed) : []],
+        ['lists', kind === 'board' ? [] : readLists()],
+        ['tasks', visibleTasks],
+        ['proposals', proposalTargets ? readProposals().filter((item) => visibleIds.has(item.taskId)) : []],
+        ['insights', kind === 'review' ? readInsights().filter((item) => listId === undefined
+          || (item.taskIds.length > 0 && item.taskIds.every((id) => visibleIds.has(id)))) : []],
+      ];
+      for (const [table, rows] of tables) {
+        const dir = join(staging, 'data', table);
+        mkdirSync(dir, { recursive: true });
+        for (const row of rows) {
+          if (!isSafeId(row.id)) throw new Error('无法复制带有无效 ID 的记录');
+          writeFileSync(join(dir, `${row.id}.json`), JSON.stringify(row));
         }
-        prompt += '\n本轮在临时工作目录运行。只读取当前目录里的快照，原文和实际任务由服务管理。';
       }
+      const prompt = `${scope ? `${PROMPT[kind]}${scopeLine(scope)}` : PROMPT[kind]}${tail}${delivery}`
+        + '\n本轮在临时工作目录运行。只读取当前目录里的快照，实际数据由服务管理。';
       invocation = resolveCliInvocation(s, prompt);
       // stdio: 'inherit'，不是默认的 'pipe'——子进程写满管道缓冲区会被阻塞，
       // 'inherit' 把子进程的输出直接接到这个服务自己的控制台（启动器窗口）上。
-      proc = staging
-        ? spawnStaged(spawnFn, invocation, staging, s.aiCli)
-        : spawnFn(invocation.command, invocation.args, { cwd: agentCwd(), stdio: 'inherit' });
+      proc = spawnStaged(spawnFn, invocation, staging, s.aiCli);
     } catch (e) {
-      finishScopedDelivery();
       cleanStaging();
       const message = `没能启动 AI：${(e as Error).message}——命令行工具路径对不对、登录着没有，都在设置「AI 拆解」那页`;
       emit({ state: 'failed', message });
@@ -486,9 +492,8 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
     // spawn 本身失败（比如 cli 工具不在 PATH）走 'error' 事件，不是同步抛异常——
     // Node 的 child_process 文档明确这一点，上面 try/catch 只挡得住参数错误那一类。
     proc.on('error', (e: NodeJS.ErrnoException) => {
-      finishScopedDelivery();
-      cleanStaging();
       if (settled) return;
+      cleanStaging();
       settled = true;
       clearTimeout(timer);
       child = null;
@@ -502,14 +507,6 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
     });
 
     proc.on('exit', (code) => {
-      const deliveryPending = finishScopedDelivery();
-      // **我们对所有 CLI 的契约是统一的**：退出码非 0 = 失败；退出码 0 + 没写出
-      // 任何 outbox 文件 = skipped（见下面那段「`bus.lastStatus === statusAtStart`」）；
-      // 退出码 0 + outbox 出现 = 交给 mergeOutbox 判断、由它 emit。各 CLI 自身可能
-      // 在某些边缘场景下退出码语义不一致（aider/codex 等），但我们只认这个契约，
-      // 不按 CLI 分支判断退出码——可移植性比「为每个 CLI 单独维护一套退出码语义」
-      // 更可靠，也避免 `resolveCliInvocation` 那张分发表再加一份「每家 CLI 的退出码
-      // 怎么解读」这种东西。
       if (settled) return;
       settled = true;
       clearTimeout(timer);
@@ -517,15 +514,24 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
 
       if (code !== 0) {
         emit({ state: 'failed', message: `AI 进程退出码 ${code}——多半是命令行工具的登录或额度问题；也可以换「调接口」那条路` });
-      } else if (kind === 'board') {
-        // board 的汇报不走 outbox（产物是给人看的一段文本，不是任务/建议），
-        // CLI 的 stdio 又接在控制台上、服务收不到模型的回复——AI 按
-        // workflows/board.md 的约定把汇报写进 `data/.board-report.md`，在这里
-        // 取走（取走即删）。取不到才落 skipped：没写文件或者写了空内容，
-        // 用户可见的结果都是「跑完了，没汇报」。
-        const report = takeBoardReport();
+      } else if (kind === 'board' && staging) {
+        const report = takeBoardReport(join(staging, 'data'));
         if (report) emit({ state: 'ok', message: report });
         else emit({ state: 'skipped', message: NOTHING[kind] });
+      } else if (scopedFile && staging) {
+        try {
+          const dir = join(staging, 'data');
+          const name = basename(scopedFile);
+          const files = readdirSync(dir, { withFileTypes: true })
+            .filter((file) => file.isFile() && OUTBOX_RE.test(file.name));
+          if (files.some((file) => file.name !== name)) throw new Error(`AI 使用了错误的交付文件名，本轮只接收 data/${name}`);
+          if (files.length) {
+            publishOutbox(scopedFile, readFileSync(join(dir, name), 'utf8'), proposalTargets);
+            delivered = true;
+          } else if (bus?.lastStatus === statusAtStart) emit({ state: 'skipped', message: NOTHING[kind] });
+        } catch (e) {
+          emit({ state: 'failed', message: (e as Error).message });
+        }
       } else if (staging) {
         try {
           const dir = join(staging, 'data');
@@ -550,22 +556,6 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
         } catch (e) {
           emit({ state: 'failed', message: (e as Error).message });
         }
-      } else if (!deliveryPending && bus?.lastStatus === statusAtStart) {
-        // 退出码 0 只代表「AI 进程正常退出」，不代表拆解真的合并成功了——写没写
-        // outbox 文件、outbox 校验过没过，是 outbox.ts 的 mergeOutbox 自己另外
-        // 广播的一条 agent-status，而且时序上几乎总是先到：outbox 文件一落盘，
-        // 文件监听器 200ms 去抖就触发了合并；AI 进程自己还要再花几秒收尾、
-        // 打印 `--output-format json` 才退出。以前这里退出时无条件覆盖成
-        // 「ok / 正在等合并结果」，等于拿一句过时的「正在等」盖掉合并早就发出的
-        // 真实结论——合并说 failed，几秒后用户看到的却是绿色的「拆解完成」，
-        // 比完全不提示还糟：这是明确地说反话。
-        //
-        // 现在只在「从我发 running 到这一刻，没有任何别的 agent-status 落地过」
-        // 时才补一句——引用比较：只要 mergeOutbox（或别的什么）emit 过，
-        // `bus.lastStatus` 就不再是 `statusAtStart` 那个对象了。真的什么都没发生
-        // 过，说明 AI 没写出任何 outbox 文件（收件箱本来就没有要拆的，或者
-        // AI 自己判断没什么好写的），诚实说清楚，不能用绿色的「完成」。
-        emit({ state: 'skipped', message: NOTHING[kind] });
       }
       // 不管上面发没发、发了哪一条：这次运行到此彻底结束了，单飞锁也已经解开
       // （`child = null` 在上面）。这是 autoExpand.ts 用来判断「要不要重新算一次

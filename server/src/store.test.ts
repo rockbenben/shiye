@@ -286,15 +286,15 @@ describe('AI 回灌/汇报用的 dotfile', () => {
   it('takeBoardReport：读到内容、trim、取走即删——下一轮不许读到上一轮的旧汇报', () => {
     const file = join(dataDir(), '.board-report.md');
     writeFileSync(file, '  待办 3 张\n过期 2 条\n', 'utf8');
-    expect(takeBoardReport()).toBe('待办 3 张\n过期 2 条');
+    expect(takeBoardReport(dataDir())).toBe('待办 3 张\n过期 2 条');
     expect(existsSync(file)).toBe(false);
-    expect(takeBoardReport()).toBeNull();
+    expect(takeBoardReport(dataDir())).toBeNull();
   });
 
   it('takeBoardReport：只有空白也算没汇报，文件同样清掉', () => {
     const file = join(dataDir(), '.board-report.md');
     writeFileSync(file, '  \n ', 'utf8');
-    expect(takeBoardReport()).toBeNull();
+    expect(takeBoardReport(dataDir())).toBeNull();
     expect(existsSync(file)).toBe(false);
   });
 

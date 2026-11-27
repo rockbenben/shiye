@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import type { AgentKind } from './expand.js';
 import { inboxVersion } from './inboxVersion.js';
 import { localDay } from './dateOnly.js';
-import type { InboxItem } from './model.js';
+import type { InboxItem, Task } from './model.js';
 import {
   agentCwd, nowIso, readInbox, readInsights, readLastOutboxError, readLists, readProposals, readTasks, writeOutboxFile,
 } from './store.js';
@@ -224,6 +224,7 @@ type ChatMessage = { role: 'system' | 'user'; content: string };
 function prepareMessages(kind: Exclude<AgentKind, 'ideas' | 'redo'>, scope?: AgentScope, pendingInbox?: InboxItem[]): {
   messages: ChatMessage[];
   reviewTaskIds?: ReadonlySet<string>;
+  proposalTargets?: Task[];
 } {
   const workflow = kind === 'expand' ? 'workflows/expand.md'
     : kind === 'board' ? 'workflows/board.md'
@@ -242,6 +243,7 @@ function prepareMessages(kind: Exclude<AgentKind, 'ideas' | 'redo'>, scope?: Age
   const records = kind === 'expand' ? pendingInbox ?? readInbox().filter((x) => !x.processed) : [];
   const parts = [kind === 'expand' ? captureClockLine(records) : clockLine(), ''];
   let reviewTaskIds: ReadonlySet<string> | undefined;
+  let proposalTargets: Task[] | undefined;
   // 上次 outbox 校验失败的提示——跟 CLI 路对齐，两路都让 AI 看得到上次的错，
   // self-correcting 才闭合。`readLastOutboxError` 在 store.ts。
   const lastError = readLastOutboxError();
@@ -272,6 +274,7 @@ function prepareMessages(kind: Exclude<AgentKind, 'ideas' | 'redo'>, scope?: Age
     // 「随便挑一条改」的机会（`updates` 里带着 id，挑错了建议就真提在别的任务上），
     // 而拆细恰恰是四条里唯一「没有宾语就不成立」的那一件。
     const mine = id === null ? [] : tasks.filter((t) => t.id === id || t.parentId === id);
+    proposalTargets = mine.filter((t) => t.id === id);
     if (scope && 'taskId' in scope) {
       parts.push(scopeLine(scope), '', '（下面这份 data/tasks/ 已经按这个范围筛过了——只有这一条，加上它现有的子任务。）', '');
     }
@@ -291,23 +294,21 @@ function prepareMessages(kind: Exclude<AgentKind, 'ideas' | 'redo'>, scope?: Age
     // 发送内容和验收范围取同一次快照。请求期间移入的任务未提交给模型。
     const list = scope && 'listId' in scope ? scope : null;
     const mine = list ? tasks.filter((t) => t.listId === list.listId) : tasks;
+    proposalTargets = mine;
     if (list) {
       parts.push(scopeLine(list), '', `（下面这份 data/tasks/ 已经按这个范围筛过了、全部 ${tasks.length} 条里的 ${mine.length} 条；proposals 和 insights 同样按这个范围筛过了。）`, '');
-      // proposals/insights 也要跟着收窄——它们跟任务一样，按 scope.listId 关联的
-      // taskId 筛。AGENTS.md「跑之前先读 data/proposals/」那节说「已经挂着待决
-      // 建议的任务直接跳过」，dismissed 的更要跳过——全量塞进去的话，模型既可能
-      // 把已忽略的意见再提一遍，也白烧一份 token。
+      // 保留本清单已忽略的历史，按状态区分待决建议与已否决的意见。
       const scopeTaskIds = new Set(mine.map((t) => t.id));
       reviewTaskIds = scopeTaskIds;
-      const proposals = readProposals().filter((p) => !p.dismissed && scopeTaskIds.has(p.taskId));
+      const proposals = readProposals().filter((p) => scopeTaskIds.has(p.taskId));
       const insights = readInsights().filter((i) =>
-        !i.dismissedAt && i.taskIds.length > 0 && i.taskIds.every((id) => scopeTaskIds.has(id)));
+        i.taskIds.length > 0 && i.taskIds.every((id) => scopeTaskIds.has(id)));
       parts.push(j('data/tasks/', mine));
       parts.push('', j('data/lists/', readLists()));
       const propNote = proposals.length === 0 ? '（按范围筛过后无）' : '';
-      parts.push('', j(`data/proposals/（你以前提过、他还没处理的建议，按范围筛过了）${propNote}`, proposals));
+      parts.push('', j(`data/proposals/（按清单筛选，dismissed: true 表示已忽略，其余为待决）${propNote}`, proposals));
       const insNote = insights.length === 0 ? '（按范围筛过后无）' : '';
-      parts.push('', j(`data/insights/（你以前提过的跨任务观察，按范围筛过了）${insNote}`, insights));
+      parts.push('', j(`data/insights/（按清单筛选，dismissedAt 非空表示已忽略）${insNote}`, insights));
     } else {
       parts.push(j('data/tasks/', mine));
       parts.push('', j('data/lists/', readLists()));
@@ -322,6 +323,7 @@ function prepareMessages(kind: Exclude<AgentKind, 'ideas' | 'redo'>, scope?: Age
       { role: 'user', content: parts.join('\n') },
     ],
     reviewTaskIds,
+    proposalTargets,
   };
 }
 
@@ -405,7 +407,7 @@ export async function chat(cfg: AiConfig, messages: ChatMessage[], fetchFn: Fetc
 export async function runViaApi(kind: Exclude<AgentKind, 'ideas' | 'redo'>, cfg: AiConfig, fetchFn: Fetcher, signal: AbortSignal, scope?: AgentScope, inboxIds?: ReadonlySet<string>): Promise<boolean> {
   const pending = kind === 'expand' ? readInbox().filter((item) => !item.processed && (!inboxIds || inboxIds.has(item.id))) : undefined;
   const versions = new Map(pending?.map((item) => [item.id, inboxVersion(item)]));
-  const { messages, reviewTaskIds } = prepareMessages(kind, scope, pending);
+  const { messages, reviewTaskIds, proposalTargets } = prepareMessages(kind, scope, pending);
   const entries = extractJson(await chat(cfg, messages, fetchFn, signal));
   signal.throwIfAborted();
   if (entries.length === 0) return false;
@@ -435,7 +437,7 @@ export async function runViaApi(kind: Exclude<AgentKind, 'ideas' | 'redo'>, cfg:
     }
     return entry;
   });
-  writeOutboxFile(checked);
+  writeOutboxFile(checked, proposalTargets);
   return true;
 }
 

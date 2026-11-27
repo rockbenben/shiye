@@ -5,6 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readAll, renameIntoPlace, syncAll, writeOne } from './entityStore.js';
 import { migrate } from './migrate.js';
+import { removeProposalBasis, writeProposalBasis } from './proposalVersion.js';
 
 // 模型层（类型/常量/默认值）切到了 `model.ts`：网页那边也要用它们，而这个
 // 文件碰 node 内置，被打进网页包就是一次白屏。理由整段在 model.ts 顶上。
@@ -414,15 +415,25 @@ export const readOutboxFile = (file: string): Array<OutboxEntry | OutboxUpdateEn
  * outbox 文件是**接口模式**下 AI 拆解结果的唯一落地方式，rename 抖一下，
  * 那一次拆解就整个没了。
  */
-export function writeOutboxFile(entries: unknown[]): string {
+export function writeOutboxFile(entries: unknown[], proposalTargets?: readonly Task[]): string {
   const dir = dataDir();
-  mkdirSync(dir, { recursive: true });
   const file = join(dir, `outbox-${Date.now()}-${randomUUID().slice(0, 8)}.json`);
-  const tmp = `${file}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify(entries, null, 2)}
-`, 'utf8');
-  renameIntoPlace(tmp, file);
+  publishOutbox(file, `${JSON.stringify(entries, null, 2)}\n`, proposalTargets);
   return file;
+}
+
+export function publishOutbox(file: string, contents: string, proposalTargets?: readonly Task[]): void {
+  mkdirSync(dirname(file), { recursive: true });
+  const tmp = `${file}.tmp`;
+  try {
+    writeFileSync(tmp, contents, 'utf8');
+    if (proposalTargets) writeProposalBasis(file, proposalTargets);
+    renameIntoPlace(tmp, file);
+  } catch (error) {
+    if (proposalTargets) removeProposalBasis(file);
+    deleteOutboxFile(tmp);
+    throw error;
+  }
 }
 
 /** 合并完（或者本来就是空数组）之后删掉它；本来就不存在就什么都不做。 */
@@ -462,19 +473,13 @@ export function readLastOutboxError(): string | null {
  * 汇报，不是任务/建议）。于是让 AI 按 `workflows/board.md` 的约定把汇报写进
  * `data/.board-report.md`，进程正常退出后由 runner 调这里取走。
  *
- * **取走即删（read-and-delete 一次完成）**：这份文件只服务「这一次运行」，
- * 留下次只会让下一轮 board 读到上一轮的旧汇报。AI 侧要求原子写（先 `.tmp`
- * 再 rename），跟 outbox 同款。
- *
- * dotfile 的隔离论证跟 `.last-outbox-error.json` 一样：不在任何实体目录里、
- * 不命中 `WATCHED` 目录名、不匹配 `OUTBOX_RE`，不触发任何监听器——由 runner
- * 在进程退出时主动来读，不靠文件事件。
+ * 每轮使用独立的临时数据目录。正常退出时取走报告，其余产物随临时目录清理。
  *
  * 读失败（文件被别的程序锁了、编码坏了）按「没有汇报」处理，返回 null，不抛：
  * 上层会发 skipped「没有产出任何汇报」，跟 AI 压根没写文件是同一个用户可见结果。
  */
-export function takeBoardReport(): string | null {
-  const file = join(dataDir(), '.board-report.md');
+export function takeBoardReport(dir: string): string | null {
+  const file = join(dir, '.board-report.md');
   try {
     if (!existsSync(file)) return null;
     const text = readFileSync(file, 'utf8');

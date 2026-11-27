@@ -1850,11 +1850,13 @@ describe('POST /api/board', () => {
     const seen: SeenStatus[] = [];
     bus.subscribe((e, d) => { if (e === 'agent-status') seen.push(d as SeenStatus); });
     const proc = Object.assign(fakeProc(), { kill: vi.fn() });
-    const withRunner = createApp(bus, vi.fn(() => proc) as Spawner);
+    const spawnFn = vi.fn<Spawner>(() => proc);
+    const withRunner = createApp(bus, spawnFn);
 
     await withRunner.request('/api/board', { method: 'POST' });
-    // 模拟 AI 在进程退出前按 workflows/board.md 的约定原子写出汇报。
-    const reportFile = join(dir, '.board-report.md');
+    const cwd = spawnFn.mock.calls[0][2].cwd;
+    expect(cwd).not.toBe(store.agentCwd());
+    const reportFile = join(cwd, 'data', '.board-report.md');
     writeFileSync(reportFile, '待办 3 张、进行中 1 张\n过期 2 条：xxx、yyy', 'utf8');
     proc.emit('exit', 0);
 
@@ -1864,6 +1866,28 @@ describe('POST /api/board', () => {
     expect(last.message).toContain('过期 2 条');
     // 取走即删：留着只会让下一轮读到上一轮的旧汇报。
     expect(existsSync(reportFile)).toBe(false);
+  });
+
+  it('失败留下的汇报和以前的固定报告都不会被下一轮读取', async () => {
+    const bus = new Bus();
+    const failed = fakeProc();
+    const empty = fakeProc();
+    const spawnFn = vi.fn<Spawner>().mockReturnValueOnce(failed).mockReturnValueOnce(empty);
+    const withRunner = createApp(bus, spawnFn);
+    writeFileSync(join(dir, '.board-report.md'), '以前留下的汇报');
+
+    await withRunner.request('/api/board', { method: 'POST' });
+    const first = spawnFn.mock.calls[0][2].cwd;
+    expect(first).not.toBe(store.agentCwd());
+    writeFileSync(join(first, 'data', '.board-report.md'), '失败进程的汇报');
+    failed.emit('exit', 1);
+    expect(bus.lastStatus).toMatchObject({ state: 'failed', kind: 'board' });
+    expect(existsSync(first)).toBe(false);
+
+    await withRunner.request('/api/board', { method: 'POST' });
+    expect(spawnFn.mock.calls[1][2].cwd).not.toBe(first);
+    empty.emit('exit', 0);
+    expect(bus.lastStatus).toMatchObject({ state: 'skipped', kind: 'board' });
   });
 });
 
@@ -3418,7 +3442,10 @@ describe('重新拆解预览', () => {
 
   function setup() {
     const done = newTask({ title: '旧的已完成任务', status: 'done' });
-    const target = newTask({ title: '把报告发给小林', due: '2027-01-03T10:00:00.000Z' });
+    const target = newTask({
+      title: '把报告发给小林', due: '2027-01-03T10:00:00.000Z',
+      reminders: [{ at: '2027-01-03T07:00:00.000Z', firedAt: '2027-01-03T07:00:05.000Z' }],
+    });
     writeTasks([done, target]);
     writeInbox([{ id: 'i1', text: '买猫粮；把报告发给小林', createdAt: nowIso(), processed: true, taskIds: [done.id, target.id] }]);
     writeSettings({
@@ -3453,9 +3480,10 @@ describe('重新拆解预览', () => {
     expect(item).toMatchObject({ text: '买猫粮；把报告发给小林', processed: true, analysisNotes: ['报告延期一天'] });
     expect(readTasks()).toHaveLength(2);
     const [update, add, ignore] = item.actions!;
+    expect(update.taskPatch).toEqual({ due: '2027-01-04T10:00:00.000Z' });
     expect((await t.resolve(update.id, true)).status).toBe(200);
     expect(readTasks().find(({ id }) => id === t.target.id)).toMatchObject({
-      due: '2027-01-04T10:00:00.000Z', reminders: [{ at: '2027-01-04T09:15:00.000Z', firedAt: null }],
+      due: '2027-01-04T10:00:00.000Z', reminders: t.target.reminders,
     });
     expect((await t.resolve(add.id, true)).status).toBe(200);
     expect((await t.resolve(add.id, true)).status).toBe(200);
@@ -3466,6 +3494,28 @@ describe('重新拆解预览', () => {
     });
     expect(readTasks().find(({ id }) => id === t.done.id)).toEqual(t.done);
     expect(readTrash()).toEqual([]);
+  });
+
+  it('已有任务的提醒变更需要逐字引用，引用有效时可单独确认', async () => {
+    const t = setup();
+    await t.run('上午八点提醒我');
+    t.reply([{
+      title: '调整提醒', reason: '用户指定提醒时间', targetTaskId: t.target.id,
+      patch: { reminders: [{ at: '2027-01-03T08:00:00.000Z', firedAt: null }] },
+    }]);
+    await vi.waitFor(() => expect(readInbox()[0].analysisNotes).toEqual(['上午八点提醒我']));
+    expect(readInbox()[0].actions).toEqual([]);
+
+    await t.run();
+    t.reply([{
+      title: '调整提醒', reason: '用户指定提醒时间', targetTaskId: t.target.id, reminderQuote: '上午八点提醒我',
+      patch: { reminders: [{ at: '2027-01-03T08:00:00.000Z', firedAt: null }] },
+    }]);
+    await vi.waitFor(() => expect(readInbox()[0].actions).toHaveLength(1));
+    expect((await t.resolve(readInbox()[0].actions![0].id, true)).status).toBe(200);
+    expect(readTasks().find(({ id }) => id === t.target.id)).toMatchObject({
+      due: t.target.due, reminders: [{ at: '2027-01-03T08:00:00.000Z', firedAt: null }],
+    });
   });
 
   it('任务在预览后改期时，旧预览不会覆盖用户的修改', async () => {

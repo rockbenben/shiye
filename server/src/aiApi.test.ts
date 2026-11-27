@@ -2,8 +2,11 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createApp } from './app.js';
+import { Bus } from './events.js';
+import { mergeOutbox } from './outbox.js';
 import { aiKeyFrom, buildMessages, chat, chatUrl, configProblem, extractJson, maskKey, runBoardViaApi, runViaApi, scopeLine, testAi, type AiConfig } from './aiApi.js';
-import { outboxFiles, writeInbox, writeInsights, writeLists, writeProposals, writeTasks } from './store.js';
+import { outboxFiles, readProposals, readTasks, writeInbox, writeInsights, writeLists, writeProposals, writeTasks } from './store.js';
 import type { Task } from './model.js';
 import { inboxVersion } from './inboxVersion.js';
 
@@ -260,7 +263,12 @@ describe('buildMessages：规则读原文，数据当场读盘', () => {
     it('只附带完全属于该清单的历史观察', () => {
       two();
       const observation = { kind: 'note' as const, createdAt: '2026-08-01T00:00:00.000Z', dismissedAt: null };
+      writeProposals([
+        { id: 'ignored', taskId: 'a', patch: { priority: 2 }, reason: '清单内已忽略建议', createdAt: observation.createdAt, dismissed: true },
+        { id: 'unrelated', taskId: 'b', patch: { priority: 2 }, reason: '清单外已忽略建议', createdAt: observation.createdAt, dismissed: true },
+      ]);
       writeInsights([
+        { ...observation, id: 'dismissed', text: '清单内已忽略观察', taskIds: ['a'], dismissedAt: observation.createdAt },
         { ...observation, id: 'inside', text: '这个项目的观察', taskIds: ['a'] },
         { ...observation, id: 'mixed', text: '跨清单的观察', taskIds: ['a', 'b'] },
       ]);
@@ -270,6 +278,10 @@ describe('buildMessages：规则读原文，数据当场读盘', () => {
       expect(user.content).not.toContain('"c"');
       expect(user.content).toContain('这个项目的观察');
       expect(user.content).not.toContain('跨清单的观察');
+      expect(user.content).toContain('清单内已忽略建议');
+      expect(user.content).toContain('"dismissed": true');
+      expect(user.content).toContain('清单内已忽略观察');
+      expect(user.content).not.toContain('清单外已忽略建议');
     });
   });
 
@@ -350,6 +362,19 @@ describe('runViaApi：回顾范围验收', () => {
     };
     await expect(runViaApi('review', cfg, respond, new AbortController().signal, scope)).rejects.toThrow(/本次清单范围/);
     expect(outboxFiles()).toEqual([]);
+  });
+
+  it('用户在接口回顾期间编辑任务时，接受建议会按模型所见版本检测冲突', async () => {
+    const respond: typeof fetch = async () => {
+      writeTasks([task({ id: 'in', listId: scope.listId, notes: '用户在 AI 运行中写下的备注' })]);
+      return replying(JSON.stringify([{ updates: [proposal('in')] }]))('', {});
+    };
+    expect(await runViaApi('review', cfg, respond, new AbortController().signal, scope)).toBe(true);
+    mergeOutbox(new Bus());
+    const [suggestion] = readProposals();
+    const response = await createApp().request(`/api/proposals/${suggestion.id}/accept`, { method: 'POST' });
+    expect(response.status).toBe(409);
+    expect(readTasks()[0].notes).toBe('用户在 AI 运行中写下的备注');
   });
 
   it('合法结果按原形状交付，观察仍可没有关联任务', async () => {

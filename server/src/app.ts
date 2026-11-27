@@ -1,5 +1,6 @@
 import { inboxVersion } from './inboxVersion.js';
-import { previewAlreadyApplied, previewTaskVersion, taskTitleKey } from './redoPreview.js';
+import { taskPatchVersion } from './proposalVersion.js';
+import { previewAlreadyApplied, taskTitleKey } from './redoPreview.js';
 import { Hono } from 'hono';
 import type { Context } from 'hono';
 import { streamSSE } from 'hono/streaming';
@@ -623,7 +624,7 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
         const patch = action.taskPatch;
         if (!target || !patch) return c.json({ error: '原任务已不存在' }, 409);
         if (!previewAlreadyApplied(target, patch)) {
-          if (previewTaskVersion(target, patch) !== action.targetVersion) {
+          if (taskPatchVersion(target, patch) !== action.targetVersion) {
             return c.json({ error: '原任务已变动，请重新拆解后再确认' }, 409);
           }
           writeTasks(tasks.map((task) => task.id === target.id ? applyTaskPatchPure(task, patch, nowIso()) : task));
@@ -1246,7 +1247,19 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
       return c.json({ error: '这条建议里的字段不合法，已经丢弃——重新跑一次回顾' }, 422);
     }
 
-    const next = applyTaskPatch(all[i], patch, nowIso());
+    const target = all[i];
+    const currentVersion = taskPatchVersion(target, patch);
+    const stale = p.targetVersion
+      ? p.targetVersion !== currentVersion
+      : target.updatedAt !== target.createdAt && Date.parse(target.updatedAt) > Date.parse(p.createdAt);
+    if (stale) {
+      writeProposals(proposals.filter((x) => x.id !== id));
+      // 上次接受成功但清理失败时，可以重试清理。
+      if (currentVersion === taskPatchVersion({ ...target, ...patch }, patch)) return c.json(target);
+      return c.json({ error: '任务已有改动，旧建议已移除。请重新生成建议后再确认' }, 409);
+    }
+
+    const next = applyTaskPatch(target, patch, nowIso());
 
     // **接受一条建议之后要走的后续，跟 `PATCH /api/tasks/:id` 完全一样。**
     // 这里原来只有 `applyTaskPatch` 加一句写盘，三条连带和「生成下一次」一条都

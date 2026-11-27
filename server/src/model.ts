@@ -818,6 +818,8 @@ export interface Proposal {
   patch: Partial<Task>;
   reason: string;
   createdAt: string;
+  /** 生成建议时目标任务的状态及相关字段版本，旧建议可能缺省。 */
+  targetVersion?: string;
   /** 他点过「忽略」。**留着不删**，否则内容去重认不出来，下一轮回顾会把
    * 一模一样的建议原样再提一遍——「忽略」等于没点。界面不渲染这种行；
    * 情况真变了（比如又拖了一个月），AI 算出的新日期会构成不同的内容、

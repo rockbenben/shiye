@@ -1,6 +1,7 @@
 import { basename, join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { inboxVersion } from './inboxVersion.js';
+import { readProposalBasis, removeProposalBasis, taskPatchVersion } from './proposalVersion.js';
 import { applyExpandReminder } from './expandReminder.js';
 import { readCliOutboxScope, removeCliOutboxScope } from './cliScopedOutbox.js';
 import { mkdirSync, unlinkSync, writeFileSync, existsSync } from 'node:fs';
@@ -231,15 +232,10 @@ function toInsight(raw: unknown): Omit<Insight, 'id' | 'createdAt' | 'dismissedA
  * 顺带挡住另一件事：定期分析每一轮都会看到同一条过期任务，不去重的话每跑
  * 一次就多一条一字不差的建议。
  *
- * 只挡「三样全同」的精确重复。换了措辞的重复挡不住，那个靠 `workflows/review.md`
- * 让 AI 跑之前先读 `data/proposals/`、跳过已经有**待决**提议的任务（规矩的正本在
- * `AGENTS.md`「提修改建议」那节）。**「待决」这两个字是要紧的**：他按过「忽略」的
- * 那些也留在同一个目录里（只是打了 `dismissed: true`），但那条规矩说的是「别再提
- * 同一个意见」，不是「这条任务从此别管」——两者并成一条的话，一次忽略就等于把那条
- * 任务永久移出回顾（那些记录不会过期）。
+ * 对已忽略的提议只比较目标和补丁。理由换个说法仍然是同一项改动。
  */
-const proposalKey = (taskId: string, patch: unknown, reason: string): string =>
-  JSON.stringify([taskId, patch, reason]);
+const proposalKey = (taskId: string, patch: Partial<Task>, reason?: string): string =>
+  JSON.stringify([taskId, Object.entries(patch).sort(([a], [b]) => a.localeCompare(b)), reason]);
 
 interface FileResult {
   newTaskCount: number;
@@ -296,6 +292,7 @@ function safeDelete(file: string, base: string): string | undefined {
   try {
     deleteOutboxFile(file);
     removeCliOutboxScope(file);
+    removeProposalBasis(file);
     return undefined;
   } catch (e) {
     const message = `${base}：内容已经合并完成，但删除文件失败，会一直留在 data/ 里（不影响已经写入的数据，可以手动删掉）：${(e as Error).message}`;
@@ -319,8 +316,10 @@ function mergeOneFile(file: string): FileResult {
 
   let entries: Array<OutboxEntry | OutboxUpdateEntry | OutboxInsightEntry>;
   let cliScope: ReturnType<typeof readCliOutboxScope>;
+  let proposalBasis: ReturnType<typeof readProposalBasis>;
   try {
     cliScope = readCliOutboxScope(file);
+    proposalBasis = readProposalBasis(file);
     entries = readOutboxFile(file);
   } catch (e) {
     return { newTaskCount: 0, proposalCount: 0, skippedCount: 0, duplicateCount: 0, droppedCount: 0, entryCount: 0, failure: (e as Error).message };
@@ -360,7 +359,8 @@ function mergeOneFile(file: string): FileResult {
   // 摘要），下次重扫按它认出「这条上次已经落过盘」、只补收件箱那半边。没有回执
   // 的 id 撞车说明归属说不清，整份文件退回让 AI 换新 id——否则同一个 id 挂在
   // 两张卡上，PATCH 只改得到第一张，DELETE 会把两张一起删掉，原任务陪葬。
-  const existingIds = new Set(existingTasks.map((t) => t.id));
+  const tasksById = new Map(existingTasks.map((t) => [t.id, t]));
+  const existingIds = new Set(tasksById.keys());
   const taskReceipts = new Map(
     (existingTasks as Array<Task & { outboxReceipt?: string }>).flatMap((task) => {
       const receipt = task.outboxReceipt;
@@ -376,7 +376,14 @@ function mergeOneFile(file: string): FileResult {
   } catch (e) {
     return { newTaskCount: 0, proposalCount: 0, skippedCount: 0, duplicateCount: 0, droppedCount: 0, entryCount: 0, failure: `${base}：读取 proposals.json 失败：${(e as Error).message}` };
   }
-  const proposalKeys = new Set(existingProposals.map((p) => proposalKey(p.taskId, p.patch, p.reason)));
+  const proposalKeys = new Set<string>();
+  const dismissedProposalKeys = new Set<string>();
+  for (const existing of existingProposals) {
+    const checked = checkProposalPatch(existing.patch);
+    if (!checked.ok) continue;
+    proposalKeys.add(proposalKey(existing.taskId, checked.value, existing.reason));
+    if (existing.dismissed) dismissedProposalKeys.add(proposalKey(existing.taskId, checked.value));
+  }
 
   let existingInsights: Insight[];
   try {
@@ -474,14 +481,19 @@ function mergeOneFile(file: string): FileResult {
         // 任务已经被他删了。丢弃这条建议、记日志，不算校验失败——建议失去了
         // 挂靠对象，没有卡片能渲染它。跟「收件箱原文已变化/已删除」那种整份退回
         // 不同：那是拆解结果的来源要对账，这里只是他在你跑的时候删了。
-        if (!existingIds.has(u.id)) {
+        const current = tasksById.get(u.id);
+        const target = proposalBasis ? proposalBasis.get(u.id) : current;
+        if (!current || !target) {
           droppedProposals.push(u.id);
           continue;
         }
         const key = proposalKey(u.id, patch, u.reason);
-        if (proposalKeys.has(key)) continue;   // 一字不差的重复，见 proposalKey
+        if (proposalKeys.has(key) || dismissedProposalKeys.has(proposalKey(u.id, patch))) continue;
         proposalKeys.add(key);
-        newProposals.push({ id: randomUUID(), taskId: u.id, patch, reason: u.reason, createdAt: nowIso() });
+        newProposals.push({
+          id: randomUUID(), taskId: u.id, patch, reason: u.reason, createdAt: nowIso(),
+          targetVersion: taskPatchVersion(target, patch),
+        });
       }
       continue;
     }

@@ -4,10 +4,11 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { EventEmitter } from 'node:events';
 import type { ChildProcess } from 'node:child_process';
+import { createApp } from './app.js';
 import { createAgentRunner, parseCustomArgs, resolveCliInvocation, type Spawner } from './expand.js';
 import { Bus } from './events.js';
 import { mergeOutbox } from './outbox.js';
-import { aiSeesSameData, dataDir, newTask, readInbox, readInsights, readProposals, readTasks, writeInbox, writeSettings, writeTasks } from './store.js';
+import { agentCwd, aiSeesSameData, dataDir, newTask, readInbox, readInsights, readProposals, readTasks, writeInbox, writeSettings, writeTasks } from './store.js';
 import { DEFAULT_SETTINGS } from './model.js';
 import { inboxVersion } from './inboxVersion.js';
 
@@ -17,6 +18,11 @@ function fakeProc(): ChildProcess & { emitExit: (code: number) => void } {
   e.kill = vi.fn() as unknown as ChildProcess['kill'];
   e.emitExit = (code: number) => e.emit('exit', code);
   return e;
+}
+
+function stagedData(cwd: string): string {
+  expect(cwd).not.toBe(agentCwd());
+  return join(cwd, 'data');
 }
 
 const statusEvents = (bus: Bus) => {
@@ -54,53 +60,64 @@ describe('CLI 指定清单回顾交付', () => {
     expect(createAgentRunner(bus, spawnFn).start('review', selected)).toEqual({ ok: true });
     const args = spawnFn.mock.calls[0][1];
     const name = args.join('\n').match(/唯一交付路径是 data\/(outbox-cli-review-[a-f0-9-]{36}\.json)/)?.[1];
-    return { proc, bus, name };
+    return { proc, bus, name: name!, staged: stagedData(spawnFn.mock.calls[0][2].cwd) };
   };
 
   it.each([
     { updates: [proposal('outside')] },
     { insights: [observation(['inside', 'outside'])] },
   ])('范围外的结果整批保留，其他工具的 outbox 仍可合并 %j', (invalid) => {
-    const { proc, bus, name } = start(scope);
-    try {
-      expect(name).toBeDefined();
-      const file = join(dataDir(), name!);
-      publish(file, [{ updates: [proposal('inside')] }, invalid]);
-      const original = readFileSync(file);
-      publish(join(dataDir(), 'outbox-external.json'), [{ updates: [proposal('outside')] }]);
-      const seen = statusEvents(bus);
-      mergeOutbox(bus);
+    const { proc, bus, name, staged } = start(scope);
+    expect(existsSync(join(staged, 'tasks', 'inside.json'))).toBe(true);
+    expect(existsSync(join(staged, 'tasks', 'outside.json'))).toBe(false);
+    const file = join(dataDir(), name);
+    const stagedFile = join(staged, name);
+    publish(stagedFile, [{ updates: [proposal('inside')] }, invalid]);
+    const original = readFileSync(stagedFile);
+    publish(join(dataDir(), 'outbox-external.json'), [{ updates: [proposal('outside')] }]);
+    const seen = statusEvents(bus);
+    expect(existsSync(file)).toBe(false);
+    proc.emitExit(0);
+    mergeOutbox(bus);
 
-      expect(readFileSync(file)).toEqual(original);
-      expect(readProposals().map((item) => item.taskId)).toEqual(['outside']);
-      expect(readInsights()).toEqual([]);
-      expect(seen.at(-1)).toMatchObject({ state: 'failed', message: expect.stringContaining('本次清单范围') });
+    expect(readFileSync(file)).toEqual(original);
+    expect(readProposals().map((item) => item.taskId)).toEqual(['outside']);
+    expect(readInsights()).toEqual([]);
+    expect(seen.at(-1)).toMatchObject({ state: 'failed', message: expect.stringContaining('本次清单范围') });
 
-      publish(file, [{ updates: [proposal('inside')] }, { insights: [observation(['inside']), observation([])] }]);
-      // 重试由另一 Bus 承接，范围来自本轮落盘的登记。
-      mergeOutbox(new Bus());
-      expect(existsSync(file)).toBe(false);
-      expect(existsSync(join(dataDir(), `.${name}.scope`))).toBe(false);
-      expect(readProposals().map((item) => item.taskId).sort()).toEqual(['inside', 'outside']);
-      expect(readInsights()).toHaveLength(2);
-    } finally {
-      proc.emitExit(0);
-    }
+    publish(file, [{ updates: [proposal('inside')] }, { insights: [observation(['inside']), observation([])] }]);
+    mergeOutbox(new Bus());
+    expect(existsSync(file)).toBe(false);
+    expect(existsSync(join(dataDir(), `.${name}.scope`))).toBe(false);
+    expect(existsSync(join(dataDir(), `.${name}.proposal-basis`))).toBe(false);
+    expect(readProposals().map((item) => item.taskId).sort()).toEqual(['inside', 'outside']);
+    expect(readInsights()).toHaveLength(2);
   });
 
   it('退出后合并时仍按启动快照拒绝后来移入清单的任务', () => {
-    const { proc, bus, name } = start(scope);
-    expect(name).toBeDefined();
-    const file = join(dataDir(), name!);
+    const { proc, bus, name, staged } = start(scope);
     writeTasks([newTask({ id: 'outside', title: '后来移入', listId: scope.listId })]);
-    publish(file, [{ updates: [proposal('outside')] }]);
+    publish(join(staged, name), [{ updates: [proposal('outside')] }]);
     const seen = statusEvents(bus);
     proc.emitExit(0);
     expect(seen.at(-1)).toMatchObject({ state: 'running' });
     mergeOutbox(bus);
-    expect(existsSync(file)).toBe(true);
+    expect(existsSync(join(dataDir(), name))).toBe(true);
     expect(readProposals()).toEqual([]);
     expect(seen.at(-1)).toMatchObject({ state: 'failed', message: expect.stringContaining('本次清单范围') });
+  });
+
+  it('拒绝清单回顾写到普通 outbox 的结果', () => {
+    const { proc, bus, name, staged } = start(scope);
+    publish(join(staged, 'outbox-wrong.json'), [{ updates: [proposal('outside')] }]);
+    // 即使另一份文件使用了正确的名字，也拒绝这次混合交付。
+    publish(join(staged, name), [{ updates: [proposal('inside')] }]);
+    proc.emitExit(0);
+    expect(bus.lastStatus).toMatchObject({ state: 'failed', kind: 'review', message: expect.stringContaining('错误的交付文件名') });
+    mergeOutbox(bus);
+    expect(readProposals()).toEqual([]);
+    expect(existsSync(join(dataDir(), name))).toBe(false);
+    expect(existsSync(join(dataDir(), `.${name}.scope`))).toBe(false);
   });
 
   it.each([
@@ -120,24 +137,19 @@ describe('CLI 指定清单回顾交付', () => {
 
   it('下一次回顾的登记不覆盖上一份待核对结果的范围', () => {
     const first = start(scope);
-    expect(first.name).toBeDefined();
-    const held = join(dataDir(), first.name!);
-    publish(held, [{ updates: [proposal('outside')] }]);
+    const held = join(dataDir(), first.name);
+    publish(join(first.staged, first.name), [{ updates: [proposal('outside')] }]);
     first.proc.emitExit(0);
 
     const second = start({ listId: 'other', listName: '另一清单' });
-    try {
-      expect(second.name).toBeDefined();
-      expect(second.name).not.toBe(first.name);
-      const current = join(dataDir(), second.name!);
-      publish(current, [{ updates: [proposal('outside')] }]);
-      mergeOutbox(second.bus);
-      expect(existsSync(held)).toBe(true);
-      expect(existsSync(current)).toBe(false);
-      expect(readProposals().map((item) => item.taskId)).toEqual(['outside']);
-    } finally {
-      second.proc.emitExit(0);
-    }
+    expect(second.name).not.toBe(first.name);
+    const current = join(dataDir(), second.name);
+    publish(join(second.staged, second.name), [{ updates: [proposal('outside')] }]);
+    second.proc.emitExit(0);
+    mergeOutbox(second.bus);
+    expect(existsSync(held)).toBe(true);
+    expect(existsSync(current)).toBe(false);
+    expect(readProposals().map((item) => item.taskId)).toEqual(['outside']);
   });
 
   it('正常退出且没有交付时清理空闲登记', () => {
@@ -149,16 +161,12 @@ describe('CLI 指定清单回顾交付', () => {
     expect(existsSync(record)).toBe(false);
   });
 
-  it('全量回顾继续用通用 outbox，合法观察可跨清单', () => {
-    const { proc, name } = start();
-    try {
-      expect(name).toBeUndefined();
-      publish(join(dataDir(), 'outbox-full-review.json'), [{ insights: [observation(['inside', 'outside'])] }]);
-      mergeOutbox(new Bus());
-      expect(readInsights()[0].taskIds).toEqual(['inside', 'outside']);
-    } finally {
-      proc.emitExit(0);
-    }
+  it('全量回顾的观察可跨清单', () => {
+    const { proc, name, staged } = start();
+    publish(join(staged, name), [{ insights: [observation(['inside', 'outside'])] }]);
+    proc.emitExit(0);
+    mergeOutbox(new Bus());
+    expect(readInsights()[0].taskIds).toEqual(['inside', 'outside']);
   });
 });
 
@@ -741,6 +749,8 @@ describe('createAgentRunner：拆细', () => {
     expect(name).toBeDefined();
     return join(dataDir(), name!);
   };
+  const stageFile = (spawnFn: ReturnType<typeof vi.fn<Spawner>>) =>
+    join(stagedData(spawnFn.mock.calls[0][2].cwd), basename(scopedFile(spawnFn)));
   const suggestion = (id = 't1') => ({
     id, patch: { subtasks: [{ text: '确认第一个动作', done: false }] }, reason: '把第一步说明白',
   });
@@ -765,7 +775,7 @@ describe('createAgentRunner：拆细', () => {
     const record = join(dataDir(), `.${basename(file)}.scope`);
     const originalRecord = readFileSync(record);
     const original = JSON.stringify([{ updates: [suggestion()] }, invalid]);
-    writeFileSync(file, original);
+    writeFileSync(stageFile(spawnFn), original);
     writeFileSync(join(dataDir(), 'outbox-external.json'), JSON.stringify([
       { updates: [{ id: 't2', patch: { title: '普通建议的标题' }, reason: '外部工具的普通建议' }] },
     ]));
@@ -788,6 +798,40 @@ describe('createAgentRunner：拆细', () => {
     expect(existsSync(record)).toBe(false);
     expect(readProposals().find((p) => p.taskId === 't1')?.patch).toEqual(suggestion().patch);
     expect(readTasks()).toEqual(tasks);
+  });
+
+  it('拆细写到普通 outbox 时不能修改另一张卡片', () => {
+    writeTasks([newTask({ id: 't1', title: '装修' }), newTask({ id: 't2', title: '采购' })]);
+    const proc = fakeProc();
+    const bus = new Bus();
+    const spawnFn = vi.fn<Spawner>(() => proc);
+    createAgentRunner(bus, spawnFn).start('breakdown', { taskId: 't1', taskTitle: '装修' });
+    const data = stagedData(spawnFn.mock.calls[0][2].cwd);
+    writeFileSync(join(data, 'outbox-wrong.json'), JSON.stringify([{ updates: [suggestion('t2')] }]));
+    proc.emitExit(0);
+    mergeOutbox(bus);
+    expect(bus.lastStatus).toMatchObject({ state: 'failed', kind: 'breakdown', message: expect.stringContaining('错误的交付文件名') });
+    expect(readProposals()).toEqual([]);
+    expect(existsSync(data)).toBe(false);
+  });
+
+  it('CLI 拆细期间用户新增的子任务不会被旧建议覆盖', async () => {
+    const task = newTask({ id: 't1', title: '装修' });
+    writeTasks([task]);
+    const proc = fakeProc();
+    const bus = new Bus();
+    const spawnFn = vi.fn<Spawner>(() => proc);
+    createAgentRunner(bus, spawnFn).start('breakdown', { taskId: task.id, taskTitle: task.title });
+    const subtasks = [{ text: '用户已完成的步骤', done: true }];
+    writeTasks([{ ...task, subtasks }]);
+    writeFileSync(stageFile(spawnFn), JSON.stringify([{ updates: [suggestion()] }]));
+    proc.emitExit(0);
+    mergeOutbox(bus);
+
+    const [proposal] = readProposals();
+    const response = await createApp().request(`/api/proposals/${proposal.id}/accept`, { method: 'POST' });
+    expect(response.status).toBe(409);
+    expect(readTasks()[0].subtasks).toEqual(subtasks);
   });
 
   it.each(['缺少', '损坏'])('%s范围登记的拆细专用文件保留待核对', (condition) => {
@@ -814,14 +858,14 @@ describe('createAgentRunner：拆细', () => {
     expect(runner.start('breakdown', { taskId: 't1', taskTitle: '装修' })).toEqual({ ok: true });
     const held = scopedFile(spawnFn);
     const raw = JSON.stringify([{ updates: [suggestion('t2')] }]);
-    writeFileSync(held, raw);
+    writeFileSync(stageFile(spawnFn), raw);
     first.emitExit(0);
     spawnFn.mockClear();
 
     expect(runner.start('breakdown', { taskId: 't2', taskTitle: '采购' })).toEqual({ ok: true });
     const current = scopedFile(spawnFn);
     expect(current).not.toBe(held);
-    writeFileSync(current, raw);
+    writeFileSync(stageFile(spawnFn), raw);
     second.emitExit(0);
     mergeOutbox(bus);
 

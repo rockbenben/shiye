@@ -1,5 +1,6 @@
-import { createHash, randomUUID } from 'node:crypto';
-import { applyExpandReminder } from './expandReminder.js';
+import { randomUUID } from 'node:crypto';
+import { taskPatchVersion } from './proposalVersion.js';
+import { applyExpandReminder, explicitExpandReminders } from './expandReminder.js';
 import { inboxVersion } from './inboxVersion.js';
 import type { InboxItem, RecordAction, Task } from './model.js';
 import { readInbox, readSettings, writeInbox } from './store.js';
@@ -10,22 +11,15 @@ export const redoPreviewPrompt = [
   '保留已有任务和完成状态。同一件事已经在 tasks 或 actions 里时不要重复提议。明确新增的任务可提供 patch，尚未确定的想法只提供 title 和 reason。',
   '调整已有任务时同时提供 targetTaskId 和 patch。只提交确实需要改的字段。已有进度、完成状态和排序由用户管理。',
   'patch 可含 title、notes、due、startAt、endAt、plannedOn、reminders。计划执行的日期用 YYYY-MM-DD，截止时间单独填 due。新增的任务应有清楚的 title。日期时间用带时区的 ISO 字符串，未指定时省略。',
-  '原文明确指定提醒时，提醒填入 patch.reminders，并用 reminderQuote 逐字引用对应句子。只给了截止时省略提醒，服务会按默认提前量计算。',
+  '原文明确指定提醒时，提醒填入 patch.reminders，并用 reminderQuote 逐字引用对应句子。只给了截止时省略提醒。新增任务按默认提前量计算，已有任务保留原提醒。',
   '只输出 JSON 数组，每项形如 {"title":"建议标题","reason":"为什么","targetTaskId":"可选的已有任务 ID","patch":{"due":"ISO 时间"},"reminderQuote":"可选原文"}。没有建议就输出 []。',
 ].join(' ');
 
 const allowedPatch = new Set(['title', 'notes', 'due', 'startAt', 'endAt', 'plannedOn', 'reminders']);
 export const taskTitleKey = (title: string) => title.normalize('NFKC').replace(/\s+/g, '').toLowerCase();
 
-export function previewTaskVersion(task: Task, patch: Partial<Task>): string {
-  const values = Object.keys(patch).sort().map((key) => key === 'reminders'
-    ? [key, task.reminders.map(({ at }) => at)]
-    : [key, task[key as keyof Task]]);
-  return createHash('sha256').update(JSON.stringify([task.status, values])).digest('hex');
-}
-
 export function previewAlreadyApplied(task: Task, patch: Partial<Task>): boolean {
-  return previewTaskVersion(task, patch) === previewTaskVersion({ ...task, ...patch }, patch);
+  return taskPatchVersion(task, patch) === taskPatchVersion({ ...task, ...patch }, patch);
 }
 
 export function saveRedoPreview(source: InboxItem, tasks: Task[], note: string, value: unknown): number {
@@ -65,9 +59,12 @@ export function saveRedoPreview(source: InboxItem, tasks: Task[], note: string, 
       const checked = checkTaskPatch(raw.patch);
       if (!checked.ok) throw new Error(`${checked.field} ${checked.reason}`);
       patch = checked.value;
-      if ('due' in patch || 'reminders' in patch) {
-        const { reminders } = applyExpandReminder(patch, raw.reminderQuote ?? null, next, reminderMinutes);
-        patch = { ...patch, reminders };
+      if (target) {
+        const reminders = explicitExpandReminders(patch, raw.reminderQuote, next);
+        if (reminders) patch = { ...patch, reminders };
+        else delete patch.reminders;
+      } else if ('due' in patch || 'reminders' in patch) {
+        patch = applyExpandReminder(patch, raw.reminderQuote, next, reminderMinutes);
       }
     }
 
@@ -77,7 +74,7 @@ export function saveRedoPreview(source: InboxItem, tasks: Task[], note: string, 
     if (target) {
       if (!patch || !Object.keys(patch).length || previewAlreadyApplied(target, patch)) continue;
       targets.add(target.id);
-      suggestions.push({ ...basis, taskPatch: patch, targetTaskId: target.id, targetVersion: previewTaskVersion(target, patch) });
+      suggestions.push({ ...basis, taskPatch: patch, targetTaskId: target.id, targetVersion: taskPatchVersion(target, patch) });
     } else {
       const key = taskTitleKey(patch?.title ?? title);
       if (titleKeys.has(key)) continue;

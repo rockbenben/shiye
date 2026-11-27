@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AgentKind } from './expand.js';
 import { inboxVersion } from './inboxVersion.js';
+import { localDay } from './dateOnly.js';
 import type { InboxItem } from './model.js';
 import {
   agentCwd, nowIso, readInbox, readInsights, readLastOutboxError, readLists, readProposals, readTasks, writeOutboxFile,
@@ -188,14 +189,34 @@ const HANDOFF = `
 - 没有任何东西可产出时回空数组 \`[]\`，不要凭空造
 `;
 
-/** 现在几点。API 这条路没有环境可推断，不注入的话 `due` 只能靠模型瞎猜。
- * CLI 路也用同一份——服务进程的本地时区就是用户视角的「现在」。export 给
- * `expand.ts` 在拼 prompt 末尾时用，两路字面一致。 */
+/** 未引用随手记的工作流以服务的本地时钟为准。 */
 export const clockLine = (): string => {
   const d = new Date();
   const week = '日一二三四五六'[d.getDay()];
   return `现在是 ${nowIso()}（本地时间 ${d.toLocaleString('zh-CN')}，周${week}）。所有相对日期以此为准。`;
 };
+
+export function captureClockLine(records: Pick<InboxItem, 'id' | 'createdAt'>[]): string {
+  const anchors = records.map(({ id, createdAt }) => {
+    const at = new Date(createdAt);
+    if (!Number.isFinite(at.getTime())) return { id, createdAt };
+    const tomorrow = new Date(at.getFullYear(), at.getMonth(), at.getDate() + 1);
+    return {
+      id,
+      createdAt,
+      本地记录时间: at.toLocaleString('zh-CN'),
+      明天: localDay(tomorrow),
+      半小时后: new Date(at.getTime() + 30 * 60_000).toISOString(),
+    };
+  });
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return [
+    '每条随手记的相对日期和时刻都以该条记录自己的 createdAt 为准。跨天处理、重试和重新拆解也使用同一个记录时间。',
+    '按记录 ID 查找以下时间基准。明天从记录所在的本地日期进一天，半小时后从记录时刻加 30 分钟。',
+    '下面的时刻只供解释原文中的相对时间。记录时间无效时，保留原话，省略无法确定的时间字段。',
+    `本地时区：${zone}。时间基准：${JSON.stringify(anchors)}`,
+  ].join('\n');
+}
 
 type ChatMessage = { role: 'system' | 'user'; content: string };
 
@@ -218,7 +239,8 @@ function prepareMessages(kind: Exclude<AgentKind, 'ideas' | 'redo'>, scope?: Age
   const system = `${rules('AGENTS.md')}\n\n---\n\n${rules(workflow)}${handoff}`;
 
   const j = (label: string, v: unknown): string => `## ${label}\n\n${JSON.stringify(v, null, 2)}`;
-  const parts = [clockLine(), ''];
+  const records = kind === 'expand' ? pendingInbox ?? readInbox().filter((x) => !x.processed) : [];
+  const parts = [kind === 'expand' ? captureClockLine(records) : clockLine(), ''];
   let reviewTaskIds: ReadonlySet<string> | undefined;
   // 上次 outbox 校验失败的提示——跟 CLI 路对齐，两路都让 AI 看得到上次的错，
   // self-correcting 才闭合。`readLastOutboxError` 在 store.ts。
@@ -226,7 +248,7 @@ function prepareMessages(kind: Exclude<AgentKind, 'ideas' | 'redo'>, scope?: Age
   if (lastError) parts.push(lastError, '');
 
   if (kind === 'expand') {
-    parts.push(j('data/inbox/ 里 processed: false 的条目', pendingInbox ?? readInbox().filter((x) => !x.processed)));
+    parts.push(j('data/inbox/ 里 processed: false 的条目', records));
     parts.push('', j('data/lists/（填 listId 用，对不上就写 null）', readLists()));
   } else if (kind === 'board') {
     // board 只看 tasks 和 inbox（见 workflows/board.md Step 1），不读

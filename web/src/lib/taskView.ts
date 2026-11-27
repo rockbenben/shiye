@@ -1,4 +1,5 @@
 import type { InboxItem, Status, Task, TaskContext, Reminder } from '../types.js';
+import { localDay } from '../../../server/src/dateOnly.js';
 
 /** 五个合法状态值，顺序固定：待办 / 进行中 / 已完成 / 搁置 / 已放弃。导出是
  *  因为看板（`cells.ts` 的 `kanbanCells`）要按这个顺序建列——单一出处，别在
@@ -1006,7 +1007,8 @@ export const multiDayLabel = (t: Task, now: Date, brief = false): string | null 
 
 export function isInTodayView(t: Task, now: Date): boolean {
   if (isSettled(t)) return false;
-  return isOverdue(t, now) || hasReminderOn(t, now) || isSameLocalDay(t.due, now)
+  return t.plannedOn === localDay(now)
+    || isOverdue(t, now) || hasReminderOn(t, now) || isSameLocalDay(t.due, now)
     || isReminderOverdue(t, now) || isSameLocalDay(t.startAt, now)
     // 第六条：跨天的那几条，区间内**每一天**都算今天。前五条里没有一条管得着
     // 它们——一条 8 号开始、20 号截止的活，原来只在 8 号露一次脸，中间那 11 天

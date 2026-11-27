@@ -11,7 +11,7 @@ import { isSafeId } from './entityStore.js';
 import { agentCwd, agentDataDir, aiSeesSameData, dataDir, readInbox, readLastOutboxError, readLists, readSettings, readTasks, takeBoardReport, writeOutboxFile, OUTBOX_RE } from './store.js';
 import { registerCliOutbox, removeCliOutboxScope } from './cliScopedOutbox.js';
 import { inboxVersion } from './inboxVersion.js';
-import { chat, extractJson, configProblem, clockLine, runBoardViaApi, runViaApi, scopeLine, type AgentScope, type Fetcher, type ReviewScope } from './aiApi.js';
+import { chat, extractJson, configProblem, clockLine, captureClockLine, runBoardViaApi, runViaApi, scopeLine, type AgentScope, type Fetcher, type ReviewScope } from './aiApi.js';
 import { activeAi } from './aiEndpoints.js';
 
 export type { AgentScope, ReviewScope };
@@ -399,17 +399,15 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
     const statusAtStart = bus?.lastStatus;
 
     const s = readSettings();
-    // 跟 API 路 buildMessages 对齐：prompt 末尾追加 clockLine（现在几点/本地时区）
-    // 和上次 outbox 校验失败的提示——CLI 路 AI 之前两样都没有，跨时区跑时 due
-    // 只能瞎猜；校验失败后 AI 退出了就再也看不到上次的错，self-correcting 断链。
-    // 不改 `PROMPT` 本身，避免触发 agentsMd.guard.test.ts；只追加在它后面。
+    // 和接口模式一样，拆解按本轮各条记录的写入时间解释相对时间。
     const versions = kind === 'expand' ? readInbox().filter((item) => !item.processed) : [];
     const revisionLine = versions.length
       ? `\n本轮仅处理这些收件箱 ID，每项 tasks 必须写与 ID 对应的 inboxVersion：${JSON.stringify(
         Object.fromEntries(versions.map((item) => [item.id, inboxVersion(item)])),
       )}`
       : '';
-    const tail = `${clockLine()}${readLastOutboxError() ?? ''}${revisionLine}`;
+    const clock = kind === 'expand' ? captureClockLine(versions) : clockLine();
+    const tail = `\n${clock}\n${readLastOutboxError() ?? ''}${revisionLine}`;
     let scopedFile: string | undefined;
     let staging: string | undefined;
     const cleanStaging = () => {
@@ -662,12 +660,12 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
     const tasks = readTasks().filter(({ id }) => source.taskIds.includes(id));
     const actions = source.actions?.filter(({ dismissed, preview }) => !dismissed && !preview)
       .map(({ title, reason }) => ({ title, reason })) ?? [];
-    const currentTasks = tasks.map(({ id, title, notes, status, due, startAt, endAt, reminders, subtasks }) =>
-      ({ id, title, notes, status, due, startAt, endAt, reminders, subtasks }));
+    const currentTasks = tasks.map(({ id, title, notes, status, due, startAt, endAt, plannedOn, reminders, subtasks }) =>
+      ({ id, title, notes, status, due, startAt, endAt, plannedOn, reminders, subtasks }));
     return startJsonJob('redo', {
-      record: { text: source.text, analysisNotes: source.analysisNotes ?? [] },
+      record: { id: source.id, createdAt: source.createdAt, text: source.text, analysisNotes: source.analysisNotes ?? [] },
       note, tasks: currentTasks, actions,
-    }, `${redoPreviewPrompt} ${clockLine()}`, (value) => {
+    }, `${redoPreviewPrompt}\n${captureClockLine([source])}`, (value) => {
       const count = saveRedoPreview(source, tasks, note, value);
       return count
         ? { message: `有 ${count} 项重新拆解预览待确认`, actionCount: count }

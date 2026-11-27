@@ -486,7 +486,7 @@ export function fcTimeGridDrag(eventEl: Element, from: { colIdx: number; hour: n
 /** 任务夹具。本仓库里已经有六份同样的拷贝散在各个测试文件里——新测试一律用
  *  这一份，别再抄第七份。搬走那六份是另一件事，不在这一批。 */
 export const task = (p: Partial<Task> = {}): Task => ({
-  id: 't1', title: '写周报', notes: '', status: 'todo', due: null, startAt: null, endAt: null,
+  id: 't1', title: '写周报', notes: '', status: 'todo', due: null, startAt: null, endAt: null, plannedOn: null,
   reminders: [], persistentReminder: false, subtasks: [], source: 'user', aiComment: '',
   createdAt: '2026-08-01T00:00:00.000Z', updatedAt: '2026-08-01T00:00:00.000Z',
   order: null, listId: null, section: null, tags: [], priority: 0, repeat: null,

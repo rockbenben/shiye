@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Button } from 'antd';
 import type { Task } from '../types.js';
 import { suggestGroups } from '../lib/suggest.js';
-import { reschedulePatch } from '../lib/reschedule.js';
+import { localDay } from '../../../server/src/dateOnly.js';
 import { dueChip } from '../lib/dueChip.js';
 
 interface Props {
@@ -66,14 +66,10 @@ export function SuggestPanel({ tasks, now, onPatch, onOpen }: Props) {
                       chip 的同一份文案（`dueChip`），不另拼一套格式。 */}
                   {chip && <span className="ink-suggest-when">{chip.text}</span>}
                   {t.postponeCount > 0 && <span className="ink-suggest-when">推迟过 {t.postponeCount} 次</span>}
-                  {/* 「加到今天」= 把截止时间挪到今天，走的是卡片 ⋯ 里「改期→
-                      今天」那一条同一个纯函数（提醒跟着平移、原来几点还是几点）。
-                      不另写一份「怎么算今天」——两处算出不一样的结果是这个仓库
-                      反复栽的形状。 */}
                   <Button
                     size="small"
                     aria-label={`把「${t.title}」加到今天`}
-                    onClick={() => onPatch(t.id, reschedulePatch(t, 'today', now))}
+                    onClick={() => onPatch(t.id, { plannedOn: localDay(now) })}
                   >加到今天</Button>
                 </li>
               );

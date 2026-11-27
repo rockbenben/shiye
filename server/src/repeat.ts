@@ -315,6 +315,7 @@ export interface SkipPatch {
    */
   startAt: string | null;
   endAt: string | null;
+  plannedOn: null;
 }
 
 export function skipPatch(t: Task, at: Date): SkipPatch | null {
@@ -342,6 +343,7 @@ export function skipPatch(t: Task, at: Date): SkipPatch | null {
     // 原来一个都不带。
     startAt: shift(t.startAt, step.delta),
     endAt: shift(t.endAt, step.delta),
+    plannedOn: null,
   };
 }
 
@@ -400,6 +402,7 @@ export interface RolloverPatch {
   /** 时间段的两端，跟着 due 一起平移——跟 `skipPatch` 同一个理由。 */
   startAt: string | null;
   endAt: string | null;
+  plannedOn: null;
 }
 
 /**
@@ -470,6 +473,7 @@ export function rolloverPatch(t: Task, at: Date): RolloverPatch | null {
     repeat: ended ? null : { ...rule },
     startAt: shift(t.startAt, delta),
     endAt: shift(t.endAt, delta),
+    plannedOn: null,
   };
 }
 
@@ -536,6 +540,7 @@ export function nextInstance(done: Task, at: Date): Task | null {
     // 上一次的结束时刻，时间段整个错位——跟 `startAt` 那条一模一样的道理，
     // 所以两处共用 `shift`，不是两份几乎一样的三元。
     endAt: shift(done.endAt, delta),
+    plannedOn: null,
     // 提醒整体平移同样的量，章全部清掉——不清的话新的一条永远不会响
     reminders: done.reminders.map((r) => {
       const t = Date.parse(r.at);

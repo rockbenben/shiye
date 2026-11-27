@@ -3,6 +3,7 @@ import type { FocusSession, Reminder, Repeat, Status, Subtask, Task, TaskContext
 // （`dataSource.ts` → `mutate.js` → 这里），而 `store.js` 碰 node 内置，
 // 进了网页包就是一次白屏。理由整段在 model.ts 顶上，`webBundle.guard.test.ts` 盯着。
 import { HABIT_EVERY, REPEAT_KINDS } from './model.js';
+import { isDateString } from './dateOnly.js';
 
 /**
  * 合法的 status 取值。**服务端内部只此一份**——直接 import 它的是 `import.ts`、
@@ -36,7 +37,7 @@ export const isSettled = (status: Status): boolean =>
  * `outbox.ts` 的 `checkTask()` 里强制覆盖成 null——跟 `source` 字段是同一个套路：
  * 校验器只管「形状对不对」，「这个字段该不该由谁来写」是外面信任边界的事。 */
 export type TaskPatch = Partial<Pick<Task,
-  'title' | 'notes' | 'status' | 'due' | 'startAt' | 'endAt' | 'reminders' | 'persistentReminder'
+  'title' | 'notes' | 'status' | 'due' | 'startAt' | 'endAt' | 'plannedOn' | 'reminders' | 'persistentReminder'
   | 'subtasks' | 'source' | 'aiComment' | 'order'
   | 'listId' | 'section' | 'tags' | 'priority' | 'repeat'
   | 'waitingFor' | 'context' | 'attachments' | 'focusSessions' | 'habit' | 'estimateMinutes'
@@ -107,6 +108,10 @@ export function checkTaskPatch(body: unknown): SanitizeResult<TaskPatch> {
   if ('due' in b) {
     if (!isIsoOrNull(b.due)) return bad('due', '要是 ISO 8601 带时区的时间字符串（2026-08-15T09:00:00.000Z）或 null');
     out.due = b.due;
+  }
+  if ('plannedOn' in b) {
+    if (b.plannedOn !== null && !isDateString(b.plannedOn)) return bad('plannedOn', '要是有效的 YYYY-MM-DD 日期或 null');
+    out.plannedOn = b.plannedOn;
   }
   if ('startAt' in b) {
     if (!isIsoOrNull(b.startAt)) return bad('startAt', '要是 ISO 8601 带时区的时间字符串（2026-08-15T09:00:00.000Z）或 null');

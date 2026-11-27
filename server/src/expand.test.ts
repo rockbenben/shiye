@@ -665,13 +665,20 @@ describe('createAgentRunner：支持多款 CLI', () => {
 
   it('记录拆解只从临时副本读取，服务核对结果后合并', () => {
     writeSettings({ ...DEFAULT_SETTINGS, aiMode: 'cli' });
-    const original = { id: 'idea', text: '也许做个出差包', createdAt: new Date().toISOString(), processed: false, taskIds: [] };
+    const original = {
+      id: 'idea', text: '也许明天做个出差包', createdAt: new Date(2026, 10, 25, 23, 50).toISOString(),
+      processed: false, taskIds: [],
+    };
     writeInbox([original]);
     const proc = fakeProc();
-    let cwd = '';
     const bus = new Bus();
-    const runner = createAgentRunner(bus, (_command, _args, options) => { cwd = options.cwd; return proc; });
+    const spawnFn = vi.fn<Spawner>(() => proc);
+    const runner = createAgentRunner(bus, spawnFn);
     expect(runner.start()).toEqual({ ok: true });
+    const [, args, options] = spawnFn.mock.calls[0];
+    const cwd = options.cwd;
+    expect(args.join('\n')).toContain('"明天":"2026-11-26"');
+    expect(args.join('\n')).not.toContain('所有相对日期以此为准');
     expect(join(cwd, 'data')).not.toBe(dataDir());
     writeFileSync(join(cwd, 'data', 'inbox', 'idea.json'), JSON.stringify({ ...original, text: 'AI 修改了副本' }));
     writeFileSync(join(cwd, 'data', 'outbox-proposal.json'), JSON.stringify([{

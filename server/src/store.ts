@@ -525,6 +525,7 @@ export function newTask(partial: Partial<Task> & { title: string }): Task {
     // （随时可以做）。
     startAt: null,
     endAt: null,
+    plannedOn: null,
     reminders: [],
     persistentReminder: false,
     subtasks: [],

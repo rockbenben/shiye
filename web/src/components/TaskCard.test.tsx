@@ -1457,12 +1457,12 @@ describe('TaskCard：子任务勾选框不能是群青（既有缺陷，这批�
 // final-review.md I3：同一个 antd token 盲区（Checkbox/DatePicker 选中态直接
 // 读全局 token.colorPrimary，没有组件级 token 能覆盖，见 theme.ts 顶部
 // boardLocalTheme 的注释）在编辑态的 DatePicker 上还剩一处没修——上面那组
-// 测试守的是子任务勾选框，这里补编辑态的两个 DatePicker（截止/提醒）。
+// 测试守的是子任务勾选框，这里覆盖编辑态的日期选择器。
 // 手法跟上面完全一样：外层套 appTheme（main.tsx 真正在用的那份全局主题）
 // 模拟「这张卡被渲染在没有套 boardLocalTheme 的视图里」的真实场景，读
 // antd 6 挂在 `.ant-picker` 根节点上的 --ant-color-primary 自定义属性。
 describe('TaskCard：编辑态的 DatePicker 不能是群青（I3，final-review.md）', () => {
-  it('编辑态两个 DatePicker（截止/提醒）读到的 --ant-color-primary 都是你的墨，不是群青', async () => {
+  it('编辑态的日期选择器读到的 --ant-color-primary 都是你的墨，不是群青', async () => {
     const { container } = render(
       <ConfigProvider theme={appTheme}>
         <AntApp>
@@ -1477,7 +1477,7 @@ describe('TaskCard：编辑态的 DatePicker 不能是群青（I3，final-review
     expect(await screen.findByPlaceholderText('标题')).toBeTruthy();
 
     const pickers = container.querySelectorAll('.ant-picker');
-    expect(pickers).toHaveLength(3);   // 截止 + 提醒，先证明这份夹具真的渲染出了两个
+    expect(pickers).toHaveLength(4);   // 开始、计划、截止、提醒
     pickers.forEach((p) => {
       const primary = getComputedStyle(p as HTMLElement).getPropertyValue('--ant-color-primary').trim().toLowerCase();
       expect(primary).toBe(ink.you.toLowerCase());

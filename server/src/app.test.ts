@@ -208,6 +208,18 @@ describe('/api/summary：今天一共几件 / 做完几件 / 还剩几件', () =
     expect(await res.json()).toEqual({ total: 0, done: 0, remaining: 0 });
   });
 
+  it('只更新计划日期时保留截止、提醒时刻和已送达时间', async () => {
+    const reminders = [{ at: at(9), firedAt: at(9) }, { at: tomorrow(), firedAt: null }];
+    const task = newTask({ title: '交表', due: tomorrow(), reminders });
+    writeTasks([task]);
+
+    expect((await patch(`/api/tasks/${task.id}`, { plannedOn: '2026-02-30' })).status).toBe(400);
+    expect((await patch(`/api/tasks/${task.id}`, { plannedOn: '2026-08-26' })).status).toBe(200);
+    expect(readTasks()[0]).toMatchObject({ plannedOn: '2026-08-26', due: task.due, reminders, postponeCount: 0 });
+    expect((await patch(`/api/tasks/${task.id}`, { plannedOn: null })).status).toBe(200);
+    expect(readTasks()[0]).toMatchObject({ plannedOn: null, due: task.due, reminders });
+  });
+
   it('今天的三条：做完的、还在的、还有一条是明天的', async () => {
     writeTasks([
       newTask({ title: '做完了', due: at(12), status: 'done' }),

@@ -51,6 +51,7 @@ export interface TaskDraft {
   /** 这件事什么时候结束（跟 `startAt` 一起构成滴答清单的「时间段」）。
    *  `null` = 没定结束时刻。判据和它跟 `startAt` 的关系在 `types.ts`。 */
   endAt: string | null;
+  plannedOn: string | null;
   /**
    * 提醒时刻，**可以有多个**——数据模型（`Task.reminders`）一直是数组，
    * 服务端逐条判、逐条发，`.ics` 也逐条导出，只有这个表单一直卡在一个：
@@ -110,7 +111,7 @@ export interface TaskDraft {
 export const TIME_FORMAT = 'HH:mm';
 export const DATETIME_FORMAT = `YYYY-MM-DD ${TIME_FORMAT}`;
 
-export const emptyDraft = (): TaskDraft => ({ title: '', notes: '', due: null, startAt: null, endAt: null, reminders: [], persistentReminder: false, estimateMinutes: null, habit: false, waitingFor: null, context: null, priority: 0, tags: [], listId: null, section: null, repeat: null, parentId: null });
+export const emptyDraft = (): TaskDraft => ({ title: '', notes: '', due: null, startAt: null, endAt: null, plannedOn: null, reminders: [], persistentReminder: false, estimateMinutes: null, habit: false, waitingFor: null, context: null, priority: 0, tags: [], listId: null, section: null, repeat: null, parentId: null });
 
 /** 三档的名字——TaskCard 的旗标 aria-label 也读这份，不各写一份。两份名字
  * 反了没有任何断言拦得住（各自的测试只挑一个不动点档位验），单一份源头
@@ -377,6 +378,7 @@ const dateSummary = (v: TaskDraft): string => {
   const parts: string[] = [];
   if (v.startAt) parts.push(`${f(v.startAt)} 开始`);
   if (v.endAt) parts.push(`→ ${f(v.endAt)}`);
+  if (v.plannedOn) parts.push(`计划 ${dayjs(v.plannedOn).format('M月D日')}`);
   if (v.due) parts.push(`截止 ${f(v.due)}`);
   if (v.reminders.length > 0) parts.push(`提醒 ${v.reminders.length} 次`);
   return parts.join(' · ');
@@ -516,7 +518,7 @@ export function TaskFields({ value, onChange, smartPreview, autoFocusTitle, list
         open={openRow === 'date'}
         onToggle={() => toggleRow('date')}
       >
-        <Space wrap size={4} style={{ marginBottom: 6 }}>
+        <Space role="group" aria-label="截止日期快捷选项" wrap size={4} style={{ marginBottom: 6 }}>
           {quickDayChips(new Date()).map((c) => (
             <Button
               key={c.label}
@@ -582,6 +584,17 @@ export function TaskFields({ value, onChange, smartPreview, autoFocusTitle, list
             />
           </label>
         )}
+        <label className="ink-field-row">
+          <span className="ink-field-cap">计划</span>
+          <DatePicker
+            format="YYYY-MM-DD"
+            allowClear
+            aria-label="计划日期"
+            placeholder="计划哪天做"
+            value={value.plannedOn ? dayjs(value.plannedOn) : null}
+            onChange={(d) => onChange({ ...value, plannedOn: d ? d.format('YYYY-MM-DD') : null })}
+          />
+        </label>
         <label className="ink-field-row">
           <span className="ink-field-cap">截止</span>
           <DatePicker

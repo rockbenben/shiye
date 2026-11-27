@@ -424,7 +424,7 @@ export function TaskCardImpl({
     // 会在挂载后紧接着调这个函数——直接覆盖的话，刚接回来的那份当场被任务的
     // 当前值冲掉，等于白存。已经在编辑态时菜单里的「编辑」本来就够不到，所以
     // 这个分支只会在那种情形下走到。
-    setDraft((prev) => prev ?? { title: t.title, notes: t.notes ?? '', due: t.due, startAt: t.startAt ?? null, endAt: t.endAt ?? null, reminders: t.reminders.map((r) => r.at), persistentReminder: t.persistentReminder ?? false, priority: t.priority, tags: t.tags, listId: t.listId, section: t.section ?? null, repeat: t.repeat, parentId: t.parentId ?? null, estimateMinutes: t.estimateMinutes ?? null, habit: t.habit ?? false, waitingFor: t.waitingFor ?? null, context: t.context ?? null });
+    setDraft((prev) => prev ?? { title: t.title, notes: t.notes ?? '', due: t.due, startAt: t.startAt ?? null, endAt: t.endAt ?? null, plannedOn: t.plannedOn ?? null, reminders: t.reminders.map((r) => r.at), persistentReminder: t.persistentReminder ?? false, priority: t.priority, tags: t.tags, listId: t.listId, section: t.section ?? null, repeat: t.repeat, parentId: t.parentId ?? null, estimateMinutes: t.estimateMinutes ?? null, habit: t.habit ?? false, waitingFor: t.waitingFor ?? null, context: t.context ?? null });
     onEditingChange(t.id, true);
   };
 
@@ -453,6 +453,7 @@ export function TaskCardImpl({
     try {
       await onEditTask(t.id, {
         title, notes: draft.notes, due: draft.due, startAt: draft.startAt, endAt: draft.endAt,
+        ...(draft.plannedOn !== (t.plannedOn ?? null) ? { plannedOn: draft.plannedOn } : {}),
         persistentReminder: draft.persistentReminder, priority: draft.priority, tags: draft.tags, listId: draft.listId, section: draft.section,
         repeat: draft.repeat, parentId: draft.parentId, estimateMinutes: draft.estimateMinutes,
         // 当不了习惯的重复档上不该留着这个记号——习惯那个去处按 `isHabit` 认，
@@ -1438,6 +1439,7 @@ export function TaskCardImpl({
                     「{blocker.title}」{dueText(blocker.startAt as string, now)} 才开始
                   </span>
                 )}
+                {t.plannedOn && <span>计划 {t.plannedOn}</span>}
                 {/* **过期的这一条不再说「截止」。** 上面那颗「过期 3 天」已经把同一件事
                     说了——欠了多久，而「欠了多久」正是这一屏要用来排序的那一半，
                     「原本约的是 10月5日 21:00」是它的换算结果，不是第二份信息。

@@ -315,6 +315,8 @@ export interface Task {
    * `end <= start` 当成没有时长处理，不画一个负高度的块。
    */
   endAt: string | null;
+  /** 计划执行的本地日期（YYYY-MM-DD）。用于「今天」，与截止时间和提醒独立。 */
+  plannedOn?: string | null;
   reminders: Reminder[];
   /**
    * **响过一次还没处理，就一直响**（仿滴答清单的「持续提醒」，

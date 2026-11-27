@@ -500,7 +500,7 @@ export function SettingsModal({ open, value, onClose, onSave, navOptions, navMod
           {section === 'notify' && (
             <>
               <SwitchItem label="系统通知" help="在运行桌面版或本地服务的电脑上弹出系统通知。通知按钮取决于系统和桌面环境。关闭后，网页横幅和 Webhook 仍可用。" checked={draft.toastEnabled} onChange={(v) => setDraft({ ...draft, toastEnabled: v })} />
-              <Form.Item label="每日概览" help="每天这个时刻推一条「今天有什么」（过期的和今天到期的）。留空 = 不推。一件事都没有的那天不会打扰你。">
+              <Form.Item label="每日概览" help="每天这个时刻推送「今天」的任务，包含计划今天做、今天到期和还未处理的过期任务。留空 = 不推。一件事都没有的那天不会打扰你。">
                 <Input
                   value={draft.dailySummaryAt ?? ''}
                   placeholder="HH:MM，比如 08:30"

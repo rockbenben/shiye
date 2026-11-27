@@ -194,6 +194,7 @@ function PreviewFields({ patch }: { patch: Partial<Task> }) {
     <dl className="ink-record-preview-fields">
       {patch.title !== undefined && <div><dt>任务标题</dt><dd>{patch.title}</dd></div>}
       {patch.notes !== undefined && <div><dt>备注</dt><dd>{patch.notes || '清空'}</dd></div>}
+      {patch.plannedOn !== undefined && <div><dt>计划</dt><dd>{patch.plannedOn ?? '清空'}</dd></div>}
       {patch.startAt !== undefined && <div><dt>开始</dt><dd>{time(patch.startAt)}</dd></div>}
       {patch.endAt !== undefined && <div><dt>结束</dt><dd>{time(patch.endAt)}</dd></div>}
       {patch.due !== undefined && <div><dt>截止</dt><dd>{time(patch.due)}</dd></div>}

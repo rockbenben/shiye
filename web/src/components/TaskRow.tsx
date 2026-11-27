@@ -496,6 +496,7 @@ export function TaskRowImpl({
           {!notStarted(t, now) && blocker && (
             <span className="ink-trow-start">等「{blocker.title}」</span>
           )}
+          {t.plannedOn && <span className="ink-trow-start">计划 {t.plannedOn}</span>}
           {chip ? (
             <span
               className={`ink-trow-due${overdueStyle ? ' ink-trow-due-overdue' : aiDueStyle ? ' ink-time-ai' : soonStyle ? ' ink-trow-due-soon' : ''}`}

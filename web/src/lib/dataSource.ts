@@ -335,6 +335,7 @@ function newLocalTask(patch: Partial<Task> & { title: string }): Task {
     // 这两份默认值必须一致——离线建的任务推回桌面之后不该跟在线建的长得不一样。
     startAt: null,
     endAt: null,
+    plannedOn: null,
     reminders: [],
     persistentReminder: false,
     subtasks: [],

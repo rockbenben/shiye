@@ -116,7 +116,7 @@ describe('upgradeTask：逐字段升级', () => {
     // 忘了透传（比如把 priority/repeat 硬编码成默认值），这条测试要能抓到。
     const full: Record<string, unknown> = {
       id: 'full-1', title: '标题', notes: '备注', status: 'doing',
-      due: '2026-09-01T00:00:00.000Z', startAt: '2026-08-31T01:00:00.000Z', endAt: '2026-08-31T04:00:00.000Z',
+      due: '2026-09-01T00:00:00.000Z', startAt: '2026-08-31T01:00:00.000Z', endAt: '2026-08-31T04:00:00.000Z', plannedOn: '2026-08-31',
       reminders: [{ at: '2026-08-31T00:00:00.000Z', firedAt: '2026-08-31T00:00:05.000Z' }],
       subtasks: [{ text: '步骤', done: true }],
       source: 'ai', aiComment: '注释',

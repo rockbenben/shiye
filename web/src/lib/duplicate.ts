@@ -44,6 +44,8 @@ export const COPIED = [
 export const DROPPED = [
   'id', 'status', 'source', 'aiComment', 'createdAt', 'updatedAt', 'order',
   'completedAt', 'postponeCount', 'attachments', 'focusSessions', 'pinned', 'parentId',
+  // 计划日期属于原任务的这一轮安排。
+  'plannedOn',
   // `reviewedAt` 归第②类（上一条的经历）：那个章说的是「他在回顾里看过**那一条**」，
   // 副本是一条他刚建出来的新任务，他还没看过它。带过去等于让副本一出生就自带
   // 七天的回顾豁免。

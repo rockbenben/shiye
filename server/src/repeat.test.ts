@@ -595,7 +595,7 @@ describe('nextInstance：字段归属的结构性守卫', () => {
   /** 每个字段都给**非默认值**，否则「带过去」和「重置」分不开。 */
   const full = (): Task => task({
     id: 'old-1', title: '写周报', notes: '记得附上图',
-    status: 'done', due: '2026-09-01T01:00:00.000Z', startAt: '2026-08-31T01:00:00.000Z',
+    status: 'done', due: '2026-09-01T01:00:00.000Z', startAt: '2026-08-31T01:00:00.000Z', plannedOn: '2026-08-31',
     endAt: '2026-08-31T04:00:00.000Z', persistentReminder: true,
     reminders: [{ at: '2026-09-01T00:00:00.000Z', firedAt: '2026-09-01T00:00:01.000Z' }],
     subtasks: [{ text: '拉数据', done: true }],
@@ -613,7 +613,7 @@ describe('nextInstance：字段归属的结构性守卫', () => {
 
   /** 新实例上**不一样**的（重置、平移、重新生成）。 */
   const RESET = [
-    'id', 'due', 'startAt', 'reminders', 'subtasks', 'repeat', 'status',
+    'id', 'due', 'startAt', 'plannedOn', 'reminders', 'subtasks', 'repeat', 'status',
     'completedAt', 'postponeCount', 'focusSessions', 'attachments', 'order',
     'createdAt', 'updatedAt', 'reviewedAt', 'endAt',
   ] as const;

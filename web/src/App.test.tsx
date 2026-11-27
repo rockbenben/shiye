@@ -3014,8 +3014,8 @@ describe('收件箱「变成任务」：第一行当标题，剩下的进备注'
   it('▾ 里点「以后再说」：**建出来就是搁置**，不是建完再改一次状态', async () => {
     currentInbox = [{
       // 多行：同一条用例顺便钉住「拆好的标题/备注真的跟着这条请求走了」。
-      id: 'i1', text: ['学日语', '先把五十音图背下来'].join('\n'),
-      createdAt: '2026-08-25T02:00:00.000Z', processed: false, taskIds: [],
+      id: 'i1', text: ['明天学日语', '先把五十音图背下来'].join('\n'),
+      createdAt: new Date(2026, 7, 25, 10).toISOString(), processed: false, taskIds: [],
     }];
     // 这个文件的 api mock 不在用例之间清，`not.toHaveBeenCalled()` 在全量跑时没意义
     // （实测：已经被前面的用例调了 20 次）。比的是**这一下有没有新增**。
@@ -3046,6 +3046,7 @@ describe('收件箱「变成任务」：第一行当标题，剩下的进备注'
     const body = patches[0] as Record<string, unknown>;
     expect(body.title).toBe('学日语');
     expect(body.notes).toBe('先把五十音图背下来');
+    expect(body.due).toBe(new Date(2026, 7, 26, 23, 59).toISOString());
     expect(body.status).toBe('later');
     // 建完没再补一次改状态的 PATCH——那正是这条测试要拦的退化实现。
     expect(vi.mocked(api.patchTask).mock.calls.length).toBe(patchesBefore);
@@ -3058,8 +3059,8 @@ describe('收件箱「变成任务」：第一行当标题，剩下的进备注'
    */
   it('▾ → 拆成多条：一次请求交出一批任务，不再逐条建再 PATCH', async () => {
     currentInbox = [{
-      id: 'i1', text: '买猫粮；约牙医',
-      createdAt: '2026-08-25T02:00:00.000Z', processed: false, taskIds: [],
+      id: 'i1', text: '买猫粮；半小时后约牙医',
+      createdAt: new Date(2026, 7, 25, 23, 50).toISOString(), processed: false, taskIds: [],
     }];
     vi.mocked(api.inboxToTasks).mockResolvedValueOnce({
       item: { id: 'i1', text: '买猫粮；约牙医', createdAt: '2026-08-25T02:00:00.000Z', processed: true, taskIds: ['split-1', 'split-2'] },
@@ -3082,13 +3083,14 @@ describe('收件箱「变成任务」：第一行当标题，剩下的进备注'
     fireEvent.click(hit);
 
     const box = (await screen.findByLabelText('拆成多条的任务')) as HTMLTextAreaElement;
-    expect(box.value).toBe('买猫粮\n约牙医');
+    expect(box.value).toBe('买猫粮\n半小时后约牙医');
     fireEvent.click(screen.getByRole('button', { name: /拆成 2 条/ }));
 
     await waitFor(() => expect(vi.mocked(api.inboxToTasks).mock.calls.length).toBe(conversionBefore + 1));
     const [id, patches] = vi.mocked(api.inboxToTasks).mock.calls.at(-1)!;
     expect(id).toBe('i1');
     expect((patches as Partial<Task>[]).map((p) => p.title)).toEqual(['买猫粮', '约牙医']);
+    expect(patches[1].reminders).toEqual([{ at: new Date(2026, 7, 26, 0, 20).toISOString(), firedAt: null }]);
     // 收尾由那一次端点完成；客户端不许再补一条 PATCH（会覆盖服务端的原子结果）。
     expect(vi.mocked(api.patchInbox).mock.calls.length).toBe(inboxPatchesBefore);
   });

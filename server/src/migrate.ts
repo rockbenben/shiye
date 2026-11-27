@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { isSafeId, renameIntoPlace, writeOne } from './entityStore.js';
 import { CONTEXTS, STATUSES } from './task.js';
+import { isDateString } from './dateOnly.js';
 import { deviceConfigPath, type InboxItem, type Proposal, type Reminder, type Status, type Subtask, type Task, type TaskContext } from './store.js';
 
 export const SCHEMA_VERSION = 2;
@@ -49,6 +50,7 @@ export function upgradeTask(raw: Record<string, unknown>): Task {
     // task.ts 的校验器在写入那一侧把关）。
     startAt: strOrNull(raw.startAt),
     endAt: strOrNull(raw.endAt),
+    plannedOn: isDateString(raw.plannedOn) ? raw.plannedOn : null,
     persistentReminder: raw.persistentReminder === true,
     reminders,
     subtasks: Array.isArray(raw.subtasks) ? (raw.subtasks as Subtask[]) : [],

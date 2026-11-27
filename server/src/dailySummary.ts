@@ -1,5 +1,8 @@
 import type { Settings, Task } from './store.js';
+import { localDay } from './dateOnly.js';
 import { isSettled } from './task.js';
+
+export { localDay } from './dateOnly.js';
 
 /**
  * 每日概览——每天固定一个时刻，把今天要做的事
@@ -23,12 +26,6 @@ export function parseHhmm(v: unknown): { h: number; m: number } | null {
   const mi = Number(m[2]);
   if (h > 23 || mi > 59) return null;
   return { h, m: mi };
-}
-
-/** 本地日期 `YYYY-MM-DD`。跟 web 那边的 `dayKey` 同一条规矩：**不能用
- *  `toISOString().slice(0,10)`**，那是 UTC 镜头，晚上八点之后会算成明天。 */
-export function localDay(d: Date): string {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
 /**
@@ -94,7 +91,7 @@ export function isOpenSpan(t: Task, now: Date): boolean {
  *
  * 判据跟网页那边 `isInTodayView` 对得上（`todayParity.guard.test.ts` 逐条对账）：
  * due / 提醒里最早的那个时刻落在今天**或更早**（欠着的也算今天）、今天开始、
- * 或者处在一个跨天的区间里。
+ * 或者处在一个跨天的区间里。计划日期也会在当天将任务纳入。
  */
 function belongsToToday(t: Task, now: Date): boolean {
   const today = localDay(now);
@@ -125,7 +122,8 @@ function belongsToToday(t: Task, now: Date): boolean {
     return at !== null && localDay(new Date(at)) === today;
   };
   const at = when(t);
-  return (at !== null && localDay(new Date(at)) <= today) || startsToday(t) || isOpenSpan(t, now);
+  return t.plannedOn === today || (at !== null && localDay(new Date(at)) <= today)
+    || startsToday(t) || isOpenSpan(t, now);
 }
 
 /**
@@ -163,7 +161,7 @@ export function summaryTasks(tasks: Task[], now: Date): Task[] {
     // **只靠 `startAt` 进来的那几条退回 `startMs`**：它们的 `when()` 是 null，
     // 原来那个 `?? 0` 会把它们当成 1970 年、排到所有过期任务的前面——一条今天
     // 才轮到的任务，在推送里排在欠了三天的前头，说反了。
-    .sort((a, b) => (whenOf(a) ?? startOf(a) ?? 0) - (whenOf(b) ?? startOf(b) ?? 0));
+    .sort((a, b) => (whenOf(a) ?? startOf(a) ?? now.getTime()) - (whenOf(b) ?? startOf(b) ?? now.getTime()));
 }
 
 /** `summaryTasks` 排序用的那个「最早时刻」——`belongsToToday` 里那一份的同款，

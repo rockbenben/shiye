@@ -43,12 +43,14 @@ describe('SuggestPanel', () => {
     expect(screen.getByText('整理书架')).toBeTruthy();
   });
 
-  it('「加到今天」发的是「改期到今天」那份 patch，不另写一套「怎么算今天」', () => {
-    const { onPatch } = show([task({ id: 'a', title: '交表', due: iso(2026, 8, 24, 18), createdAt: iso(2026, 8, 20) })]);
+  it('「加到今天」只提交计划日期', () => {
+    const { onPatch } = show([task({
+      id: 'a', title: '交表', due: iso(2026, 8, 24, 18), createdAt: iso(2026, 8, 20),
+      reminders: [{ at: iso(2026, 8, 24, 17), firedAt: null }],
+    })]);
     fireEvent.click(toggle());
     fireEvent.click(screen.getByLabelText('把「交表」加到今天'));
-    // 原来几点还是几点（18:00），日期挪到今天——判据在 lib/reschedule.ts
-    expect(onPatch).toHaveBeenCalledWith('a', expect.objectContaining({ due: iso(2026, 8, 22, 18) }));
+    expect(onPatch).toHaveBeenCalledWith('a', { plannedOn: '2026-08-22' });
   });
 
   it('有截止时间的把日期显出来——「明天」和「后天」不写日期在屏幕上长得一模一样', () => {

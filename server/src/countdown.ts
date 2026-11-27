@@ -1,4 +1,6 @@
 import type { Countdown } from './store.js';
+import { isDateString } from './dateOnly.js';
+export { isDateString } from './dateOnly.js';
 import { bad, type SanitizeResult } from './task.js';
 
 /**
@@ -8,22 +10,6 @@ import { bad, type SanitizeResult } from './task.js';
 export type CountdownPatch = Partial<Pick<Countdown, 'title' | 'date' | 'yearly' | 'lunar'>>;
 
 const KEYS = ['title', 'date', 'yearly', 'lunar'] as const;
-
-/**
- * `date` 必须是 `YYYY-MM-DD`，而且真的存在这一天。
- *
- * **两道都要**：只判格式的话 `2026-02-30` 能过——`new Date(2026, 1, 30)` 会
- * 溢出成 3 月 2 日，界面上会显示一个用户没输入过的日期，而且「差几天」算出来
- * 也是错的。构造回去比一遍月份是唯一挡得住这种的办法，跟 `smartInput.ts` 里
- * 认「2月30日」时同一条判据。
- */
-export function isDateString(v: unknown): v is string {
-  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
-  const [y, m, d] = v.split('-').map(Number);
-  if (m < 1 || m > 12 || d < 1 || d > 31) return false;
-  const probe = new Date(y, m - 1, d);
-  return probe.getFullYear() === y && probe.getMonth() === m - 1 && probe.getDate() === d;
-}
 
 export function checkCountdownPatch(body: unknown): SanitizeResult<CountdownPatch> {
   if (typeof body !== 'object' || body === null) return bad('body', '要是一个对象（整个请求体）');

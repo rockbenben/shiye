@@ -1836,7 +1836,7 @@ export function App() {
    * `status` 不在这里：它由调用方单独给，见 `createTask`。
    */
   const taskPatchFromDraft = (d: TaskDraft) => ({
-    title: d.title, notes: d.notes, due: d.due, startAt: d.startAt, endAt: d.endAt,
+    title: d.title, notes: d.notes, due: d.due, startAt: d.startAt, endAt: d.endAt, plannedOn: d.plannedOn,
     persistentReminder: d.persistentReminder, priority: d.priority, tags: d.tags,
     listId: d.listId, section: d.section, repeat: d.repeat, parentId: d.parentId,
     estimateMinutes: d.estimateMinutes,
@@ -1878,7 +1878,8 @@ export function App() {
       // 智能识别只喂第一行：埋在备注里的一个「明天」不该把整条任务的截止时间
       // 定到明天——那句话是背景，不是安排。
       const { head, body } = splitCapture(item.text);
-      const built = smartDraft(head, defaults, now, { presetToRemindAt });
+      const capturedAt = new Date(item.createdAt);
+      const built = smartDraft(head, defaults, capturedAt, { presetToRemindAt });
       if (!built.title) return;
       // `later`：直接建成搁置（GTD 的「将来也许」）。**建的时候就写，不是建完再发
       // 一条 PATCH 改状态**：后者中间那一下它真的以「待办」落了盘，会闪进「全部」、
@@ -1911,7 +1912,10 @@ export function App() {
    */
   const splitInboxInto = async (id: string, lines: string[]): Promise<number> => {
     const defaults = composeDefaults('inbox', lists, settings, null, now);
-    const drafts = lines.map((line) => smartDraft(line, defaults, now, { presetToRemindAt }));
+    const item = inbox.find((x) => x.id === id);
+    if (!item) throw new Error('这条记录已不存在');
+    const capturedAt = new Date(item.createdAt);
+    const drafts = lines.map((line) => smartDraft(line, defaults, capturedAt, { presetToRemindAt }));
     const emptyAt = drafts.findIndex((d) => !d.title);
     if (emptyAt !== -1) throw new Error(`第 ${emptyAt + 1} 行只剩日期或标签，补一句要做的事再拆`);
     const patches = drafts.map((d) => taskPatchFromDraft({ ...emptyDraft(), ...d }));

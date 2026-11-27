@@ -179,10 +179,20 @@ describe('buildMessages：规则读原文，数据当场读盘', () => {
     expect(user.content).toContain('工作');
   });
 
-  /** CLI 那条路的 AI 从环境里知道今天几号，这条不注入就只能瞎猜 `due`。 */
-  it('user 里写着现在几点', () => {
+  it('相对时间按各条记录计算，包含跨日的半小时后', () => {
+    const first = new Date(2026, 10, 25, 23, 50).toISOString();
+    const second = new Date(2026, 10, 26, 10).toISOString();
+    writeInbox([
+      { id: 'a', text: '半小时后提醒我', createdAt: first, processed: false, taskIds: [] },
+      { id: 'b', text: '明天交表', createdAt: second, processed: false, taskIds: [] },
+    ]);
     const [, user] = buildMessages('expand');
-    expect(user.content).toMatch(/^现在是 \d{4}-\d{2}-\d{2}T/);
+    const anchorLine = user.content.split('\n').find((line) => line.includes('时间基准：'))!;
+    expect(JSON.parse(anchorLine.split('时间基准：')[1])).toEqual([
+      expect.objectContaining({ id: 'a', createdAt: first, 明天: '2026-11-26', 半小时后: new Date(2026, 10, 26, 0, 20).toISOString() }),
+      expect.objectContaining({ id: 'b', createdAt: second, 明天: '2026-11-27' }),
+    ]);
+    expect(user.content).not.toContain('所有相对日期以此为准');
   });
 
   it('回顾读的是另一份 workflow，带的是任务/建议/观察', () => {

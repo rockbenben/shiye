@@ -413,7 +413,7 @@ describe('TaskComposer：智能识别', () => {
 // 同一个手法，外层套 appTheme（main.tsx 真正在用的那份全局主题）模拟真实
 // 场景，读 antd 6 挂在 `.ant-picker` 根节点上的 --ant-color-primary。
 describe('TaskComposer：DatePicker 不能是群青（I3，final-review.md）', () => {
-  it('截止/提醒两个 DatePicker 读到的 --ant-color-primary 都是你的墨，不是群青', () => {
+  it('日期选择器读到的 --ant-color-primary 都是你的墨，不是群青', () => {
     const { container } = render(
       <ConfigProvider theme={appTheme}>
         <AntApp>
@@ -422,7 +422,7 @@ describe('TaskComposer：DatePicker 不能是群青（I3，final-review.md）', 
       </ConfigProvider>,
     );
     const pickers = container.querySelectorAll('.ant-picker');
-    expect(pickers).toHaveLength(3);   // 开始 + 截止 + 提醒（「开始时间」是后加的，仿 OmniFocus 的 Defer Date）
+    expect(pickers).toHaveLength(4);   // 开始、计划、截止、提醒
     pickers.forEach((p) => {
       const primary = getComputedStyle(p as HTMLElement).getPropertyValue('--ant-color-primary').trim().toLowerCase();
       expect(primary).toBe(ink.you.toLowerCase());

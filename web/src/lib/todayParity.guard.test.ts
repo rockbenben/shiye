@@ -64,6 +64,17 @@ const CASES: Array<{ name: string; t: Task }> = [
 ];
 
 describe('「今天」的口径：网页 ≡ 每日概览', () => {
+  it('计划日当天纳入今天，过了计划日也不会算成过期', () => {
+    const t = task({ plannedOn: '2026-08-26' });
+    expect(isInTodayView(t, NOW)).toBe(true);
+    expect(summaryTasks([t], NOW)).toEqual([t]);
+    const tomorrow = new Date(2026, 7, 27, 9);
+    expect(isInTodayView(t, tomorrow)).toBe(false);
+    expect(summaryTasks([t], tomorrow)).toEqual([]);
+    expect(webIsTaskOverdue(t, tomorrow)).toBe(false);
+    expect(srvIsTaskOverdue(t, tomorrow)).toBe(false);
+  });
+
   it.each(CASES.map((c) => [c.name, c.t] as const))('%s：两边给同一个答案', (_name, t) => {
     const web = isInTodayView(t, NOW);
     const srv = summaryTasks([t], NOW).length > 0;

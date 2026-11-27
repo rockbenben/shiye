@@ -1,4 +1,5 @@
 import type { Task } from '../types.js';
+import { localDay } from '../../../server/src/dateOnly.js';
 import { endOfDay } from './agenda.js';
 import { isInTodayView, isSettled } from './taskView.js';
 import { notStartedDeep } from './hierarchy.js';
@@ -52,6 +53,7 @@ function isCandidate(t: Task, now: Date, all: Task[]): boolean {
   if (isSettled(t)) return false;
   // 重复任务天生「一直在」，拿创建时间和改期次数衡量它没有意义。
   if (t.repeat) return false;
+  if (t.plannedOn && t.plannedOn > localDay(now)) return false;
   // **还没到开始时间的不推荐。** 这个面板的四组全都在说「这条你是不是忘了」
   // ——而一条设了开始时间的任务恰恰相反：他**记得**，而且明确说了「那天之前
   // 别管它」。把它捞出来问「要不要加到今天」，是在替他推翻自己刚做的决定，

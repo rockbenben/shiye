@@ -161,7 +161,7 @@ export function NotesEditor({ value, onChange, onSubmit, onCancel, hidePreview, 
       // `position: relative` 的外壳是菜单的定位参照。
       <div className="ink-slash-wrap">
         <Input.TextArea
-          className="ink-field-bare"
+          className="ink-field-bare ink-field-notes"
           // 名字固定在这儿，不跟着 `placeholder` 走：两个调用方的占位符说的不一样
           // （新建表单那句带「支持 Markdown」，详情面板那句不带），但这个框永远是
           // 「备注」那一格。读屏念的该是它是什么，不是这一屏顺口多说了什么。

@@ -323,6 +323,14 @@ const attrValue = (
  * 都找得到（见 TaskFields.test.tsx 里那段说明）。这里跟着同一条约定，不另造一套
  * 「测试要先点开才能查」的仪式。
  */
+const RowChevron = ({ open }: { open: boolean }) => (
+  <span className={`ink-frow-chev${open ? ' ink-frow-chev-open' : ''}`} aria-hidden="true">
+    <svg className="ink-frow-chev-svg" viewBox="0 0 12 12" width="12" height="12" fill="none">
+      <path d="M4.5 3L7.5 6L4.5 9" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  </span>
+);
+
 function FieldRow({ name, value, smart, open, onToggle, children }: {
   name: string;
   /** 当前值；空串表示没设——那时显示一句「点这里能设什么」。 */
@@ -361,7 +369,7 @@ function FieldRow({ name, value, smart, open, onToggle, children }: {
           {value || '未设置'}
         </span>
         {smart && <span className="ink-frow-smart" aria-hidden="true">识别</span>}
-        <span className="ink-frow-chev" aria-hidden="true">{open ? '⌄' : '›'}</span>
+        <RowChevron open={open} />
       </button>
       {/* 收起来靠 class，不用 `hidden` 属性：jsdom 不跑样式表但认 `hidden`，
           用了它 `getByRole` 会把整块编辑器当不可达跳过——跟这个文件里那个
@@ -477,7 +485,7 @@ export function TaskFields({ value, onChange, smartPreview, autoFocusTitle, list
   return (
     <>
       <Input
-        className="ink-field-bare"
+        className="ink-field-bare ink-field-title"
         // 这个框的名字。占位符「标题」在它空着的时候写在脸上，但那是「提示你写
         // 什么」不是「你是谁」——一落笔就没了，而读屏每次焦点进来都要念得出这是
         // 哪一格。跟随手记那个框同一条修法（见 design-preview 探针的 `accName`）。
@@ -999,7 +1007,7 @@ export function TaskFields({ value, onChange, smartPreview, autoFocusTitle, list
             <span className="ink-frow-hint">
               {missing.map((k) => ATTR_NAME[k]).join(' · ')}
             </span>
-            <span className="ink-frow-chev" aria-hidden="true">{addingOpen ? '⌄' : '›'}</span>
+            <RowChevron open={addingOpen} />
           </button>
           <div className={`ink-frow-editor${addingOpen ? '' : ' ink-frow-editor-closed'}`}>
             {/* 按「节奏 / 归属 / 标记」三段摆，每段一个小标题。只列**还没上屏**

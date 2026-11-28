@@ -156,7 +156,7 @@ export function QuickAdd({ onCreate, view, boardFilter, now, defaults, indent, l
     <div className={`ink-quickadd-wrap${wide ? ' ink-quickadd-wrap-wide' : ''}`}>
       {/* <form> 而不是裸 input：回车提交是浏览器自带的，不用自己听 keydown。 */}
       <form
-        className={`ink-quickadd${indent ? ' ink-quickadd-indent' : ''}`}
+        className={`ink-quickadd${indent ? ' ink-quickadd-indent' : ''}${formOpen ? ' ink-quickadd-open' : ''}`}
         onSubmit={(e) => { e.preventDefault(); void submit(); }}
         onBlur={(e) => {
           if (!e.currentTarget.contains(e.relatedTarget)) setFocused(false);
@@ -278,13 +278,16 @@ export function QuickAdd({ onCreate, view, boardFilter, now, defaults, indent, l
           做不到的状态。字形跟着翻（⌄ 开 ⌃ 合），不开读屏工具也看得出状态。 */}
       <button
         type="button"
-        className="ink-quickadd-more"
+        className={`ink-quickadd-more${formOpen ? ' ink-quickadd-more-open' : ''}`}
         aria-label="新任务表单"
         aria-expanded={formOpen}
         title="新任务表单（备注、子任务、重复、附件…）"
         onClick={onToggleForm}
       >
-        新任务表单 <span aria-hidden="true">{formOpen ? '⌃' : '⌄'}</span>
+        <span>新任务表单</span>
+        <svg className="ink-quickadd-chev" viewBox="0 0 12 12" width="12" height="12" fill="none" aria-hidden="true">
+          <path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
       </button>
       {text.trim() && (
         <button type="submit" className="ink-quickadd-submit" disabled={!title || busy}>

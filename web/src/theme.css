@@ -2168,6 +2168,9 @@ body {
      计数行 16——四段加起来 72px，比一颗按钮还高。窄屏各收一档，宽屏不动。 */
   .ink-view-bar { margin-bottom: 12px; }
   .ink-quickadd-band { min-height: 12px; }
+  .ink-quickadd-wrap:not(:has(.ink-smart-hint)) + .ink-task-composer { margin-top: -6px; }
+  .ink-composer-kbd { display: none; }
+  .ink-composer-foot { justify-content: flex-end; }
   .ink-suggest { margin-bottom: 8px; }
   .ink-source-meta { margin-bottom: 8px; }
 }
@@ -2238,6 +2241,59 @@ body {
    实测那样改完表单还是 532px。 */
 .ink-task-composer {
   margin-bottom: 20px;
+  border-radius: 12px;
+  background: var(--sheet);
+  border-color: var(--rule);
+  box-shadow: 0 4px 16px color-mix(in srgb, var(--ink-you) 6%, transparent), 0 1px 2px color-mix(in srgb, var(--ink-you) 4%, transparent);
+}
+
+.ink-task-composer .ant-card-body {
+  padding: 14px 16px 12px;
+}
+
+.ink-composer-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ink-composer-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--workspace-line);
+}
+
+.ink-composer-kbd {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: color-mix(in srgb, var(--dim) 80%, transparent);
+}
+
+.ink-composer-submit.ant-btn {
+  min-height: 30px;
+  padding: 0 14px;
+  border-radius: 7px;
+  font-weight: 500;
+}
+
+.ink-composer-submit.ant-btn:disabled {
+  background: var(--workspace-active);
+  border-color: var(--workspace-line);
+  color: var(--dim);
+}
+
+.ink-composer-cancel.ant-btn {
+  min-height: 30px;
+  border-radius: 7px;
+  color: var(--dim);
+}
+
+.ink-quickadd-wrap:not(:has(.ink-smart-hint)) + .ink-task-composer {
+  margin-top: -14px;
 }
 
 .ink-task-card.ink-task-composer {
@@ -4763,36 +4819,56 @@ details[open] > .ink-more-summary::before { content: '▾ '; }
    值用 --ink-you（这一行在说这条任务是什么），名字用 --dim（那是骨架）。
    整族一个群青都不许有——这些全是人自己填的事实。 */
 .ink-frow-wrap {
-  border-bottom: 1px solid var(--rule);
+  border-bottom: 1px solid var(--workspace-line);
+}
+
+.ink-task-composer .ink-frow-wrap:last-of-type {
+  border-bottom: 0;
 }
 
 .ink-frow {
   display: flex;
   align-items: center;
   gap: 8px;
-  width: 100%;
-  min-height: 32px;
-  padding: 4px 2px;
+  width: calc(100% + 16px);
+  min-height: 36px;
+  padding: 6px 8px;
+  margin: 2px -8px;
   border: 0;
+  border-radius: 7px;
   background: none;
   font: inherit;
   font-size: 13.5px;
   color: var(--ink-you);
   text-align: left;
   cursor: pointer;
+  transition: background-color 0.14s ease;
 }
 
-.ink-frow:hover .ink-frow-val { text-decoration: underline; }
+.ink-frow:hover {
+  background: var(--workspace-hover);
+}
+
+.ink-frow[aria-expanded='true'] {
+  background: color-mix(in srgb, var(--workspace-hover) 65%, transparent);
+}
+
+.ink-frow:hover .ink-frow-val { text-decoration: none; }
 
 .ink-frow-nm {
   flex-shrink: 0;
   font-family: var(--font-mono);
-  font-size: 11px;
-  letter-spacing: 0.08em;
+  font-size: 12px;
+  letter-spacing: 0.04em;
   color: var(--dim);
 }
 
-.ink-frow-val { margin-left: auto; font-weight: 600; text-align: right; }
+.ink-frow-add .ink-frow-nm {
+  color: var(--ink-you);
+  font-weight: 500;
+}
+
+.ink-frow-val { margin-left: auto; font-size: 13px; font-weight: 500; text-align: right; }
 
 .ink-frow-val-none { color: color-mix(in srgb, var(--dim) 70%, transparent); font-weight: 400; }
 
@@ -4832,7 +4908,23 @@ details[open] > .ink-more-summary::before { content: '▾ '; }
   text-align: right;
 }
 
-.ink-frow-chev { flex-shrink: 0; color: color-mix(in srgb, var(--dim) 60%, transparent); }
+.ink-frow-chev {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: color-mix(in srgb, var(--dim) 65%, transparent);
+  transition: transform 0.16s ease, color 0.14s ease;
+}
+
+.ink-frow-chev-open {
+  transform: rotate(90deg);
+  color: var(--ink-you);
+}
+
+.ink-frow-chev-svg {
+  display: block;
+}
 
 /* 展开的编辑器：往右缩进一格，左边一条细线——说清这块属于上面那一行，
    不是新起的一栏。
@@ -4880,6 +4972,22 @@ textarea.ink-field-bare {
 textarea.ink-field-bare:focus {
   box-shadow: none;
   border-bottom-color: var(--ink-you);
+}
+
+.ink-field-title,
+.ink-field-title.ant-input {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.45;
+  padding-top: 2px;
+  padding-bottom: 8px;
+}
+
+textarea.ink-field-notes {
+  font-size: 13px;
+  line-height: 1.6;
+  padding-top: 6px;
+  padding-bottom: 8px;
 }
 
 /* 「＋ 加一项」菜单里的三段（节奏 / 归属 / 标记）。小标题用属性行名字那一套
@@ -5007,21 +5115,32 @@ textarea.ink-field-bare:focus {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 7px 10px;
+  padding: 6px 8px 6px 10px;
   border: 1px solid var(--workspace-line);
   border-radius: 10px;
   background: var(--workspace-subtle);
   transition: background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
+.ink-quickadd-open {
+  background: var(--sheet);
+  border-color: color-mix(in srgb, var(--ink-you) 25%, transparent);
+}
+
 /* 加号与下方任务的完成控件共用 24px 列宽。 */
 .ink-quickadd-plus {
   width: 24px;
   text-align: center;
-  color: var(--ink-you);
-  font-size: 20px;
+  color: var(--dim);
+  font-size: 18px;
   line-height: 1;
   user-select: none;
+  transition: color 0.14s ease;
+}
+
+.ink-quickadd:hover .ink-quickadd-plus,
+.ink-quickadd:focus-within .ink-quickadd-plus {
+  color: var(--ink-you);
 }
 
 /* 「今天」那种能拖着排序的行，左边常驻 28px 给抓手（.ink-trow-draggable）
@@ -5048,33 +5167,55 @@ textarea.ink-field-bare:focus {
 .ink-quickadd-more {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 5px;
   flex: 0 0 auto;
-  min-height: 32px;
+  min-height: 28px;
   /* 字形窄，实测 20×24，够不到全站 24px 点击目标下限（同 `.ink-nav-add`、
      `.ink-trow-more` 那条教训）。只补宽度，不改字号与内边距——它看起来还是
      一个安静的记号，只是点得着了。 */
   min-width: 24px;
-  padding: 0 6px;
-  border: 0;
-  border-radius: 6px;
-  background: none;
+  padding: 0 10px;
+  border: 1px solid var(--workspace-line);
+  border-radius: 7px;
+  background: var(--sheet);
   color: var(--dim);
   font: inherit;
   font-size: 12px;
+  font-weight: 500;
   white-space: nowrap;
   line-height: 1;
   cursor: pointer;
+  transition: color 0.14s ease, background-color 0.14s ease, border-color 0.14s ease;
 }
 
-.ink-quickadd-more:hover { color: var(--ink-you); background: var(--workspace-active); }
+.ink-quickadd-more:hover {
+  color: var(--ink-you);
+  background: var(--workspace-hover);
+  border-color: var(--rule);
+}
+
+.ink-quickadd-more-open {
+  color: var(--ink-you);
+  background: var(--workspace-active);
+  border-color: color-mix(in srgb, var(--ink-you) 32%, transparent);
+}
+
+.ink-quickadd-chev {
+  display: inline-block;
+  flex-shrink: 0;
+  transition: transform 0.18s ease;
+}
+
+.ink-quickadd-more-open .ink-quickadd-chev {
+  transform: rotate(180deg);
+}
 
 .ink-quickadd-submit {
-  min-height: 32px;
+  min-height: 30px;
   flex: 0 0 auto;
   padding: 0 12px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 7px;
   background: var(--ink-you);
   color: var(--sheet);
   font: inherit;
@@ -5101,7 +5242,7 @@ textarea.ink-field-bare:focus {
   display: block; min-height: 24px; min-width: 0; max-width: 10em;
   overflow: hidden; text-overflow: ellipsis;
   font: inherit; font-size: 12px; line-height: 1;
-  color: var(--dim); background: none;
+  color: var(--dim); background: var(--sheet);
   border: 1px solid var(--rule); border-radius: 999px;
   padding: 0 9px; cursor: pointer; white-space: nowrap;
   transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;

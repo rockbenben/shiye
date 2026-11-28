@@ -151,18 +151,22 @@ describe('QuickAdd', () => {
     expect(onToggleForm).toHaveBeenCalledTimes(1);
   });
 
-  it('表单收着的时候：aria-expanded=false、字形是 ⌄', () => {
+  it('表单收着的时候：aria-expanded=false、箭头未翻转', () => {
     show();
     const btn = screen.getByRole('button', { name: '新任务表单' });
     expect(btn.getAttribute('aria-expanded')).toBe('false');
-    expect(btn.textContent).toBe('新任务表单 ⌄');
+    expect(btn.textContent).toBe('新任务表单');
+    expect(btn.classList.contains('ink-quickadd-more-open')).toBe(false);
+    expect(btn.querySelector('.ink-quickadd-chev')).toBeTruthy();
   });
 
-  it('表单开着的时候：aria-expanded=true、字形翻成 ⌃——不然只有读屏知道状态', () => {
+  it('表单开着的时候：aria-expanded=true、切到展开态——不然只有读屏知道状态', () => {
     show({ formOpen: true });
     const btn = screen.getByRole('button', { name: '新任务表单' });
     expect(btn.getAttribute('aria-expanded'), '表单开着而按钮说没开，那是假状态').toBe('true');
-    expect(btn.textContent).toBe('新任务表单 ⌃');
+    expect(btn.textContent).toBe('新任务表单');
+    expect(btn.classList.contains('ink-quickadd-more-open')).toBe(true);
+    expect(btn.querySelector('.ink-quickadd-chev')).toBeTruthy();
   });
 
   it('屏幕上不写「完整表单」那四个字，名字仍然叫「新任务表单」', () => {

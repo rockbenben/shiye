@@ -276,7 +276,7 @@ export function TaskComposer({ onCreate, onClose, pinnedDue, view, boardFilter, 
         dismiss();
       }}
     >
-      <Space direction="vertical" size={6} style={{ display: 'flex' }}>
+      <div className="ink-composer-body">
         {/* 局部 ConfigProvider 压 colorPrimary：这个表单从来没被任何一层
             boardLocalTheme 盖住过（TaskCard.tsx 编辑态同样的坑，见那边
             TaskFields 外层这层 ConfigProvider 的注释）——不套的话「新任务」
@@ -312,22 +312,26 @@ export function TaskComposer({ onCreate, onClose, pinnedDue, view, boardFilter, 
             onIgnore={(key) => setIgnored((prev) => (prev.includes(key) ? prev : [...prev, key]))}
           />
         )}
-        <Space size={6} wrap>
-          {/* color="default" variant="solid"：全站约定，你自己按的按钮不拿群青
-              （那是 AI 的颜色）；这是这个表单里唯一的确认动作，用 solid。 */}
-          <Button
-            size="small"
-            color="default"
-            variant="solid"
-            loading={busy}
-            disabled={!draft.title.trim() || busy}
-            onClick={() => void submit()}
-          >
-            添加
-          </Button>
-          <Button size="small" type="text" disabled={busy} onClick={dismiss}>取消</Button>
-        </Space>
-      </Space>
+        <div className="ink-composer-foot">
+          <span className="ink-composer-kbd">Enter 添加 · Esc 取消</span>
+          <Space size={8}>
+            <Button size="middle" type="text" className="ink-composer-cancel" disabled={busy} onClick={dismiss}>取消</Button>
+            {/* color="default" variant="solid"：全站约定，你自己按的按钮不拿群青
+                （那是 AI 的颜色）；这是这个表单里唯一的确认动作，用 solid。 */}
+            <Button
+              size="middle"
+              color="default"
+              variant="solid"
+              className="ink-composer-submit"
+              loading={busy}
+              disabled={!draft.title.trim() || busy}
+              onClick={() => void submit()}
+            >
+              添加
+            </Button>
+          </Space>
+        </div>
+      </div>
     </Card>
   );
 }

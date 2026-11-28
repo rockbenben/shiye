@@ -202,6 +202,53 @@ function breakdownEntries(text: string, target?: Task): unknown[] {
   return [{ updates: [{ id: target.id, patch: { subtasks }, reason }] }];
 }
 
+function newSubtasks(steps: unknown): Task['subtasks'] {
+  if (!Array.isArray(steps) || !steps.every((step) => typeof step === 'string' && step.trim())) {
+    throw new Error('AI 新增步骤必须是非空字符串数组');
+  }
+  return steps.map((text: string) => ({ text: text.trim(), done: false }));
+}
+
+function expandTaskFields(raw: unknown): unknown {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
+  const { steps, reminders, ...task } = raw as Record<string, unknown>;
+  if (steps !== undefined && 'subtasks' in task) throw new Error('拆解结果不能同时提供 steps 和 subtasks');
+  return {
+    ...task,
+    ...(steps === undefined ? {} : { subtasks: newSubtasks(steps) }),
+    ...(reminders === undefined ? {} : {
+      reminders: Array.isArray(reminders) ? reminders.map((value: unknown) =>
+        typeof value === 'string' ? { at: value, firedAt: null } : value) : reminders,
+    }),
+  };
+}
+
+function reviewUpdateFields(raw: unknown, targets: ReadonlyMap<string, Task>): unknown {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
+  const update = raw as Record<string, unknown>;
+  const patch = update.patch as Record<string, unknown> | undefined;
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)
+    || (!('appendNotes' in patch) && !('appendSubtasks' in patch))) return raw;
+
+  const target = typeof update.id === 'string' ? targets.get(update.id) : undefined;
+  if (!target) throw new Error('回顾的追加建议必须指向本次提交的任务');
+  const { appendNotes, appendSubtasks, ...fields } = patch;
+  if ('appendNotes' in patch) {
+    if ('notes' in fields || typeof appendNotes !== 'string' || !appendNotes.trim()) {
+      throw new Error('回顾备注时只能提供一段非空的追加内容');
+    }
+    fields.notes = target.notes ? target.notes + '\n\n' + appendNotes.trim() : appendNotes.trim();
+  }
+  if ('appendSubtasks' in patch) {
+    if ('subtasks' in fields) throw new Error('回顾结果不能同时提供 appendSubtasks 和 subtasks');
+    const added = newSubtasks(appendSubtasks);
+    if (added.length === 0) throw new Error('回顾追加步骤不能为空');
+    fields.subtasks = [...target.subtasks, ...added];
+  }
+  // 沿用提交给模型的任务快照和服务现有的建议版本校验。
+  return { ...update, patch: fields };
+}
+
 /** 未引用随手记的工作流以服务的本地时钟为准。 */
 export const clockLine = (): string => {
   const d = new Date();
@@ -394,13 +441,14 @@ export async function runViaApi(kind: Exclude<AgentKind, 'ideas' | 'redo'>, cfg:
   const entries = kind === 'breakdown' ? breakdownEntries(text, target) : extractJson(text);
   signal.throwIfAborted();
   if (entries.length === 0) return false;
+  const reviewTargets = kind === 'review' ? new Map(proposalTargets?.map((task) => [task.id, task])) : undefined;
   const checked = entries.map((raw, index) => {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('AI 返回的条目必须是对象');
     const entry = raw as Record<string, unknown>;
     if (kind === 'expand') {
       const version = typeof entry.inboxId === 'string' ? versions.get(entry.inboxId) : undefined;
       if (!version || !Array.isArray(entry.tasks)) throw new Error('AI 拆解指向了本次未提交的收件箱条目');
-      return { ...entry, inboxVersion: version };
+      return { ...entry, inboxVersion: version, tasks: entry.tasks.map(expandTaskFields) };
     }
     if (kind === 'breakdown') {
       const valid = target && Object.keys(entry).length === 1 && Array.isArray(entry.updates)
@@ -423,7 +471,9 @@ export async function runViaApi(kind: Exclude<AgentKind, 'ideas' | 'redo'>, cfg:
         throw new Error(`回顾结果第 ${index + 1} 项的观察引用了本次清单范围外的任务`);
       }
     }
-    return entry;
+    return reviewTargets && Array.isArray(entry.updates)
+      ? { ...entry, updates: entry.updates.map((update) => reviewUpdateFields(update, reviewTargets)) }
+      : entry;
   });
   writeOutboxFile(checked, proposalTargets);
   return true;

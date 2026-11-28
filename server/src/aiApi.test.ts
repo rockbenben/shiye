@@ -260,7 +260,7 @@ describe('buildMessages：按工作流提供提示词和数据', () => {
       { id: 'pending', taskId: 't1', patch: { priority: 2 }, reason: '内部待决理由', createdAt: '2026-08-01T00:00:00.000Z' },
     ]);
     const [sys, user] = buildMessages('review');
-    expect(sys.content).toContain('notes 只可在原文末尾追加');
+    expect(sys.content).toContain('备注只可用 appendNotes 写追加的 Markdown');
     expect(sys.content).toContain('用 kind:"pattern" 的观察');
     expect(sys.content).toContain('habit:true 不算过期');
     expect(payload(user.content, '任务')).toEqual([{
@@ -366,7 +366,7 @@ describe('buildMessages：按工作流提供提示词和数据', () => {
     expect(sys.content).toContain('「打算明天整理」只填 plannedOn');
     expect(sys.content).toContain('每天重复必须填 due 作为顺延锚点');
     expect(sys.content).toContain('habit:true、repeat.every:"day"、当天 07:00 的 due');
-    expect(sys.content).toContain('reminderQuote 逐字引用');
+    expect(sys.content).toContain('reminderQuote（逐字引用说明提醒时间的原话）');
     expect(sys.content).toContain('直接返回 JSON 数组');
   });
 
@@ -433,10 +433,10 @@ describe('runViaApi：回顾范围验收', () => {
     expect(outboxFiles()).toEqual([]);
   });
 
-  it('用户在接口回顾期间编辑任务时，接受建议会按模型所见版本检测冲突', async () => {
+  it.each([{ notes: '确认下一步' }, { appendNotes: '确认下一步' }])('用户在接口回顾期间编辑任务时，接受建议会按模型所见版本检测冲突', async (patch) => {
     const respond: typeof fetch = async () => {
       writeTasks([task({ id: 'in', listId: scope.listId, notes: '用户在 AI 运行中写下的备注' })]);
-      return replying(JSON.stringify([{ updates: [proposal('in')] }]))('', {});
+      return replying(JSON.stringify([{ updates: [{ ...proposal('in'), patch }] }]))('', {});
     };
     expect(await runViaApi('review', cfg, respond, new AbortController().signal, scope)).toBe(true);
     mergeOutbox(new Bus());
@@ -444,6 +444,40 @@ describe('runViaApi：回顾范围验收', () => {
     const response = await createApp().request(`/api/proposals/${suggestion.id}/accept`, { method: 'POST' });
     expect(response.status).toBe(409);
     expect(readTasks()[0].notes).toBe('用户在 AI 运行中写下的备注');
+  });
+
+  it('回顾把追加内容补成可入库的建议，保留完整原备注和勾选状态', async () => {
+    const originalNotes = '原始备注  \n';
+    const originalSteps = [{ text: '已经处理', done: true }, { text: '还没处理', done: false }];
+    writeTasks([task({ id: 'in', listId: scope.listId, notes: originalNotes, subtasks: originalSteps })]);
+    const result = [{ updates: [{ id: 'in', patch: {
+      appendNotes: '确认回复渠道', appendSubtasks: ['核对新材料'], priority: 2,
+    }, reason: '明确下一步' }] }];
+    expect(await run(result)).toBe(true);
+    mergeOutbox(new Bus());
+    expect(readProposals()).toMatchObject([{ taskId: 'in', patch: {
+      notes: originalNotes + '\n\n确认回复渠道',
+      subtasks: [...originalSteps, { text: '核对新材料', done: false }],
+      priority: 2,
+    } }]);
+  });
+
+  it('回顾可提交调整过顺序的完整子任务清单', async () => {
+    const steps = [{ text: '已核对', done: true }, { text: '待归档', done: false }];
+    writeTasks([task({ id: 'in', listId: scope.listId, subtasks: steps })]);
+    const subtasks = [...steps].reverse();
+    expect(await run([{ updates: [{ id: 'in', patch: { subtasks }, reason: '调整呈现顺序' }] }])).toBe(true);
+    mergeOutbox(new Bus());
+    expect(readProposals()).toMatchObject([{ taskId: 'in', patch: { subtasks } }]);
+  });
+
+  it.each([
+    { notes: '替换', appendNotes: '追加' },
+    { subtasks: [], appendSubtasks: ['追加'] },
+    { appendSubtasks: [] },
+  ])('回顾拒绝混用替换和追加或提交空追加', async (patch) => {
+    await expect(run([{ updates: [{ id: 'in', patch, reason: '确认下一步' }] }])).rejects.toThrow();
+    expect(outboxFiles()).toEqual([]);
   });
 
   it('接口回顾结果缺少版本登记时保留原文件', async () => {
@@ -532,6 +566,23 @@ describe('runViaApi：结果落成 outbox 文件', () => {
   /** 空数组 = 模型明确说「没什么可产出」，等价于 CLI 那条路「跑完了什么都没写」。 */
   it('模型回空数组：不写文件，回 false', async () => {
     expect(await runViaApi('expand', cfg, replying('[]'), new AbortController().signal)).toBe(false);
+    expect(outboxFiles()).toEqual([]);
+  });
+
+  it('拆解短格式由服务补默认字段、提醒和每一步的勾选状态', async () => {
+    const quote = '明早八点提醒我买猫粮';
+    const at = '2026-08-02T08:00:00+08:00';
+    writeInbox([{ ...original, text: quote }]);
+    const result = [{ inboxId: 'a', tasks: [{
+      title: '买猫粮', aiComment: '原文给了提醒', steps: ['核对库存'], reminders: [at], reminderQuote: quote,
+    }] }];
+    const wrote = await runViaApi('expand', cfg, replying(JSON.stringify(result)), new AbortController().signal);
+    expect(wrote).toBe(true);
+    mergeOutbox(new Bus());
+    expect(readTasks()).toMatchObject([{
+      id: expect.any(String), title: '买猫粮', status: 'todo', source: 'ai', notes: '', priority: 0,
+      due: null, repeat: null, subtasks: [{ text: '核对库存', done: false }], reminders: [{ at, firedAt: null }],
+    }]);
     expect(outboxFiles()).toEqual([]);
   });
 

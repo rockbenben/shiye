@@ -384,19 +384,18 @@ describe('buildMessages：按工作流提供提示词和数据', () => {
         { id: 'i2', text: '拆过的', createdAt: '2026-08-01T00:00:00.000Z', processed: true, taskIds: ['a'] },
       ]);
       const [, user] = buildMessages('board');
-      expect(payload(user.content, '任务')).toEqual([
-        { title: '看板上的任务', notes: '', status: 'todo', due: null, updatedAt: '2026-08-01T00:00:00.000Z', repeat: schedule },
-      ]);
+      expect(payload(user.content, '任务')).toEqual([{ title: '看板上的任务', repeat: schedule }]);
       expect(payload(user.content, '未处理收件箱')).toEqual([{ text: '还没拆的', analysisNotes: ['提交前先核对'] }]);
       expect(payload(user.content, '已有待决建议的任务 ID')).toBeUndefined();
       expect(payload(user.content, '历史观察')).toBeUndefined();
     });
 
-    it('要求只读汇报，包括异常状态和过期任务，直接返回纯文本', () => {
+    it('把收件箱和重复事项交给模型汇总，把计数和过期时长留给服务', () => {
       const [sys] = buildMessages('board');
-      expect(sys.content).toContain('直接返回简短中文纯文本');
-      expect(sys.content).toContain('不属于五种状态');
-      expect(sys.content).toContain('包含 later');
+      expect(sys.content).toContain('用简短中文纯文本');
+      expect(sys.content).toContain('涵盖 analysisNotes');
+      expect(sys.content).toContain('已有 repeat 时说明当前周期');
+      expect(sys.content).toContain('避免复述状态、过期或未更新时间');
     });
   });
 });
@@ -655,12 +654,45 @@ describe('runViaApi：结果落成 outbox 文件', () => {
 });
 
 describe('runBoardViaApi：汇报走回调，不落任何文件', () => {
-  it('模型回的文本 trim 后交给回调；不产生 outbox 文件', async () => {
-    const seen: string[] = [];
-    const ret = await runBoardViaApi(cfg, replying('  待办 3 张\n过期 2 条  '), new AbortController().signal, (m) => seen.push(m));
-    expect(ret).toBe(true);
-    expect(seen).toEqual(['待办 3 张\n过期 2 条']);
-    expect(outboxFiles()).toEqual([]);
+  it('用请求时的快照生成完整统计，与模型摘要一起交付，不写 outbox', async () => {
+    const time = (day: number, hour: number): string => new Date(2026, 7, day, hour).toISOString();
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date(time(3, 12)));
+      writeTasks([
+        task({ id: 'today', title: '今天全天', due: time(3, 0) }),
+        task({ id: 'yesterday', title: '昨天全天', due: time(2, 0) }),
+        task({ id: 'doing', title: '进行中的事项', status: 'doing', due: time(3, 11), updatedAt: time(1, 8) }),
+        task({ id: 'later', title: '搁置事项', status: 'later', due: time(3, 10), updatedAt: time(2, 8) }),
+        task({ id: 'done', title: '已完成事项', status: 'done', due: time(3, 9) }),
+        task({ id: 'abandoned', title: '已放弃事项', status: 'abandoned', due: time(3, 9) }),
+        task({ id: 'invalid', title: '异常事项', status: 'broken' as Task['status'], due: '无效日期' }),
+        task({ id: 'reminder', title: '仅有提醒', reminders: [{ at: time(2, 9), firedAt: null }] }),
+      ]);
+      writeInbox([{ id: 'i', text: '核对附件', createdAt: time(3, 8), processed: false, taskIds: [] }]);
+      const respond: typeof fetch = async () => {
+        writeTasks([]);
+        vi.setSystemTime(new Date(time(4, 12)));
+        return replying('  收件箱要核对附件。  ')('', {});
+      };
+      const seen: string[] = [];
+      const ret = await runBoardViaApi(cfg, respond, new AbortController().signal, (m) => seen.push(m));
+      expect(ret).toBe(true);
+      expect(seen).toHaveLength(1);
+      expect(seen[0]).toContain('待办 3 条、进行中 1 条、已完成 1 条、搁置 1 条、已放弃 1 条');
+      expect(seen[0]).toContain('已过期且未完成（4 条）');
+      expect(seen[0]).toContain('昨天全天（待办） · 过期 12 小时');
+      expect(seen[0]).toContain('进行中的事项（进行中） · 过期 1 小时');
+      expect(seen[0]).toContain('搁置事项（搁置） · 过期 2 小时');
+      expect(seen[0]).toContain('已放弃事项（已放弃） · 过期 3 小时');
+      expect(seen[0]).toContain('进行中的事项 · 2 天 4 小时未更新');
+      expect(seen[0]).toContain('异常事项（broken）');
+      expect(seen[0]).not.toMatch(/今天全天|已完成事项|仅有提醒/);
+      expect(seen[0].endsWith('未处理收件箱（1 条）\n收件箱要核对附件。')).toBe(true);
+      expect(outboxFiles()).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('模型回空白：按 chat 的统一契约抛错（由 runner 发 failed），不发空汇报', async () => {

@@ -4,6 +4,18 @@ export function localDay(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+/** 全天截止使用次日本地零点，带钟点的截止使用原时刻。 */
+export function dueOverdueMs(due: Date, now: Date): number | null {
+  if (due.getHours() === 0 && due.getMinutes() === 0 && due.getSeconds() === 0 && due.getMilliseconds() === 0) {
+    const end = new Date(due);
+    end.setDate(end.getDate() + 1);
+    const elapsed = now.getTime() - end.getTime();
+    return elapsed >= 0 ? elapsed : null;
+  }
+  const elapsed = now.getTime() - due.getTime();
+  return elapsed > 0 ? elapsed : null;
+}
+
 /**
  * `date` 必须是 `YYYY-MM-DD`，而且真的存在这一天。
  *

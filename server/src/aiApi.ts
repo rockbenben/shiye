@@ -1,4 +1,5 @@
 import { apiPrompts } from './aiPrompts.js';
+import { boardFacts } from './boardReport.js';
 import type { AgentKind } from './expand.js';
 import { inboxVersion } from './inboxVersion.js';
 import { localDay } from './dateOnly.js';
@@ -280,8 +281,25 @@ export function captureClockLine(records: Pick<InboxItem, 'id' | 'createdAt'>[])
 
 type ChatMessage = { role: 'system' | 'user'; content: string };
 
+function prepareBoard(): { messages: ChatMessage[]; facts: string } {
+  const now = new Date();
+  const tasks = readTasks();
+  const inbox = readInbox().filter((item) => !item.processed);
+  const topics = tasks.map(({ title, notes, repeat }) => ({
+    title, ...(notes ? { notes } : {}), ...(repeat ? { repeat } : {}),
+  }));
+  const captures = inbox.map(({ text, analysisNotes }) => ({ text, analysisNotes }));
+  return {
+    messages: [
+      { role: 'system', content: apiPrompts.board },
+      { role: 'user', content: `任务：${JSON.stringify(topics)}\n未处理收件箱：${JSON.stringify(captures)}` },
+    ],
+    facts: boardFacts(tasks, inbox.length, now),
+  };
+}
+
 /** 组装本次模型请求，同时保留完整的任务快照供建议版本校验。 */
-function prepareMessages(kind: Exclude<AgentKind, 'ideas' | 'redo'>, scope?: AgentScope, pendingInbox?: InboxItem[]): {
+function prepareMessages(kind: Exclude<AgentKind, 'ideas' | 'redo' | 'board'>, scope?: AgentScope, pendingInbox?: InboxItem[]): {
   messages: ChatMessage[];
   reviewTaskIds?: ReadonlySet<string>;
   proposalTargets?: Task[];
@@ -290,7 +308,7 @@ function prepareMessages(kind: Exclude<AgentKind, 'ideas' | 'redo'>, scope?: Age
   const add = (label: string, data: unknown): void => {
     parts.push(`${label}：${JSON.stringify(data)}`);
   };
-  const lastError = kind === 'board' ? null : readLastOutboxError();
+  const lastError = readLastOutboxError();
   if (lastError) parts.push(lastError);
 
   let reviewTaskIds: ReadonlySet<string> | undefined;
@@ -301,10 +319,6 @@ function prepareMessages(kind: Exclude<AgentKind, 'ideas' | 'redo'>, scope?: Age
     // createdAt 已按记录 ID 附在时间基准里。
     add('待拆解记录', records.map(({ id, text, analysisNotes }) => ({ id, text, analysisNotes })));
     add('清单', readLists().map(({ id, name }) => ({ id, name })));
-  } else if (kind === 'board') {
-    parts.push(clockLine());
-    add('任务', readTasks().map(({ title, notes, status, due, updatedAt, repeat }) => ({ title, notes, status, due, updatedAt, repeat })));
-    add('未处理收件箱', readInbox().filter((item) => !item.processed).map(({ text, analysisNotes }) => ({ text, analysisNotes })));
   } else if (kind === 'breakdown') {
     const tasks = readTasks();
     const target = scope && 'taskId' in scope ? tasks.find((task) => task.id === scope.taskId) : undefined;
@@ -356,7 +370,7 @@ function prepareMessages(kind: Exclude<AgentKind, 'ideas' | 'redo'>, scope?: Age
 }
 
 export function buildMessages(kind: Exclude<AgentKind, 'ideas' | 'redo'>, scope?: AgentScope, pendingInbox?: InboxItem[]): ChatMessage[] {
-  return prepareMessages(kind, scope, pendingInbox).messages;
+  return kind === 'board' ? prepareBoard().messages : prepareMessages(kind, scope, pendingInbox).messages;
 }
 
 /** 接口回来的形状，只取用得上的两处。 */
@@ -432,7 +446,7 @@ export async function chat(cfg: AiConfig, messages: ChatMessage[], fetchFn: Fetc
  * 回 `false` 表示模型明确说「没什么可产出」（空数组）——那是 `skipped`，不是
  * 失败，跟 CLI 那条路「跑完了但没写出任何文件」是同一件事，界面上不该标红。
  */
-export async function runViaApi(kind: Exclude<AgentKind, 'ideas' | 'redo'>, cfg: AiConfig, fetchFn: Fetcher, signal: AbortSignal, scope?: AgentScope, inboxIds?: ReadonlySet<string>): Promise<boolean> {
+export async function runViaApi(kind: Exclude<AgentKind, 'ideas' | 'redo' | 'board'>, cfg: AiConfig, fetchFn: Fetcher, signal: AbortSignal, scope?: AgentScope, inboxIds?: ReadonlySet<string>): Promise<boolean> {
   const pending = kind === 'expand' ? readInbox().filter((item) => !item.processed && (!inboxIds || inboxIds.has(item.id))) : undefined;
   const versions = new Map(pending?.map((item) => [item.id, inboxVersion(item)]));
   const { messages, reviewTaskIds, proposalTargets } = prepareMessages(kind, scope, pending);
@@ -493,8 +507,10 @@ export async function runBoardViaApi(
   // 空白内容 chat() 自己会抛「接口回的内容是空的」（跟 expand/review 同一条
   // 契约），这里不另设兜底——空汇报按失败走，由 runner 的 catch 发 failed，
   // 不假装绿色成功。
-  const text = await chat(cfg, buildMessages('board'), fetchFn, signal);
-  emit(text.trim());
+  const { messages, facts } = prepareBoard();
+  const text = await chat(cfg, messages, fetchFn, signal);
+  signal.throwIfAborted();
+  emit(facts + '\n' + text.trim());
   return true;
 }
 

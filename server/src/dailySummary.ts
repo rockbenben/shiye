@@ -1,5 +1,5 @@
 import type { Settings, Task } from './store.js';
-import { localDay } from './dateOnly.js';
+import { dueOverdueMs, localDay } from './dateOnly.js';
 import { isSettled } from './task.js';
 
 export { localDay } from './dateOnly.js';
@@ -201,15 +201,6 @@ export function todayProgress(tasks: Task[], now: Date): { total: number; done: 
   };
 }
 
-/** 这个 `due` 是不是「全天」——**判据是本地零点整**，跟网页那边 `isAllDayIso`
- *  一字不差。按 UTC 读会读错：`2026-08-19T00:00:00+08:00` 存成 Z 是
- *  `16:00:00Z`，用 `getUTCHours()` 判就不是全天了。 */
-function isAllDayDue(iso: string): boolean {
-  const d = new Date(iso);
-  return !Number.isNaN(d.getTime())
-    && d.getHours() === 0 && d.getMinutes() === 0 && d.getSeconds() === 0 && d.getMilliseconds() === 0;
-}
-
 /**
  * 「这条已经欠着了」——**跟网页那边 `taskView.ts` 的 `isTaskOverdue` 是同一条
  * 规矩**，分两档：
@@ -240,13 +231,7 @@ export function isTaskOverdue(t: Task, now: Date): boolean {
   if (isSettled(t.status)) return false;
   const due = t.due ? Date.parse(t.due) : NaN;
   if (!Number.isNaN(due)) {
-    if (isAllDayDue(t.due as string)) {
-      const d = new Date(due);
-      // 那一天的**结束**（第二天零点）过了才算。用 `getDate() + 1` 让 Date 自己
-      // 处理月末/年末，不做 +86400000 那种会在夏令时差一小时的算术——跟网页同一条。
-      return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime() <= now.getTime();
-    }
-    return due < now.getTime();
+    return dueOverdueMs(new Date(due), now) !== null;
   }
   const ms = (Array.isArray(t.reminders) ? t.reminders.map((r) => r?.at) : [])
     .map((x) => (x ? Date.parse(x) : NaN))

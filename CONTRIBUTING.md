@@ -161,8 +161,6 @@ npm 的字段，作用是挡住 `npm publish`。这是个应用不是库，永�
 2. **完整定稿后用 Electron 验收。** 用 `npm run desktop` 打开应用，检查定稿界面及改动涉及的交互。窗口行为、原生菜单、托盘、系统通知等涉及的原生能力按[桌面版冒烟清单](desktop/冒烟清单.md)核对。条目要求安装版或免安装版时，使用对应产物。
 3. **网页端和 Android 端的独立设计与复测暂停。** 用户明确要求时再恢复。现有自动化测试和发布检查继续按各自流程执行。
 
-本地预览和其他免登录页面默认用内置浏览器。需要登录或复用已有登录态时，优先用 Ego Lite，并先在 shell 运行 `ego-browser skill`。用户指定浏览器时，按其选择操作。
-
 预览时用 `tools/preview-fixture.mjs` 准备假数据和关闭自动拆解的 `device.json`。把 `DATA_DIR` 指向夹具数据目录，`DEVICE_CONFIG` 指向夹具配置，`AGENT_CWD` 指向夹具数据目录的上一级。完整起法见 [batch1.html](tools/design-preview/batch1.html) 开头的注释。
 
 ### 打磨稿（`tools/design-preview/`）

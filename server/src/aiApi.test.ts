@@ -261,6 +261,7 @@ describe('buildMessages：按工作流提供提示词和数据', () => {
     ]);
     const [sys, user] = buildMessages('review');
     expect(sys.content).toContain('notes 只可在原文末尾追加');
+    expect(sys.content).toContain('用 kind:"pattern" 的观察');
     expect(sys.content).toContain('habit:true 不算过期');
     expect(payload(user.content, '任务')).toEqual([{
       id: 't1', title: '写周报', notes: '原始备注', status: 'todo', due: null, startAt: null, endAt: null,
@@ -361,23 +362,32 @@ describe('buildMessages：按工作流提供提示词和数据', () => {
   it('拆解提示保留明确行动、时间和提醒规则，并要求返回 JSON 数组', () => {
     const [sys] = buildMessages('expand');
     expect(sys.content).toContain('原文明示由用户执行的行动');
-    expect(sys.content).toContain('plannedOn');
+    expect(sys.content).toContain('「明天交材料」即使没有钟点，也填明天的 due');
+    expect(sys.content).toContain('「打算明天整理」只填 plannedOn');
+    expect(sys.content).toContain('每天重复必须填 due 作为顺延锚点');
+    expect(sys.content).toContain('habit:true、repeat.every:"day"、当天 07:00 的 due');
     expect(sys.content).toContain('reminderQuote 逐字引用');
     expect(sys.content).toContain('直接返回 JSON 数组');
   });
 
   describe('总览（board）', () => {
     it('带任务和未处理收件箱，但不带建议/观察——总览不需要那两份', () => {
-      writeTasks([task({ id: 'a', title: '看板上的任务' })]);
+      const schedule: NonNullable<Task['repeat']> = {
+        every: 'week', interval: 1, weekdays: [1], until: null, from: 'due', count: null, step: 0, monthDay: null,
+      };
+      writeTasks([task({ id: 'a', title: '看板上的任务', repeat: schedule })]);
       writeInbox([
-        { id: 'i1', text: '还没拆的', createdAt: '2026-08-01T00:00:00.000Z', processed: false, taskIds: [] },
+        {
+          id: 'i1', text: '还没拆的', createdAt: '2026-08-01T00:00:00.000Z', processed: false, taskIds: [],
+          analysisNotes: ['提交前先核对'],
+        },
         { id: 'i2', text: '拆过的', createdAt: '2026-08-01T00:00:00.000Z', processed: true, taskIds: ['a'] },
       ]);
       const [, user] = buildMessages('board');
       expect(payload(user.content, '任务')).toEqual([
-        { title: '看板上的任务', notes: '', status: 'todo', due: null, updatedAt: '2026-08-01T00:00:00.000Z' },
+        { title: '看板上的任务', notes: '', status: 'todo', due: null, updatedAt: '2026-08-01T00:00:00.000Z', repeat: schedule },
       ]);
-      expect(payload(user.content, '未处理收件箱')).toEqual(['还没拆的']);
+      expect(payload(user.content, '未处理收件箱')).toEqual([{ text: '还没拆的', analysisNotes: ['提交前先核对'] }]);
       expect(payload(user.content, '已有待决建议的任务 ID')).toBeUndefined();
       expect(payload(user.content, '历史观察')).toBeUndefined();
     });
@@ -530,8 +540,27 @@ describe('runViaApi：结果落成 outbox 文件', () => {
     expect(outboxFiles().some((f) => f.endsWith('.tmp'))).toBe(false);
   });
 
+  const breakdownEntry = {
+    updates: [{ id: 'a', patch: { subtasks: [{ text: '保留这一步', done: true }, { text: '新增一步', done: false }] }, reason: '把下一步拆开' }],
+  };
+
+  it.each([JSON.stringify(breakdownEntry), '[' + JSON.stringify(breakdownEntry)])('单条拆细接受新对象和缺少最外层方括号的旧回复', async (text) => {
+    writeTasks([task({ id: 'a', subtasks: [{ text: '保留这一步', done: true }] })]);
+    const wrote = await runViaApi('breakdown', cfg, replying(text), new AbortController().signal, { taskId: 'a', taskTitle: 'A' });
+    expect(wrote).toBe(true);
+    expect(JSON.parse(readFileSync(outboxFiles()[0], 'utf8'))).toEqual([breakdownEntry]);
+    mergeOutbox(new Bus());
+    expect(readProposals()).toMatchObject([{ taskId: 'a', patch: breakdownEntry.updates[0].patch }]);
+  });
+
+  it('拆细空对象结果仍然跳过', async () => {
+    const wrote = await runViaApi('breakdown', cfg, replying('{"updates":[]}'), new AbortController().signal, { taskId: 'a', taskTitle: 'A' });
+    expect(wrote).toBe(false);
+    expect(outboxFiles()).toEqual([]);
+  });
+
   it('单条拆细拒绝附带其他字段或目标', async () => {
-    const result = replying('[{"updates":[{"id":"b","patch":{"subtasks":[],"title":"x"},"reason":"x"}]}]');
+    const result = replying('[{"updates":[{"id":"b","patch":{"subtasks":[],"title":"x"},"reason":"x"}]}');
     await expect(runViaApi('breakdown', cfg, result, new AbortController().signal, { taskId: 'a', taskTitle: 'A' }))
       .rejects.toThrow('只能建议修改目标任务的子任务');
     expect(outboxFiles()).toEqual([]);
@@ -672,7 +701,8 @@ describe('拆细带范围', () => {
   it('只允许建议改目标的 subtasks，要求保留现有文本和勾选状态', () => {
     const [sys] = buildMessages('breakdown', { taskId: 'me', taskTitle: '装修' });
     expect(sys.content).toContain('完整保留目标任务已有 subtasks 的 text、done 和顺序');
-    expect(sys.content).toContain('只回一条修改目标任务 subtasks 的建议');
+    expect(sys.content).toContain('只返回一个完整 JSON 对象');
+    expect(sys.content).toContain('新旧步骤合计 3–6 条');
     expect(sys.content).toContain('habit:true');
   });
 

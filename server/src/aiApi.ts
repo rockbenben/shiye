@@ -140,7 +140,7 @@ export function chatUrl(baseUrl: string): string {
  * 容三件事：三反引号围栏、JSON 前后多说的两句话、以及包了一层单键对象
  * （模型即使没被要求也爱包 `{"entries": …}` / `{"tasks": …}`）。
  */
-export function extractJson(text: string): unknown[] {
+export function extractJson(text: string, breakdown = false): unknown[] {
   const stripped = text.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
   const fenced = /```(?:json)?\s*([\s\S]*?)```/.exec(stripped);
   const body = (fenced ? fenced[1] : stripped).trim();
@@ -149,17 +149,26 @@ export function extractJson(text: string): unknown[] {
   try {
     parsed = JSON.parse(body);
   } catch {
-    // 前后有闲话：从第一个方括号/花括号截到最后一个。
-    const from = body.search(/[[{]/);
-    const to = Math.max(body.lastIndexOf(']'), body.lastIndexOf('}'));
-    if (from < 0 || to <= from) throw new Error('AI 的回复里没有 JSON——多半是它多说了几句闲话；再拆一次，还不行就把模型换回设置里默认的');
-    parsed = JSON.parse(body.slice(from, to + 1));
+    // 拆细旧格式有时只漏最外层的 ]。补上后仍需通过严格解析和后续范围校验。
+    if (breakdown && /^\[\s*\{/.test(body) && body.endsWith('}')) {
+      parsed = JSON.parse(body + ']');
+    } else {
+      // 前后有闲话：从第一个方括号/花括号截到最后一个。
+      const from = body.search(/[[{]/);
+      const to = Math.max(body.lastIndexOf(']'), body.lastIndexOf('}'));
+      if (from < 0 || to <= from) throw new Error('AI 的回复里没有 JSON——多半是它多说了几句闲话；再拆一次，还不行就把模型换回设置里默认的');
+      parsed = JSON.parse(body.slice(from, to + 1));
+    }
   }
 
   if (Array.isArray(parsed)) return parsed;
   // 包了一层：只认「有且仅有一个键，值是数组」，多个键说不清该拆哪个。
   if (parsed && typeof parsed === 'object') {
-    const vals = Object.values(parsed as Record<string, unknown>);
+    const entry = parsed as Record<string, unknown>;
+    const vals = Object.values(entry);
+    if (breakdown && vals.length === 1 && Array.isArray(entry.updates)) {
+      return entry.updates.length ? [entry] : [];
+    }
     if (vals.length === 1 && Array.isArray(vals[0])) return vals[0];
   }
   throw new Error('AI 回的 JSON 不是数组——外面那层得只有一个键、值是数组（比如 {"tasks": [...]}）');
@@ -219,8 +228,8 @@ function prepareMessages(kind: Exclude<AgentKind, 'ideas' | 'redo'>, scope?: Age
     add('清单', readLists().map(({ id, name }) => ({ id, name })));
   } else if (kind === 'board') {
     parts.push(clockLine());
-    add('任务', readTasks().map(({ title, notes, status, due, updatedAt }) => ({ title, notes, status, due, updatedAt })));
-    add('未处理收件箱', readInbox().filter((item) => !item.processed).map(({ text }) => text));
+    add('任务', readTasks().map(({ title, notes, status, due, updatedAt, repeat }) => ({ title, notes, status, due, updatedAt, repeat })));
+    add('未处理收件箱', readInbox().filter((item) => !item.processed).map(({ text, analysisNotes }) => ({ text, analysisNotes })));
   } else if (kind === 'breakdown') {
     const tasks = readTasks();
     const target = scope && 'taskId' in scope ? tasks.find((task) => task.id === scope.taskId) : undefined;
@@ -352,7 +361,7 @@ export async function runViaApi(kind: Exclude<AgentKind, 'ideas' | 'redo'>, cfg:
   const pending = kind === 'expand' ? readInbox().filter((item) => !item.processed && (!inboxIds || inboxIds.has(item.id))) : undefined;
   const versions = new Map(pending?.map((item) => [item.id, inboxVersion(item)]));
   const { messages, reviewTaskIds, proposalTargets } = prepareMessages(kind, scope, pending);
-  const entries = extractJson(await chat(cfg, messages, fetchFn, signal));
+  const entries = extractJson(await chat(cfg, messages, fetchFn, signal), kind === 'breakdown');
   signal.throwIfAborted();
   if (entries.length === 0) return false;
   const checked = entries.map((raw, index) => {
@@ -365,6 +374,7 @@ export async function runViaApi(kind: Exclude<AgentKind, 'ideas' | 'redo'>, cfg:
     }
     if (kind === 'breakdown') {
       const valid = scope && 'taskId' in scope && Object.keys(entry).length === 1 && Array.isArray(entry.updates)
+        && entries.length === 1 && entry.updates.length === 1
         && entry.updates.every((item) => item?.id === scope.taskId && item.patch
           && Object.keys(item.patch).length === 1 && Array.isArray(item.patch.subtasks));
       if (!valid) throw new Error('拆细结果只能建议修改目标任务的子任务');

@@ -1,4 +1,5 @@
 import { DEFAULT_SETTINGS, type AiEndpoint, type Settings } from './store.js';
+import type { AiThinkingLevel } from './model.js';
 import { aiKeyFrom, maskKey } from './aiApi.js';
 import { originOf, withLegacyAi } from './aiEndpoints.js';
 import { parseHhmm } from './dailySummary.js';
@@ -66,6 +67,46 @@ function clampBreakMinutes(v: unknown): number {
  * 用户自己**重打一遍**密钥再换地址，照收。换主机就要重填一次是这条判据的代价，
  * 界面那边把代价说给他听（`AiSettingsSection` 里那句「换了地址，密钥要重填一次」）。
  */
+const THINKING_LEVELS: ReadonlySet<AiThinkingLevel> = new Set(['off', 'low', 'medium', 'high']);
+const THINKING_PARAM_KEYS = new Set(['reasoning_effort', 'thinking', 'enable_thinking', 'reasoning']);
+
+function sanitizeThinkingLevel(v: unknown): AiThinkingLevel | undefined {
+  return typeof v === 'string' && THINKING_LEVELS.has(v as AiThinkingLevel)
+    ? v as AiThinkingLevel
+    : undefined;
+}
+
+/**
+ * 校验并清洗随端点的思考请求参数。
+ * 只放行目录中实际使用到的四个顶层键，防止请求体里的任意字段覆盖 `model` / `messages` / `stream`。
+ */
+function sanitizeThinkingParams(v: unknown): Record<string, unknown> | undefined {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
+  const out: Record<string, unknown> = {};
+  for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
+    if (!THINKING_PARAM_KEYS.has(k)) continue;
+    if (k === 'reasoning_effort') {
+      if (typeof val === 'string' && val.trim() && val.trim().length <= 32) {
+        out[k] = val.trim();
+      }
+    } else if (k === 'enable_thinking') {
+      if (typeof val === 'boolean') out[k] = val;
+    } else if (val && typeof val === 'object' && !Array.isArray(val)) {
+      const nested: Record<string, string | number | boolean> = {};
+      const entries = Object.entries(val as Record<string, unknown>);
+      if (entries.length === 0 || entries.length > 4) continue;
+      for (const [nk, nv] of entries) {
+        if (nk === '__proto__' || nk === 'constructor' || nk === 'prototype') continue;
+        if (typeof nv === 'string' || typeof nv === 'number' || typeof nv === 'boolean') {
+          nested[nk] = nv;
+        }
+      }
+      if (Object.keys(nested).length > 0) out[k] = nested;
+    }
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 export function mergeEndpoint(raw: unknown, stored: AiEndpoint | undefined): AiEndpoint | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
@@ -77,7 +118,15 @@ export function mergeEndpoint(raw: unknown, stored: AiEndpoint | undefined): AiE
   // 没给 key，或者给的正是这条记录自己的打码回显 = 「没动密钥」
   const untouched = incoming === undefined || (!!prev && incoming === maskKey(prev));
   const hostMoved = originOf(stored?.baseUrl ?? '') !== originOf(baseUrl);
-  return { baseUrl, model, key: untouched && hostMoved ? '' : aiKeyFrom(r.key, prev) };
+  const thinking = sanitizeThinkingLevel(r.thinking);
+  const thinkingParams = thinking ? sanitizeThinkingParams(r.thinkingParams) : undefined;
+  return {
+    baseUrl,
+    model,
+    key: untouched && hostMoved ? '' : aiKeyFrom(r.key, prev),
+    ...(thinking ? { thinking } : {}),
+    ...(thinkingParams ? { thinkingParams } : {}),
+  };
 }
 
 /**

@@ -579,6 +579,9 @@ export interface InboxItem {
  * 对待、只按它合并，不解释也不改写它——目录住在 `web/src/vendor/`，服务端够不着，
  * 硬要服务端也算一遍 id 就是让两个包各写一份归一化规则，迟早飘。
  */
+/** 调接口时的思考强度档位。 */
+export type AiThinkingLevel = 'off' | 'low' | 'medium' | 'high';
+
 export interface AiEndpoint {
   /**
    * 打到哪儿。填完整地址（`…/v1/chat/completions`）、base（`…/v1`）、或者光一个
@@ -598,6 +601,10 @@ export interface AiEndpoint {
   key: string;
   /** 模型名，原样发给接口。各家的默认值互不相同，猜不了，所以跟着记录走。 */
   model: string;
+  /** 思考强度：留空表示沿用接口默认（不额外传思考参数）；选定后随请求发出。 */
+  thinking?: AiThinkingLevel;
+  /** 由前端按厂商目录解析出的思考请求体字段，服务端校验白名单后并入对话请求。 */
+  thinkingParams?: Record<string, unknown>;
 }
 
 export interface Settings {

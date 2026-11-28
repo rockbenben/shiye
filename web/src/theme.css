@@ -4148,6 +4148,105 @@ body {
   color: var(--dim);
 }
 
+/* AI 拆解分区卡片与服务商选择器 */
+.ink-ai-card {
+  background: var(--workspace-subtle);
+  border: 1px solid var(--workspace-line);
+  border-radius: 6px;
+  padding: 14px 16px;
+}
+
+.ink-ai-card .ant-form-item:last-child {
+  margin-bottom: 0;
+}
+
+.ink-ai-vendor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: 8px;
+}
+
+.ink-setmodal .ant-form-item-label > label {
+  width: 100%;
+}
+
+.ink-ai-saved-count {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--dim);
+  padding: 1px 6px;
+  border-radius: 10px;
+  border: 1px solid var(--rule);
+  background: var(--sheet);
+}
+
+.ink-ai-vendor-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ink-ai-vendor-select {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ink-ai-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.ink-setmodal .ink-ai-chips .ant-tag-checkable {
+  margin: 0;
+}
+
+.ink-ai-chip-saved {
+  position: relative;
+}
+
+.ink-ai-chip-saved::after {
+  content: '';
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--ink-ai);
+  margin-left: 5px;
+  vertical-align: middle;
+}
+
+.ink-ai-chip-saved.ant-tag-checkable-checked::after {
+  background: currentColor;
+}
+
+/* 数据与服务页：开机启动行 */
+.ink-startup-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--workspace-line);
+  border-radius: 6px;
+  background: var(--workspace-subtle);
+}
+
+.ink-startup-meta {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ink-startup-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink-you);
+}
+
 /* 窄屏：分区栏从左边一列摊成顶上一条横向滚动的带子。
    `flex: 0 0 132px` 是按桌面写的，手机上它把正文挤没了——实测 320 宽时弹层
    256px，**分区栏 132px 比正文栏（124px）还宽**，那句分区说明只剩 104px，
@@ -4188,6 +4287,18 @@ body {
   .ink-set-pane {
     padding-left: 0;
     padding-top: 12px;
+  }
+
+  .ink-ai-card {
+    padding: 12px;
+  }
+
+  .ink-ai-vendor-bar {
+    flex-wrap: wrap;
+  }
+
+  .ink-ai-vendor-select {
+    flex: 1 1 100%;
   }
 }
 

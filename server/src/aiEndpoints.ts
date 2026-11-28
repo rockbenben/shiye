@@ -95,5 +95,11 @@ export function withLegacyAi(settings: Settings, raw: unknown): Settings {
  */
 export function activeAi(settings: Settings): AiConfig {
   const rec = settings.aiEndpoints[settings.aiEndpointId];
-  return { baseUrl: rec?.baseUrl ?? '', apiKey: rec?.key ?? '', model: rec?.model ?? '' };
+  return {
+    baseUrl: rec?.baseUrl ?? '',
+    apiKey: rec?.key ?? '',
+    model: rec?.model ?? '',
+    ...(rec?.thinking ? { thinking: rec.thinking } : {}),
+    ...(rec?.thinkingParams ? { thinkingParams: rec.thinkingParams } : {}),
+  };
 }

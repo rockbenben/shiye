@@ -89,11 +89,16 @@ const noop = () => {};
 const goto = (label: string) => fireEvent.click(screen.getByRole('tab', { name: label }));
 
 /**
- * 展开「更多厂商」那一层。三十多枚厂商 chip 默认只露常用那一排（怎么挑的写在
- * `lib/aiPresets.ts` 的 `commonAiPresets`），本机那几家和两家订阅套餐端点都在
- * 收起的那一层里——下面几条要点它们的用例都得先开这一层。
+ * 在可搜索的「选择厂商」下拉里搜索并选中一个预置/已配置项。
+ * 全部 30+ 厂商现在收在悬浮分组选择器里，不再往表单正文里内联铺墙。
  */
-const openMore = () => fireEvent.click(screen.getByRole('button', { name: /更多厂商/ }));
+const selectVendor = (label: string) => {
+  const combo = screen.getByRole('combobox', { name: '选择厂商' });
+  fireEvent.mouseDown(combo);
+  fireEvent.change(combo, { target: { value: label } });
+  const options = screen.getAllByText(label, { selector: '.ant-select-item-option-content' });
+  fireEvent.click(options[options.length - 1]!);
+};
 
 /**
  * 「模型」那格是 AutoComplete，它的 `placeholder` 渲染成旁边一个占位 span、**不落
@@ -598,8 +603,7 @@ describe('设置 → AI 拆解：怎么叫 AI', () => {
   it('切到没配过的一家：地址和模型名都跟着这一家，旧那条留在表里', async () => {
     const onSave = vi.fn(async (_v: Settings) => {});
     open({ ...settings, aiMode: 'api', ...at({ aiBaseUrl: 'https://x.test/v1', aiModel: '我自己填的' }) }, onSave);
-    openMore();
-    fireEvent.click(screen.getByText('Ollama（本机）'));
+    selectVendor('Ollama（本机）');
 
     expect(urlInput().value).toBe('http://127.0.0.1:11434/v1/chat/completions');
     expect(modelInput().value, '模型名是端点的属性，不跟着别家过来').toBe('');
@@ -736,43 +740,40 @@ describe('设置 → AI 拆解：怎么叫 AI', () => {
    */
   it('两个订阅套餐预置默认藏着；打开高级开关后出现，偏好写入 localStorage', () => {
     open({ ...settings, aiMode: 'api' });
-    // 先把那一层打开再断言「藏着」——不收起来的话它们本来就在收起的那一层里，
-    // 这条断言就成了真空通过。
-    openMore();
-    expect(screen.queryByText('字节方舟 Coding Plan')).toBeNull();
-    expect(screen.queryByText('阿里百炼 Token Plan')).toBeNull();
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: '选择厂商' }));
+    expect(screen.queryByText('字节方舟 Coding Plan', { selector: '.ant-select-item-option-content' })).toBeNull();
+    expect(screen.queryByText('阿里百炼 Token Plan', { selector: '.ant-select-item-option-content' })).toBeNull();
     // 其余预置照常显示，不是整块被藏了。
-    expect(screen.getByText('DeepSeek')).toBeTruthy();
+    expect(screen.getByRole('checkbox', { name: 'DeepSeek' })).toBeTruthy();
     // 关着时风险说明不占位。
     expect(screen.queryByText(/官方文档指明/)).toBeNull();
 
     fireEvent.click(screen.getByRole('switch', { name: '显示订阅套餐节点（Coding Plan / Token Plan）' }));
     expect(localStorage.getItem('showCodingPlans')).toBe('1');
-    expect(screen.getByText('字节方舟 Coding Plan')).toBeTruthy();
-    expect(screen.getByText('阿里百炼 Token Plan')).toBeTruthy();
     expect(screen.getByText(/官方文档指明/)).toBeTruthy();
+    selectVendor('字节方舟 Coding Plan');
+    expect(urlInput().value).toBe('https://ark.cn-beijing.volces.com/api/coding/v3/chat/completions');
   });
 
   it('上次打开过开关，重新挂载后两个预置直接可见——偏好被记住', () => {
     localStorage.setItem('showCodingPlans', '1');
     open({ ...settings, aiMode: 'api' });
-    openMore();
-    expect(screen.getByText('字节方舟 Coding Plan')).toBeTruthy();
-    expect(screen.getByText('阿里百炼 Token Plan')).toBeTruthy();
+    selectVendor('阿里百炼 Token Plan');
+    expect(urlInput().value)
+      .toBe('https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/chat/completions');
   });
 
   it('打开开关后点订阅套餐预置，套餐端点地址和模型一起填好', () => {
     open({ ...settings, aiMode: 'api' });
-    openMore();
     fireEvent.click(screen.getByRole('switch', { name: '显示订阅套餐节点（Coding Plan / Token Plan）' }));
 
-    fireEvent.click(screen.getByText('字节方舟 Coding Plan'));
+    selectVendor('字节方舟 Coding Plan');
     expect((urlInput()).value)
       .toBe('https://ark.cn-beijing.volces.com/api/coding/v3/chat/completions');
     expect(modelInput().value)
       .toBe('doubao-seed-evolving');
 
-    fireEvent.click(screen.getByText('阿里百炼 Token Plan'));
+    selectVendor('阿里百炼 Token Plan');
     expect((urlInput()).value)
       .toBe('https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/chat/completions');
     expect(modelInput().value)
@@ -1078,52 +1079,56 @@ describe('设置 → AI 拆解：厂商那一排与小分组', () => {
     goto('AI 拆解');
   };
   const api = (over: Parameters<typeof at>[0] = {}) => open({ ...settings, aiMode: 'api', ...at(over) });
-  const chip = (label: string) => screen.getByText(label).closest('.ant-tag') as HTMLElement;
+  const chip = (label: string) => screen.getByRole('checkbox', { name: label });
   const keyBox = () => screen.getByPlaceholderText('留空 = 不带密钥');
 
   beforeEach(() => localStorage.clear());
 
-  it('默认只露一排常用的，其余收在「更多厂商」那颗后面，报的数对得上', () => {
+  it('默认只露一排常用的，全部厂商在可搜索分组下拉里', () => {
     api();
-    const shown = document.querySelectorAll('.ant-tag-checkable');
-    expect(shown.length, '默认那一排不该超过十枚').toBeLessThanOrEqual(10);
-    const more = screen.getByRole('button', { name: /更多厂商（(\d+)）/ });
-    // 那颗上写的数**在点之前取**：点完它的文字就变成「收起厂商」，再读同一个节点
-    // 只剩一个没有数字的 label。
-    const rest = Number(more.textContent!.match(/(\d+)/)![1]);
-    // 展开之后：收起的那批全出来，那颗按钮自己变成「收起厂商」。
-    fireEvent.click(more);
-    expect(document.querySelectorAll('.ant-tag-checkable').length).toBe(shown.length + rest);
-    fireEvent.click(screen.getByRole('button', { name: '收起厂商' }));
-    expect(document.querySelectorAll('.ant-tag-checkable').length).toBe(shown.length);
+    const shown = document.querySelectorAll('.ink-ai-chips .ant-tag-checkable');
+    expect(shown.length, '快捷芯片最多露 6 枚').toBeLessThanOrEqual(6);
+    expect(screen.queryByRole('button', { name: /更多厂商/ })).toBeNull();
+    expect(screen.getByRole('combobox', { name: '选择厂商' })).toBeTruthy();
+
+    selectVendor('Mistral');
+    expect(urlInput().value).toBe('https://api.mistral.ai/v1/chat/completions');
   });
 
-  it('没存过地址时，本机那几家在收起的那一层里', () => {
+  it('没存过地址时，本机那几家在分组下拉里而非快捷芯片排里', () => {
     api();
     expect(screen.queryByText('Ollama（本机）')).toBeNull();
+    selectVendor('Ollama（本机）');
+    expect(urlInput().value).toBe('http://127.0.0.1:11434/v1/chat/completions');
   });
 
-  /**
-   * Ollama 在目录里排得很后，默认那一轮里没有它；**存过一次地址就该被提到前排**。
-   * 这条钉的是 `commonAiPresets` 里「用过的排前面」那一档——本机那几家恰恰是最会被
-   * 反复用的，收在「更多」里只该是第一次用之前的事。
-   *
-   * 分两条用例而不是在一条里连开两次弹层：上一条的弹层不会自己消失，第二条里
-   * 那些 `getByText` 会一下撞到两份。
-   */
-  it('这台机器上存过的地址，那一排里排得进来——不用先展开', () => {
+  it('这台机器上存过的地址，那一排里排得进来——不用先翻下拉', () => {
     localStorage.setItem('aiBaseUrlHistory', JSON.stringify(['http://127.0.0.1:11434/v1/chat/completions']));
     api();
     expect(screen.getByText('Ollama（本机）'), '用过一次就该回到前排').toBeTruthy();
   });
 
   it('当前地址落在收起那一层时，那一枚仍留在前排并且是选中的', () => {
-    // 「已选的配置不能被藏没」——跟订阅套餐那两条 hidden 同一条规矩。Kimi 在目录里
-    // 排第七八位之后，不展开也应该看得见它，而且带着选中态。
     api({ aiBaseUrl: 'https://api.moonshot.cn/v1/chat/completions' });
-    expect(screen.queryByRole('button', { name: /收起厂商/ })).toBeNull();
     const k = chip('Kimi (Moonshot)');
-    expect(k.getAttribute('aria-checked'), '已选的那一枚不能被收进「更多」里').toBe('true');
+    expect(k.getAttribute('aria-checked'), '已选的那一枚不能被藏没').toBe('true');
+  });
+
+  it('思考强度默认自动开启并随保存送出', async () => {
+    const onSave = vi.fn(async (_v: Settings) => {});
+    render(
+      <AntApp><SettingsModal {...NAV} open value={{ ...settings, aiMode: 'api' }} onClose={noop} onSave={onSave} /></AntApp>,
+    );
+    goto('AI 拆解');
+    fireEvent.click(screen.getByText('DeepSeek'));
+    expect(screen.getByRole('radio', { name: '开启' })).toBeTruthy();
+    fireEvent.click(screen.getAllByRole('button').find((b) => b.textContent?.replace(/\s/g, '') === '保存')!);
+    await waitFor(() => expect(onSave).toHaveBeenCalled());
+    expect(onSave.mock.calls[0]![0].aiEndpoints.deepseek?.thinking).toBe('medium');
+    expect(onSave.mock.calls[0]![0].aiEndpoints.deepseek?.thinkingParams).toEqual({
+      thinking: { type: 'enabled' },
+      reasoning_effort: 'high',
+    });
   });
 
   it('点一家厂商：地址和模型一起填好，焦点交给密钥框，不留在地址框里', () => {
@@ -1250,5 +1255,56 @@ describe('SettingsModal：说明文字得跟控件和事实对得上', () => {
     goto('数据与服务');
     expect(screen.getByText(/把 data\/ 下的 8 张表/)).toBeTruthy();
     expect(screen.getByText(/导入是把这 9 张表整表换回去/)).toBeTruthy();
+  });
+});
+
+describe('SettingsModal：数据与服务页的开机启动开关', () => {
+  afterEach(() => {
+    delete window.shiyeDesktop;
+  });
+
+  it('纯网页端（无 desktop bridge）：开机启动开关禁用并给出提示', () => {
+    delete window.shiyeDesktop;
+    render(
+      <AntApp>
+        <SettingsModal {...NAV} open value={settings} onClose={noop} onSave={async () => {}} />
+      </AntApp>,
+    );
+    goto('数据与服务');
+    const sw = screen.getByRole('switch', { name: '开机启动' });
+    expect(sw.hasAttribute('disabled')).toBe(true);
+    expect(screen.getByText(/仅桌面端支持开机启动/)).toBeTruthy();
+  });
+
+  it('桌面端可用时可读取、切换开机启动，并响应托盘菜单的同步推送', async () => {
+    let listener: ((s: { supported: boolean; enabled: boolean; reason?: string }) => void) | undefined;
+    const getLoginItem = vi.fn(async () => ({ supported: true, enabled: false }));
+    const setLoginItem = vi.fn(async (enabled: boolean) => ({ supported: true, enabled }));
+    window.shiyeDesktop = {
+      getLoginItem,
+      setLoginItem,
+      onLoginItemChange: (cb) => {
+        listener = cb;
+        return () => { listener = undefined; };
+      },
+    };
+
+    render(
+      <AntApp>
+        <SettingsModal {...NAV} open value={settings} onClose={noop} onSave={async () => {}} />
+      </AntApp>,
+    );
+    goto('数据与服务');
+
+    const sw = screen.getByRole('switch', { name: '开机启动' });
+    await waitFor(() => expect(sw.hasAttribute('disabled')).toBe(false));
+    expect(sw.getAttribute('aria-checked')).toBe('false');
+
+    fireEvent.click(sw);
+    await waitFor(() => expect(setLoginItem).toHaveBeenCalledWith(true));
+    expect(sw.getAttribute('aria-checked')).toBe('true');
+
+    listener?.({ supported: true, enabled: false });
+    await waitFor(() => expect(sw.getAttribute('aria-checked')).toBe('false'));
   });
 });

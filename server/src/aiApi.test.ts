@@ -97,6 +97,51 @@ describe('extractJson：模型不会老老实实只回 JSON', () => {
   it('压根没有 JSON 时报得明白', () => {
     expect(() => extractJson('我已经写好 outbox-20260830.json 了')).toThrow(/没有 JSON/);
   });
+
+  it('剥离思考模型在正文前输出的 <think>...</think> 块（即便里面有方括号）', () => {
+    expect(extractJson('<think>先检查 [a, b] 列表</think>\n[{"a":1}]')).toEqual([{ a: 1 }]);
+  });
+});
+
+describe('chat：思考强度请求体合并', () => {
+  it('携带 thinkingParams 时合并进请求体，且不覆盖 model / messages / stream', async () => {
+    let sent: Record<string, unknown> = {};
+    const fetchFn = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      sent = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      return new Response(JSON.stringify({ choices: [{ message: { content: '好' } }] }), { status: 200 });
+    }) as unknown as typeof fetch;
+
+    await chat(
+      {
+        ...cfg,
+        thinking: 'high',
+        thinkingParams: { thinking: { type: 'enabled' }, reasoning_effort: 'high', model: 'bad' },
+      },
+      [{ role: 'user', content: 'hi' }],
+      fetchFn,
+      new AbortController().signal,
+    );
+    expect(sent.model).toBe('m');
+    expect(sent.stream).toBe(false);
+    expect(sent.thinking).toEqual({ type: 'enabled' });
+    expect(sent.reasoning_effort).toBe('high');
+  });
+
+  it('只有 thinking 没有 thinkingParams 时按标准 reasoning_effort 发出，off 映射为 none', async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    const fetchFn = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+      return new Response(JSON.stringify({ choices: [{ message: { content: '好' } }] }), { status: 200 });
+    }) as unknown as typeof fetch;
+
+    await chat({ ...cfg, thinking: 'medium' }, [{ role: 'user', content: 'hi' }], fetchFn, new AbortController().signal);
+    await chat({ ...cfg, thinking: 'off' }, [{ role: 'user', content: 'hi' }], fetchFn, new AbortController().signal);
+    await chat(cfg, [{ role: 'user', content: 'hi' }], fetchFn, new AbortController().signal);
+
+    expect(bodies[0]?.reasoning_effort).toBe('medium');
+    expect(bodies[1]?.reasoning_effort).toBe('none');
+    expect('reasoning_effort' in bodies[2]!).toBe(false);
+  });
 });
 
 describe('maskKey / aiKeyFrom：密钥不原样回给浏览器', () => {

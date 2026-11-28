@@ -102,6 +102,7 @@ const state = vi.hoisted(() => {
       focus: ReturnType<typeof import('vitest')['vi']['fn']>;
       webContents: {
         executeJavaScript: ReturnType<typeof import('vitest')['vi']['fn']>;
+        send: ReturnType<typeof import('vitest')['vi']['fn']>;
         setWindowOpenHandler: ReturnType<typeof import('vitest')['vi']['fn']>;
         on: ReturnType<typeof import('vitest')['vi']['fn']>;
       };
@@ -146,6 +147,7 @@ const state = vi.hoisted(() => {
     /** 两次调用各自收到的参数（读的时候那份 args 必须和写的一致，见 loginItem.ts）。 */
     loginItemReads: [] as Array<Record<string, unknown> | undefined>,
     loginItemWrites: [] as Array<Record<string, unknown>>,
+    ipcHandlers: {} as Record<string, (event: { sender: unknown }, ...args: unknown[]) => unknown>,
     au,
     auWrites,
     auOn,
@@ -221,6 +223,7 @@ vi.mock('electron', () => {
         setPermissionCheckHandler: vi.fn((cb: NonNullable<typeof state.permissionCheck>) => { state.permissionCheck = cb; }),
       },
       executeJavaScript: vi.fn(() => Promise.resolve()),
+      send: vi.fn(),
       setWindowOpenHandler: vi.fn((cb: (d: { url: string }) => unknown) => { state.windowOpenHandler = cb; }),
       on: vi.fn((event: string, cb: (...a: unknown[]) => unknown) => { state.wcHandlers[event] = cb; }),
     };
@@ -266,6 +269,14 @@ vi.mock('electron', () => {
     Notification: FakeNotification,
     Tray: FakeTray,
     dialog: { showErrorBox: vi.fn() },
+    ipcMain: {
+      handle: vi.fn((channel: string, cb: (event: { sender: unknown }, ...args: unknown[]) => unknown) => {
+        state.ipcHandlers[channel] = cb;
+      }),
+      removeHandler: vi.fn((channel: string) => {
+        delete state.ipcHandlers[channel];
+      }),
+    },
     shell: { openExternal: vi.fn(async (u: string) => { state.opened.push(u); }) },
   };
 });
@@ -338,6 +349,7 @@ describe('main.ts 真行为：应用已经在跑时收到的 second-instance', (
     }
     expect(state.permissionCheck!()).toBe(false);
     expect(state.lastWindowOptions?.webPreferences).toEqual({
+      preload: expect.stringMatching(/preload\.cjs$/),
       nodeIntegration: false, contextIsolation: true, sandbox: true,
     });
   });
@@ -720,6 +732,31 @@ describe('main.ts 真行为：打包的 Windows 上接线', () => {
     (menuItem('开机自启')!.click as (item: { checked: boolean }) => void)({ checked: true });
     expect(state.loginItemWrites).toEqual([{ openAtLogin: true, args: ['--hidden'] }]);
     expect(state.loginItem.openAtLogin).toBe(true);
+    expect(state.lastWindow!.webContents.send).toHaveBeenCalledWith('desktop:login-item-changed', {
+      supported: true,
+      enabled: true,
+    });
+  });
+
+  it('IPC desktop:login-item:get / set 可读写系统登录项，并拒绝外部 sender 与非法参数', () => {
+    const sender = state.lastWindow!.webContents;
+    expect(state.ipcHandlers['desktop:login-item:get']!({ sender })).toEqual({
+      supported: true,
+      enabled: true,
+    });
+    expect(state.ipcHandlers['desktop:login-item:set']!({ sender }, false)).toEqual({
+      supported: true,
+      enabled: false,
+    });
+    expect(state.loginItemWrites.at(-1)).toEqual({ openAtLogin: false, args: [] });
+    expect(menuItem('开机自启')!.checked).toBe(false);
+    expect(state.lastWindow!.webContents.send).toHaveBeenLastCalledWith('desktop:login-item-changed', {
+      supported: true,
+      enabled: false,
+    });
+
+    expect(() => state.ipcHandlers['desktop:login-item:get']!({ sender: {} })).toThrow(/未授权/);
+    expect(() => state.ipcHandlers['desktop:login-item:set']!({ sender }, 'yes')).toThrow(/无效/);
   });
 
   it('fire update-downloaded → 菜单 rebuild 出「重启以完成更新 v0.2.0」；点它才 quitAndInstall', () => {
@@ -779,6 +816,17 @@ describe('main.ts 真行为：未打包形态（dev / 别的平台同理）', ()
   it('登录项一次都没被读过（不是「读了但没显示」）', () => {
     expect(state.loginItemReads).toEqual([]);
     expect(state.loginItemWrites).toEqual([]);
+  });
+
+  it('未打包形态 IPC 查询返回不支持且不触碰系统登录项，写入直接拒绝', () => {
+    const sender = state.lastWindow!.webContents;
+    expect(state.ipcHandlers['desktop:login-item:get']!({ sender })).toEqual({
+      supported: false,
+      enabled: false,
+      reason: '仅打包后的桌面版支持开机启动',
+    });
+    expect(state.loginItemReads).toEqual([]);
+    expect(() => state.ipcHandlers['desktop:login-item:set']!({ sender }, true)).toThrow(/仅打包后的桌面版/);
   });
 });
 

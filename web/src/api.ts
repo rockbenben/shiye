@@ -1,5 +1,5 @@
 import { asArray, normalizeTaskArrays } from './lib/taskView.js';
-import type { Briefing, IdeaReview, AiReadiness, ConflictFile, Countdown, Folder, InboxItem, Insight, List, Proposal, Settings, SmartFilter, Task, TrashItem } from './types.js';
+import type { AiThinkingLevel, Briefing, IdeaReview, AiReadiness, ConflictFile, Countdown, Folder, InboxItem, Insight, List, Proposal, Settings, SmartFilter, Task, TrashItem } from './types.js';
 // 推送体/回执体从服务端那份 import type，web 侧不抄第二份——`server/src/push.ts`
 // 是零 import 的平台无关文件，正是为两边共用同一份类型放在那里的（那个文件顶部
 // 有理由）。**从这里出发是两层**（`web/src/api.ts` → 仓库根），`lib/dataSource.ts`
@@ -332,7 +332,14 @@ export const api = {
    *
    * **连不通也是 200**：那是这条接口要报告的结果，不是它自己失败了。
    */
-  testAi: (cfg: { endpointId?: string; baseUrl: string; model: string; apiKey: string }) => route(
+  testAi: (cfg: {
+    endpointId?: string;
+    baseUrl: string;
+    model: string;
+    apiKey: string;
+    thinking?: AiThinkingLevel;
+    thinkingParams?: Record<string, unknown>;
+  }) => route(
     () => req<{ ok: true } | { ok: false; error: string }>('/api/ai/test', { method: 'POST', body: body(cfg) }),
     offlineUnsupported('测试 AI 接口'),
   ),

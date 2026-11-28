@@ -1331,7 +1331,13 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
     Object.fromEntries(
       Object.entries(m)
         .sort((a, b) => (a[0] < b[0] ? -1 : 1))
-        .map(([id, r]) => [id, { baseUrl: r.baseUrl, model: r.model, key: r.key }]),
+        .map(([id, r]) => [id, {
+          baseUrl: r.baseUrl,
+          model: r.model,
+          key: r.key,
+          thinking: r.thinking ?? null,
+          thinkingParams: r.thinkingParams ?? null,
+        }]),
     );
 
   /**
@@ -1682,7 +1688,14 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
    * 自己不带超时，只认传进去的 signal。
    */
   app.post('/api/ai/test', async (c) => {
-    const body = (await jsonBody(c)) as { endpointId?: unknown; baseUrl?: unknown; model?: unknown; apiKey?: unknown } | null;
+    const body = (await jsonBody(c)) as {
+      endpointId?: unknown;
+      baseUrl?: unknown;
+      model?: unknown;
+      apiKey?: unknown;
+      thinking?: unknown;
+      thinkingParams?: unknown;
+    } | null;
     const stored = readSettings();
     const emptyRec: AiEndpoint = { baseUrl: '', key: '', model: '' };
     // 测的是**他此刻框里那一条**，不是存着的那一条：三样都从请求体收，`endpointId`
@@ -1695,11 +1708,15 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
       baseUrl: body?.baseUrl ?? rec.baseUrl,
       model: body?.model ?? rec.model,
       key: body?.apiKey,
+      thinking: body?.thinking,
+      thinkingParams: body?.thinkingParams,
     }, rec);
     const error = await testAi({
       baseUrl: draft?.baseUrl ?? '',
       model: draft?.model ?? '',
       apiKey: draft?.key ?? '',
+      ...(draft?.thinking ? { thinking: draft.thinking } : {}),
+      ...(draft?.thinkingParams ? { thinkingParams: draft.thinkingParams } : {}),
     }, fetchFn, AbortSignal.timeout(20_000));
     // 一律 200：这条路由自己没出错，「连不上」是它要报告的结果，不是它的失败。
     // 回 4xx 的话前端得把「请求失败」和「测出来不通」分开处理两遍。

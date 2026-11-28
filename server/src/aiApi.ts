@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import type { AgentKind } from './expand.js';
 import { inboxVersion } from './inboxVersion.js';
 import { localDay } from './dateOnly.js';
-import type { InboxItem, Task } from './model.js';
+import type { AiThinkingLevel, InboxItem, Task } from './model.js';
 import {
   agentCwd, nowIso, readInbox, readInsights, readLastOutboxError, readLists, readProposals, readTasks, writeOutboxFile,
 } from './store.js';
@@ -94,11 +94,24 @@ export function scopeLine(scope: AgentScope): string {
  * 慢慢给出不同的拆解结果，而界面上没有任何地方会提示这种分叉。
  */
 
-/** 一次调用要的三样。`apiKey` 空串 = 不带 Authorization 头（本机 Ollama 那类不要钥匙）。 */
+/** 一次调用要的配置。`apiKey` 空串 = 不带 Authorization 头（本机 Ollama 那类不要钥匙）。 */
 export interface AiConfig {
   baseUrl: string;
   apiKey: string;
   model: string;
+  thinking?: AiThinkingLevel;
+  thinkingParams?: Record<string, unknown>;
+}
+
+/** 构造合并到对话请求体里的思考强度参数（核心字段仍在调用处兜底覆盖）。 */
+export function thinkingPayload(cfg: AiConfig): Record<string, unknown> {
+  if (cfg.thinkingParams && Object.keys(cfg.thinkingParams).length > 0) {
+    return cfg.thinkingParams;
+  }
+  if (cfg.thinking) {
+    return { reasoning_effort: cfg.thinking === 'off' ? 'none' : cfg.thinking };
+  }
+  return {};
 }
 
 /** 测试用换掉真的 `fetch`。 */
@@ -135,8 +148,9 @@ export function chatUrl(baseUrl: string): string {
  * （模型即使没被要求也爱包 `{"entries": …}` / `{"tasks": …}`）。
  */
 export function extractJson(text: string): unknown[] {
-  const fenced = /```(?:json)?\s*([\s\S]*?)```/.exec(text);
-  const body = (fenced ? fenced[1] : text).trim();
+  const stripped = text.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/.exec(stripped);
+  const body = (fenced ? fenced[1] : stripped).trim();
 
   let parsed: unknown;
   try {
@@ -356,7 +370,7 @@ export async function chat(cfg: AiConfig, messages: ChatMessage[], fetchFn: Fetc
         'content-type': 'application/json',
         ...(cfg.apiKey ? { authorization: `Bearer ${cfg.apiKey}` } : {}),
       },
-      body: JSON.stringify({ model: cfg.model, messages, stream: false }),
+      body: JSON.stringify({ ...thinkingPayload(cfg), model: cfg.model, messages, stream: false }),
       signal,
     });
   } catch (e) {

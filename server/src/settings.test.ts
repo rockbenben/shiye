@@ -73,6 +73,37 @@ describe('mergeEndpoint：一条记录该落成什么', () => {
     expect(mergeEndpoint({ baseUrl: 'https://n.test/v1', key: 'sk-n' }, undefined)?.key).toBe('sk-n');
     expect(mergeEndpoint({ baseUrl: 'https://n.test/v1', key: '••••ijkl' }, undefined)?.key).toBe('');
   });
+
+  it('合法思考强度与白名单思考参数保留，非法键和无思考强度时的孤立参数丢弃', () => {
+    const merged = mergeEndpoint({
+      baseUrl: recA.baseUrl,
+      model: recA.model,
+      thinking: 'high',
+      thinkingParams: {
+        reasoning_effort: 'high',
+        thinking: { type: 'enabled' },
+        enable_thinking: true,
+        reasoning: { effort: 'high' },
+        model: 'evil-override',
+        messages: [],
+      },
+    }, recA);
+    expect(merged?.thinking).toBe('high');
+    expect(merged?.thinkingParams).toEqual({
+      reasoning_effort: 'high',
+      thinking: { type: 'enabled' },
+      enable_thinking: true,
+      reasoning: { effort: 'high' },
+    });
+
+    const cleared = mergeEndpoint({
+      baseUrl: recA.baseUrl,
+      model: recA.model,
+      thinkingParams: { reasoning_effort: 'high' },
+    }, recA);
+    expect(cleared?.thinking).toBeUndefined();
+    expect(cleared?.thinkingParams).toBeUndefined();
+  });
 });
 
 describe('sanitizeSettings 里的接口表', () => {

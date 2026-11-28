@@ -214,6 +214,27 @@ describe('AiSettingsSection 独立组件测试', () => {
     });
   });
 
+  it('点选支持思考的厂商后自动打开思考强度，调节思考强度会同步更新草稿并随测试连接发出', () => {
+    const { setDraft } = renderSection(apiCfg('', {}));
+    fireEvent.click(screen.getByText('OpenAI'));
+
+    const afterPick = setDraft.mock.calls.at(-1)![0] as Settings;
+    expect(afterPick.aiEndpoints.openai?.thinking).toBe('medium');
+    expect(afterPick.aiEndpoints.openai?.thinkingParams).toEqual({ reasoning_effort: 'medium' });
+
+    fireEvent.click(screen.getByRole('radio', { name: '高' }));
+    const afterChange = setDraft.mock.calls.at(-1)![0] as Settings;
+    expect(afterChange.aiEndpoints.openai?.thinking).toBe('high');
+    expect(afterChange.aiEndpoints.openai?.thinkingParams).toEqual({ reasoning_effort: 'high' });
+
+    fireEvent.click(screen.getByText('测试连接'));
+    expect(testAi).toHaveBeenCalledWith(expect.objectContaining({
+      endpointId: 'openai',
+      thinking: 'high',
+      thinkingParams: { reasoning_effort: 'high' },
+    }));
+  });
+
   it('测试连接成功时包含耗时信息并显示成功 Alert', async () => {
     renderSection(baseSettings);
     fireEvent.click(screen.getByText('测试连接'));
@@ -270,24 +291,17 @@ describe('AiSettingsSection 独立组件测试', () => {
    * （改高度时顺手动一下即可），也**不去断言折线**——那条断言会把一个还没做的决定
    * 变成一条会骗人的红线。
    */
-  it('展开更多厂商时那批芯片限高自己滚（给展开封上界，不让它按内容长）', () => {
+  it('全部厂商通过可搜索分组下拉挑选，不再在表单里内联铺开滚动框（0px 纵向撑开）', () => {
     renderSection(apiCfg('', {}));
-    // 抓住再点：点开之后这颗按钮的文案变成「收起厂商」，点完再找就找不到了
-    const toggle = screen.getByText(/^更多厂商/);
-    const item = toggle.closest('.ant-form-item');
-    expect(item, '更多厂商那颗按钮不在「接口地址」这一项里？').not.toBeNull();
+    const chips = document.querySelectorAll('.ink-ai-chips .ant-tag-checkable');
+    expect(chips.length).toBeLessThanOrEqual(6);
+    expect(screen.queryByRole('button', { name: /更多厂商/ })).toBeNull();
+    expect(screen.getByRole('combobox', { name: '选择厂商' })).toBeDefined();
 
-    fireEvent.click(toggle);
-
-    // 那一项里有好几个 .ant-space：常用芯片那排、展开后那 N 颗、后面几处。
-    // 带 maxHeight 的那一个就是被限住的那批。
-    const capped = Array.from(item!.querySelectorAll<HTMLElement>('.ant-space'))
+    // 不存在被 maxHeight 限高的内联标签容器
+    const vendorItem = screen.getByRole('combobox', { name: '选择厂商' }).closest('.ant-form-item')!;
+    const capped = Array.from(vendorItem.querySelectorAll<HTMLElement>('.ant-space'))
       .find((el) => el.style.maxHeight);
-
-    expect(capped, '展开后的厂商芯片没有限高——它会按内容长，窗口越窄能绕到十几行，把整页顶到任意远').toBeTruthy();
-    expect(capped!.style.overflowY, '限高而不滚 = 底下的芯片直接看不着').toBe('auto');
-    // 4 行 × (20px 芯片 + 4px 行缝) 略留余量；写成不限死是为了调高度时不必改这条
-    expect(Number.parseInt(capped!.style.maxHeight, 10)).toBeLessThanOrEqual(120);
-    expect(Number.parseInt(capped!.style.maxHeight, 10)).toBeGreaterThanOrEqual(80);
+    expect(capped).toBeUndefined();
   });
 });

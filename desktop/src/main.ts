@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, Notification, Tray, dialog, shell } from 'electron';
+import { app, BrowserWindow, Menu, Notification, Tray, dialog, ipcMain, shell } from 'electron';
 import type { MenuItemConstructorOptions, NotificationConstructorOptions } from 'electron';
 import electronUpdater from 'electron-updater';
 import { mkdirSync } from 'node:fs';
@@ -316,7 +316,12 @@ function createWindow(healthy: boolean, openHidden: boolean): void {
     name: 'main-window',
     windowStatePersistence: { bounds: true, displayMode: false },
     width: 1200, height: 800, icon: ICON_PATH, show: !openHidden,
-    webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true },
+    webPreferences: {
+      preload: join(here, 'preload.cjs'),
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true,
+    },
   });
 
   // 页面不需要设备、定位、屏幕捕获等权限；原生提醒由主进程发送。
@@ -420,30 +425,70 @@ function refreshTrayMenu(): void {
   tray.setContextMenu(Menu.buildFromTemplate(template));
 }
 
-/** 每次重建托盘菜单时直接读取系统登录项。 */
-function loginItemAt(): MenuItemConstructorOptions | null {
-  if (!app.isPackaged) return null;
+interface LoginItemStatus {
+  supported: boolean;
+  enabled: boolean;
+  reason?: string;
+}
+
+/** 读取当前开机启动状态；未打包形态不触碰系统登录项。 */
+function readLoginItemStatus(): LoginItemStatus {
+  if (!app.isPackaged) {
+    return { supported: false, enabled: false, reason: '仅打包后的桌面版支持开机启动' };
+  }
   const linux = process.platform === 'linux' ? linuxLoginItem() : null;
-  if (!linux && !supportsNativeLoginItem(process.platform, app.isPackaged)) return null;
-  let enabled: boolean;
+  if (process.platform === 'linux' && !linux) {
+    return { supported: false, enabled: false, reason: '当前 Linux 运行方式不支持自动写入开机启动' };
+  }
+  if (!linux && !supportsNativeLoginItem(process.platform, app.isPackaged)) {
+    return { supported: false, enabled: false, reason: '当前平台不支持开机启动' };
+  }
   try {
-    enabled = linux ? linux.read() : app.getLoginItemSettings(loginItemReadOptions(process.platform)).openAtLogin;
+    const enabled = linux
+      ? linux.read()
+      : app.getLoginItemSettings(loginItemReadOptions(process.platform)).openAtLogin;
+    return { supported: true, enabled };
   } catch (error) {
     console.error('读取开机自启失败：', error);
-    return null;
+    return { supported: false, enabled: false, reason: (error as Error).message };
   }
+}
+
+/** 写入系统开机启动，并同步托盘菜单与设置页状态。 */
+function writeLoginItemStatus(enabled: boolean): LoginItemStatus {
+  if (!app.isPackaged) {
+    throw new Error('仅打包后的桌面版支持开机启动');
+  }
+  const linux = process.platform === 'linux' ? linuxLoginItem() : null;
+  if (process.platform === 'linux' && !linux) {
+    throw new Error('当前 Linux 运行方式不支持自动写入开机启动');
+  }
+  if (!linux && !supportsNativeLoginItem(process.platform, app.isPackaged)) {
+    throw new Error('当前平台不支持开机启动');
+  }
+  if (linux) linux.write(enabled);
+  else app.setLoginItemSettings(loginItemWrite(enabled, process.platform));
+  refreshTrayMenu();
+  const next = readLoginItemStatus();
+  mainWindow?.webContents.send('desktop:login-item-changed', next);
+  return next;
+}
+
+/** 每次重建托盘菜单时直接读取系统登录项。 */
+function loginItemAt(): MenuItemConstructorOptions | null {
+  const status = readLoginItemStatus();
+  if (!status.supported) return null;
   return {
     label: '开机自启',
     type: 'checkbox',
-    checked: enabled,
+    checked: status.enabled,
     click: (item) => {
       try {
-        if (linux) linux.write(item.checked);
-        else app.setLoginItemSettings(loginItemWrite(item.checked, process.platform));
+        writeLoginItemStatus(item.checked);
       } catch (error) {
         dialog.showErrorBox('无法更改开机自启', (error as Error).message);
+        refreshTrayMenu();
       }
-      refreshTrayMenu();
     },
   };
 }
@@ -636,6 +681,18 @@ if (!app.requestSingleInstanceLock()) {
   if (process.platform === 'win32' && !app.setAsDefaultProtocolClient(PROTOCOL)) {
     console.error(`注册协议 ${PROTOCOL}:// 失败——通知上「完成」「推迟 10 分钟」两个按钮点了不会有反应`);
   }
+
+  ipcMain.removeHandler?.('desktop:login-item:get');
+  ipcMain.handle('desktop:login-item:get', (event) => {
+    if (event.sender !== mainWindow?.webContents) throw new Error('未授权的请求来源');
+    return readLoginItemStatus();
+  });
+  ipcMain.removeHandler?.('desktop:login-item:set');
+  ipcMain.handle('desktop:login-item:set', (event, enabled: unknown) => {
+    if (event.sender !== mainWindow?.webContents) throw new Error('未授权的请求来源');
+    if (typeof enabled !== 'boolean') throw new Error('无效的开机启动开关状态');
+    return writeLoginItemStatus(enabled);
+  });
 
   app.on('second-instance', (_event, argv) => {
     // 新实例的命令行参数里如果有一条是我们的协议 URI，说明这次「第二个实例」

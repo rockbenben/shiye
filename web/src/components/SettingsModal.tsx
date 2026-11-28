@@ -1,11 +1,12 @@
 import { claimUnboundChanges, unboundOfflineChanges } from '../lib/localStore.js';
 import { getApiBase, getInstanceId } from '../lib/apiBase.js';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
-import { App as AntApp, Button, Form, Input, Modal, Select, Typography } from 'antd';
+import { App as AntApp, Button, Form, Input, Modal, Select, Switch, Typography } from 'antd';
 import { GithubOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { api } from '../api.js';
 import type { List, Settings, WeekStart } from '../types.js';
+import { getDesktopBridge, type LoginItemStatus } from '../lib/desktopBridge.js';
 import { NAV_MODE_LABEL, type NavMode, type NavModes } from '../lib/navVisibility.js';
 import { NAV_GROUPS, NAV_GROUP_LABEL, RAIL_GROUPS, type NavGroup } from '../lib/views.js';
 import { REMIND_PRESETS } from '../lib/remindPreset.js';
@@ -179,12 +180,44 @@ export function SettingsModal({ open, value, onClose, onSave, navOptions, navMod
   // 「接口地址」的最近用过（localStorage，见 `lib/aiBaseUrlHistory.ts`）。跟
   // `showCodingPlans` 一样不进 draft、不上服务端。
   const [urlHistory, setUrlHistory] = useState(getAiBaseUrlHistory);
+  const [loginItem, setLoginItem] = useState<{
+    loading: boolean;
+    saving: boolean;
+    status: LoginItemStatus | null;
+  }>({ loading: false, saving: false, status: null });
 
   // 每次打开都从当前设置重新起草：弹层关掉时组件不卸载，
   // 不同步的话上次改了没保存的草稿会一直留着。
   useEffect(() => {
     if (open) setDraft(value);
   }, [open, value]);
+
+  // 打开「数据与服务」页时向桌面端主进程读取开机启动状态，并订阅托盘菜单联动。
+  useEffect(() => {
+    if (!open || section !== 'data') return;
+    const bridge = getDesktopBridge();
+    if (!bridge) {
+      setLoginItem({ loading: false, saving: false, status: null });
+      return;
+    }
+    let alive = true;
+    setLoginItem((prev) => ({ ...prev, loading: true }));
+    void bridge.getLoginItem().then(
+      (status) => {
+        if (alive) setLoginItem({ loading: false, saving: false, status });
+      },
+      (err: Error) => {
+        if (alive) setLoginItem({ loading: false, saving: false, status: { supported: false, enabled: false, reason: err.message } });
+      },
+    );
+    const unsubscribe = bridge.onLoginItemChange?.((status) => {
+      if (alive) setLoginItem({ loading: false, saving: false, status });
+    });
+    return () => {
+      alive = false;
+      unsubscribe?.();
+    };
+  }, [open, section]);
 
   // 从失败横幅那条路进来时直接落到 AI 那一页；gear 那条路传 null，保持用户
   // 上次停在的分区（这个弹层不卸载，分区本来就会记住）。
@@ -336,9 +369,47 @@ export function SettingsModal({ open, value, onClose, onSave, navOptions, navMod
     }
 
     if (section === 'data') {
+      const bridge = getDesktopBridge();
+      const loginSupported = !!bridge && !!loginItem.status?.supported;
+      const toggleLoginItem = async (checked: boolean) => {
+        if (!bridge) return;
+        setLoginItem((prev) => ({ ...prev, saving: true }));
+        try {
+          const next = await bridge.setLoginItem(checked);
+          setLoginItem({ loading: false, saving: false, status: next });
+          void message.success(next.enabled ? '已开启开机启动，开机后将自动静默驻留托盘' : '已关闭开机启动');
+        } catch (err) {
+          setLoginItem((prev) => ({ ...prev, saving: false }));
+          void message.error((err as Error).message);
+        }
+      };
+
       return (
         <>
-          <Typography.Title level={3} style={{ marginTop: 0 }}>服务地址</Typography.Title>
+          <Typography.Title level={3} style={{ marginTop: 0 }}>启动</Typography.Title>
+          <BoardConfigProvider>
+            <div className="ink-startup-row">
+              <div className="ink-startup-meta">
+                <div className="ink-startup-title">开机启动</div>
+                <Typography.Paragraph type="secondary" style={{ fontSize: 12, margin: '2px 0 0' }}>
+                  {!bridge
+                    ? '仅桌面端支持开机启动；网页版或容器部署请通过系统服务 / Docker 重启策略自动运行。'
+                    : loginItem.status && !loginItem.status.supported
+                      ? (loginItem.status.reason ?? '当前环境不支持开机启动。')
+                      : '开机后自动启动并静默驻留系统托盘，到点照常弹出系统提醒。'}
+                </Typography.Paragraph>
+              </div>
+              <Switch
+                aria-label="开机启动"
+                checked={loginSupported ? !!loginItem.status?.enabled : false}
+                disabled={!loginSupported || loginItem.loading}
+                loading={loginItem.loading || loginItem.saving}
+                onChange={(checked) => void toggleLoginItem(checked)}
+              />
+            </div>
+          </BoardConfigProvider>
+
+          <Typography.Title level={3} style={{ marginTop: 20 }}>服务地址</Typography.Title>
           {/* 手机连桌面「办事师爷」服务用的地址——见 ServerSetup.tsx 顶部注释。
               这里是**唯一**能填这个地址的地方，而且**这一页不需要读到设置**
               （`needsDraft: false`）：离线时那几页整张表单都不渲染，把它放进

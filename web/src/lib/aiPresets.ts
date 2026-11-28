@@ -25,6 +25,15 @@ import type { AiEndpoint, Settings } from '../types.js';
  * 原生那条是 `:generateContent` 协议，在这里被上面的 protocol 过滤掉，兼容面这条
  * 才能用。地址、模型清单都在上游那份里，本文件没有厂商事实的特例。
  */
+export type AiPresetGroup = 'cloud' | 'aggregator' | 'local' | 'coding';
+
+export const AI_PRESET_GROUP_LABEL: Record<AiPresetGroup, string> = {
+  cloud: '云端厂商',
+  aggregator: '聚合与中转',
+  local: '本机服务（免密钥）',
+  coding: '订阅套餐节点',
+};
+
 export interface AiPreset {
   label: string;
   /** 完整 chat/completions 地址（预置只是起点，地址框照样能自己写） */
@@ -39,6 +48,8 @@ export interface AiPreset {
   providerKey: string;
   /** 点预置时顺带填的模型名；空串 = 不动当前模型名（llm 那组，装了什么只有他自己知道） */
   model: string;
+  group: AiPresetGroup;
+  keyOptional?: boolean;
   /**
    * 默认在预置行里隐藏（订阅套餐：火山方舟 Coding Plan、阿里百炼 Token Plan；
    * 两家官方文档均写明，在非 AI 编程工具 / 允许范围之外使用套餐 Base URL / Key
@@ -58,12 +69,23 @@ const DISPLAY_NAME: Record<string, string> = {
 /** 127.0.0.1 / localhost 的加个「（本机）」，一眼看出不用密钥、也不用注册。 */
 const isLocalHost = (url: string) => /^https?:\/\/(127\.0\.0\.1|localhost)([:/]|$)/.test(url);
 
+const groupFor = (provider: CatalogProvider, endpoint: CatalogEndpoint): AiPresetGroup => {
+  if (provider.hidden) return 'coding';
+  if (isLocalHost(endpoint.url)) return 'local';
+  if (provider.category === 'aggregator' || (provider.key === 'llm' && !isLocalHost(endpoint.url))) {
+    return 'aggregator';
+  }
+  return 'cloud';
+};
+
 const toPreset = (label: string, endpoint: CatalogEndpoint, provider: CatalogProvider, id: string): AiPreset => ({
   label: isLocalHost(endpoint.url) ? `${label}（本机）` : label,
   url: endpoint.url,
   base: endpoint.baseUrl,
   providerKey: id,
   model: provider.models.length === 0 ? '' : (provider.defaultModel ?? ''),
+  group: groupFor(provider, endpoint),
+  ...(provider.keyOptional ? { keyOptional: true as const } : {}),
   ...(provider.hidden ? { hidden: true as const } : {}),
 });
 

@@ -1075,6 +1075,7 @@ body {
      探针「祖先含它就算命中」那条判据（见 `design-preview/probe.js` 里那段）
      说的也是同一件事：这一族要盯的是丸子的尺寸，不是里面那行字。 */
   border-radius: 999px;
+  transition: background-color 0.14s ease;
 }
 
 .ink-dt-date:hover { background: var(--workspace-subtle); }
@@ -1114,6 +1115,7 @@ body {
   text-align: left;
   border-radius: 6px;
   cursor: text;
+  transition: background-color 0.14s ease;
   /* 一整段不带空格的长标题（比如一个 URL）不能撑破这一栏——跟
      .ink-note-text 同一条，要的是 anywhere 不是 break-word。 */
   overflow-wrap: anywhere;
@@ -1146,6 +1148,7 @@ body {
   padding: 6px;
   border-radius: 6px;
   cursor: text;
+  transition: background-color 0.14s ease;
 }
 
 .ink-dt-notes:hover { background: var(--workspace-subtle); }
@@ -1156,8 +1159,8 @@ body {
    卡片里那个清单小标签在 detail 下不画，见 TaskCard.tsx。 */
 .ink-detail-foot {
   margin-top: 12px;
-  padding-top: 8px;
-  border-top: 1px solid var(--rule);
+  padding-top: 10px;
+  border-top: 1px solid var(--workspace-line);
 }
 
 .ink-detail-foot-none { color: var(--dim); }
@@ -1187,7 +1190,8 @@ body {
   align-items: center;
   gap: 10px;
   padding: 14px 16px;
-  border-bottom: 1px solid var(--rule);
+  border-bottom: 1px solid var(--workspace-line);
+  transition: border-color 0.15s ease;
 }
 
 .ink-searchmodal-icon { flex: 0 0 auto; color: var(--dim); display: inline-flex; }
@@ -1242,7 +1246,7 @@ body {
 .ink-searchmodal-list {
   list-style: none;
   margin: 0;
-  padding: 4px 0;
+  padding: 6px 0;
   max-height: 46vh;
   overflow-y: auto;
 }
@@ -1257,7 +1261,7 @@ body {
   /* 左边这 41px 跟 `.ink-searchmodal-empty` 是同一个数、同一个理由（见那条
      规则上面那段）：让结果标题的第一个字跟上面那句查询词落在同一条竖线上。
      底色是整行铺的（下面 :hover），所以只挪文字、不缩窄可点区域。 */
-  padding: 7px 16px 7px 41px;
+  padding: 9px 16px 9px 41px;
   border: 0;
   background: none;
   font: inherit;
@@ -1265,9 +1269,10 @@ body {
   text-align: left;
   color: var(--ink-you);
   cursor: pointer;
+  transition: background-color 0.12s ease;
 }
 
-.ink-searchmodal-hit:hover { background: rgba(0, 0, 0, 0.05); }
+.ink-searchmodal-hit:hover { background: var(--workspace-subtle); }
 
 .ink-searchmodal-title {
   flex: 1;
@@ -1299,18 +1304,19 @@ body {
 .ink-searchmodal-more {
   display: block;
   width: 100%;
-  padding: 9px 16px;
+  padding: 10px 16px;
   border: 0;
-  border-top: 1px solid var(--rule);
+  border-top: 1px solid var(--workspace-line);
   background: none;
   font: inherit;
   font-size: 12px;
   color: var(--dim);
   text-align: left;
   cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
 }
 
-.ink-searchmodal-more:hover { color: var(--ink-you); background: rgba(0, 0, 0, 0.04); }
+.ink-searchmodal-more:hover { color: var(--ink-you); background: var(--workspace-subtle); }
 
 /* ── 侧栏导航 ──
    密度跟全站一致：行高、字号、间距都沿用现有的量，不因为换了布局就收紧——
@@ -1427,6 +1433,7 @@ body {
 
 .ink-nav-add {
   border: 0;
+  border-radius: 5px;
   background: none;
   cursor: pointer;
   padding: 0 2px;
@@ -1443,10 +1450,12 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
+  transition: background-color 0.14s ease, color 0.14s ease;
 }
 
 .ink-nav-add:hover {
   color: var(--ink-you);
+  background: var(--workspace-hover);
 }
 
 .ink-nav-addform {
@@ -1546,7 +1555,7 @@ body {
 .ink-nav-subtags {
   margin-left: 10px;
   padding-left: 8px;
-  border-left: 1px solid var(--rule);
+  border-left: 1px solid var(--workspace-line);
 }
 /* 父节点自己没有任务时（只有 `#工作/项目A`、没人打过 `#工作`）：字轻一档。
    **不禁用它**——点进去看得到子标签下的全部任务，那是它存在的意义；
@@ -1577,6 +1586,7 @@ body {
    min-width 把可点区域撑到全站 24px 下限，视觉密度不变。 */
 .ink-nav-tag-act {
   border: 0;
+  border-radius: 5px;
   background: none;
   cursor: pointer;
   padding: 0;
@@ -1588,10 +1598,12 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
+  transition: background-color 0.14s ease, color 0.14s ease;
 }
 
 .ink-nav-tag-act:hover {
   color: var(--ink-you);
+  background: var(--workspace-hover);
 }
 
 /* 改名的就地输入框。跟 .ink-nav-addform 同一个位置感——它占的正是那颗胶囊
@@ -1633,16 +1645,16 @@ body {
   z-index: 10;
   left: 0;
   top: 100%;
-  margin: 2px 0 0;
-  padding: 2px;
+  margin: 4px 0 0;
+  padding: 4px;
   list-style: none;
   min-width: 8em;
   max-height: 200px;
   overflow-y: auto;
-  background: var(--paper);
-  border: 1px solid var(--rule);
-  border-radius: 4px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+  background: var(--sheet);
+  border: 1px solid var(--workspace-line);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(60, 48, 32, 0.14), 0 1px 2px rgba(60, 48, 32, 0.06);
 }
 
 .ink-slash-item {
@@ -1652,17 +1664,19 @@ body {
   border: 0;
   background: none;
   cursor: pointer;
-  padding: 2px 8px;
+  padding: 4px 10px;
+  border-radius: 5px;
   font-size: 13px;
   /* 12～13px 的一行够不到 24px 这条全站点击目标下限，跟 .ink-nav-tag、
      .ink-move-btn 是同一条教训。 */
   min-height: 24px;
+  transition: background-color 0.12s ease;
 }
 
 /* 键盘选中的那一条。**不上群青**：这是人在自己的备注里挑一个片段，
    群青是配给制、只标 AI 产出。 */
 .ink-slash-on {
-  background: color-mix(in srgb, var(--ink-you) 10%, transparent);
+  background: var(--workspace-active);
 }
 
 /* 文件夹标题行（仿滴答清单）：它是一个小标题 + 一颗 ⋯，两端对齐——
@@ -1715,7 +1729,7 @@ body {
 .ink-nav-infolder {
   margin-left: 10px;
   padding-left: 8px;
-  border-left: 1px solid var(--rule);
+  border-left: 1px solid var(--workspace-line);
 }
 
 /* 已归档的清单：还在、点得进去、能取消归档，只是别跟真在用的那几份争
@@ -1939,8 +1953,9 @@ body {
    分不清哪一段是备注；有框才读得出「这块地方还是那个备注框，只是换了个
    看法」。最小高度跟 autoSize 的 minRows: 1 对齐。 */
 .ink-md-preview {
-  border: 1px solid var(--rule);
-  padding: 4px 11px;
+  border: 1px solid var(--workspace-line);
+  border-radius: 8px;
+  padding: 8px 12px;
   min-height: 32px;
   background: var(--sheet);
 }
@@ -2309,11 +2324,12 @@ body {
    东西——另一个人写的话。不新造第三套记号。跟边注的区别只在于它带两颗按钮，
    而且落在卡片**里面**（边注在卡片外的留白轨道里）——因为它要改的就是这张卡。 */
 .ink-proposal {
-  padding: 8px 12px 8px 14px;
-  border-left: 1px dotted var(--ink-ai);
+  padding: 10px 14px;
+  border: 1px solid color-mix(in srgb, var(--ink-ai) 18%, var(--rule));
+  border-left: 2.5px dotted var(--ink-ai);
   color: var(--ink-ai);
-  background: color-mix(in srgb, var(--ink-ai) 2.5%, transparent);
-  border-radius: 0 4px 4px 0;
+  background: color-mix(in srgb, var(--ink-ai) 3%, var(--sheet));
+  border-radius: 0 8px 8px 0;
   margin: 8px 0;
 }
 
@@ -2779,9 +2795,10 @@ body {
    行高不一样，扫下来是锯齿状的。 */
 .ink-list-emoji { font-size: 12px; line-height: 1; flex-shrink: 0; }
 .ink-list-select {
-  border: 1px solid color-mix(in srgb, var(--ink-you) 15%, transparent);
-  border-radius: 4px; background: none; font: inherit; font-size: 12px;
-  min-height: 24px; padding: 2px 6px; color: var(--ink-you);
+  border: 1px solid var(--workspace-line);
+  border-radius: 6px; background: var(--sheet); font: inherit; font-size: 12px;
+  min-height: 24px; padding: 3px 8px; color: var(--ink-you);
+  transition: border-color 0.14s ease, background-color 0.14s ease;
   /* **原生 `<select>` 的固有宽度 = 最长那条选项的宽度，而选项里装的是用户写的
      东西**（专注统计那屏列的是任务标题，表单里列的是清单名），所以它没有上限
      ——一条长标题就能把它撑到比整栏还宽。实测 375px 下：一条 42 字的任务标题
@@ -2791,6 +2808,7 @@ body {
      1320px，502 < 1320，量过）——只在真放不下时才生效。 */
   max-width: 100%;
 }
+.ink-list-select:hover { border-color: var(--rule); }
 
 /* 列表容器留一段下边距，让「最后一行下面的空白」真的有面积可落。
    不留的话这个容器的高度等于内容高度，末尾那片空白压根不在它里面——
@@ -3860,9 +3878,10 @@ body {
      看不出边界。 */
   background: var(--sheet);
   border: 1px solid var(--rule);
-  border-radius: 8px;
+  border-radius: 10px;
   box-sizing: border-box;
-  padding: 12px 12px 14px;
+  padding: 14px 14px 16px;
+  box-shadow: 0 1px 3px rgba(60, 48, 32, 0.04);
   /* 空格子的地板。实测（1280/1920 两个宽度）没有这条时，一个 0 条任务的格子
      只剩标题那一行、整根列塌成 20px 高：看板上「进行中/已完成/搁置」三列全是
      这个样子，而它们正是拖拽最常见的目的地——一条 20px 的缝几乎瞄不准，
@@ -3965,9 +3984,12 @@ body {
 .ink-review-postponed,
 .ink-review-pace {
   max-width: var(--measure);
-  margin-bottom: 18px;
-  padding-bottom: 14px;
-  border-bottom: 1px solid var(--rule);
+  margin-bottom: 16px;
+  padding: 14px 16px;
+  background: var(--sheet);
+  border: 1px solid var(--workspace-line);
+  border-radius: 10px;
+  box-shadow: 0 1px 2px rgba(60, 48, 32, 0.04);
 }
 
 .ink-review-todo-list {
@@ -4026,6 +4048,13 @@ body {
   display: flex;
   align-items: center;
   gap: 10px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  transition: background-color 0.12s ease;
+}
+.ink-review-stalled-list > li:hover,
+.ink-review-postponed-list > li:hover {
+  background: var(--workspace-subtle);
 }
 
 /* 「推了 8 次」。**这一组的信息量全在这个数上**（`postponedToReview` 就是按它
@@ -4053,9 +4082,12 @@ body {
 
 .ink-review-list { list-style: none; margin: 0; padding: 0; max-width: var(--measure); }
 .ink-review-item {
-  border-left: 2px solid var(--ink-ai);
-  padding: 8px 0 8px 12px;
-  margin-bottom: 14px;
+  border: 1px solid color-mix(in srgb, var(--ink-ai) 18%, var(--rule));
+  border-left: 2.5px solid var(--ink-ai);
+  border-radius: 0 8px 8px 0;
+  background: color-mix(in srgb, var(--ink-ai) 3%, var(--sheet));
+  padding: 12px 14px;
+  margin-bottom: 12px;
 }
 .ink-review-kind {
   display: block;
@@ -4106,9 +4138,9 @@ body {
   flex: 0 0 132px;
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
   padding-right: 12px;
-  border-right: 1px solid var(--rule);
+  border-right: 1px solid var(--workspace-line);
   overflow-y: auto;
 }
 
@@ -4121,20 +4153,22 @@ body {
   font-size: 13px;
   color: var(--dim);
   text-align: left;
-  padding: 5px 8px;
-  border-radius: 3px;
+  padding: 6px 10px;
+  border-radius: 6px;
   min-height: 24px;
   white-space: nowrap;
+  transition: background-color 0.14s ease, color 0.14s ease;
 }
 
-.ink-set-navitem:hover { color: var(--ink-you); background: rgba(0, 0, 0, 0.04); }
+.ink-set-navitem:hover { color: var(--ink-you); background: var(--workspace-hover); }
 
 /* 选中态：淡底 + 墨色的字 + 左边一条竖线，跟侧栏当前项
    （`.ink-nav-item[aria-current='page']`）同一套记号，不新起一种。
    **不上群青**——分区是人自己点的，群青是配给制。 */
 .ink-set-navitem-active {
   color: var(--ink-you);
-  background: color-mix(in srgb, var(--ink-you) 7%, transparent);
+  background: var(--workspace-active);
+  font-weight: 500;
   box-shadow: inset 2px 0 0 var(--ink-you);
 }
 
@@ -4164,7 +4198,7 @@ body {
   flex: 0 0 auto;
   margin-top: 12px;
   padding-top: 12px;
-  border-top: 1px solid var(--rule);
+  border-top: 1px solid var(--workspace-line);
 }
 
 .ink-set-title {
@@ -4208,7 +4242,7 @@ body {
 .ink-ai-card {
   background: var(--workspace-subtle);
   border: 1px solid var(--workspace-line);
-  border-radius: 6px;
+  border-radius: 10px;
   padding: 14px 16px;
 }
 
@@ -4288,7 +4322,7 @@ body {
   gap: 16px;
   padding: 12px 14px;
   border: 1px solid var(--workspace-line);
-  border-radius: 6px;
+  border-radius: 10px;
   background: var(--workspace-subtle);
 }
 
@@ -4401,8 +4435,11 @@ body {
    （墨色填底 + 纸色的字），不借群青——这是人这一侧的偏好。 */
 .ink-sched-tabs {
   display: flex;
-  border: 1px solid var(--rule);
-  border-radius: 4px;
+  gap: 2px;
+  padding: 2px;
+  background: var(--workspace-subtle);
+  border: 1px solid var(--workspace-line);
+  border-radius: 7px;
   overflow: hidden;
   margin-bottom: 8px;
 }
@@ -4410,6 +4447,7 @@ body {
 .ink-sched-tab {
   flex: 1 1 0;
   border: 0;
+  border-radius: 5px;
   background: none;
   cursor: pointer;
   font: inherit;
@@ -4418,15 +4456,27 @@ body {
   padding: 3px 6px;
   min-height: 24px;
   white-space: nowrap;
+  transition: background-color 0.14s ease, color 0.14s ease;
 }
 
-.ink-sched-tab + .ink-sched-tab { border-left: 1px solid var(--rule); }
+.ink-sched-tab + .ink-sched-tab { border-left: 0; }
 
 .ink-sched-tab-active { background: var(--ink-you); color: var(--sheet); }
 
 .ink-sched-sort { display: block; margin-bottom: 10px; }
 
-.ink-sched-select { width: 100%; font: inherit; font-size: 12px; min-height: 24px; }
+.ink-sched-select {
+  width: 100%;
+  border: 1px solid var(--workspace-line);
+  border-radius: 6px;
+  background: var(--sheet);
+  color: var(--ink-you);
+  font: inherit;
+  font-size: 12px;
+  min-height: 24px;
+  padding: 3px 8px;
+  transition: border-color 0.14s ease;
+}
 
 .ink-sched-groups { display: flex; flex-direction: column; gap: 10px; }
 
@@ -4458,12 +4508,19 @@ body {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 6px;
-  margin-bottom: 3px;
-  border-radius: 3px;
+  padding: 6px 9px;
+  margin-bottom: 5px;
+  border-radius: 7px;
   background: var(--sheet);
-  border: 1px solid var(--rule);
+  border: 1px solid var(--workspace-line);
+  box-shadow: 0 1px 2px rgba(60, 48, 32, 0.04);
   cursor: grab;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.ink-sched-item:hover {
+  border-color: var(--rule);
+  box-shadow: 0 2px 6px rgba(60, 48, 32, 0.08);
 }
 
 .ink-sched-item:active { cursor: grabbing; }
@@ -4658,8 +4715,8 @@ details[open] > .ink-more-summary::before { content: '▾ '; }
   height: 40px;
   width: 56px;
   object-fit: cover;
-  border: 1px solid var(--rule);
-  border-radius: 3px;
+  border: 1px solid var(--workspace-line);
+  border-radius: 5px;
   display: block;
 }
 
@@ -5356,14 +5413,20 @@ textarea.ink-field-notes {
 
 .ink-pri-btn {
   display: inline-flex; align-items: center; gap: 4px;
-  min-height: 24px; min-width: 24px; padding: 0 6px;
-  border: 1px solid color-mix(in srgb, var(--ink-you) 15%, transparent);
-  border-radius: 4px; background: none; cursor: pointer;
+  min-height: 24px; min-width: 24px; padding: 3px 8px;
+  border: 1px solid var(--workspace-line);
+  border-radius: 6px; background: var(--sheet); cursor: pointer;
   font: inherit; font-size: 12px;
   /* 按钮上的字是石墨黑，只有旗的字形带颜色 */
   color: var(--ink-you);
+  transition: border-color 0.14s ease, background-color 0.14s ease;
 }
-.ink-pri-btn[aria-pressed='true'] { border-color: color-mix(in srgb, var(--ink-you) 45%, transparent); }
+.ink-pri-btn:hover { border-color: var(--rule); background: var(--workspace-subtle); }
+.ink-pri-btn[aria-pressed='true'] {
+  border-color: color-mix(in srgb, var(--ink-you) 45%, transparent);
+  background: var(--workspace-active);
+  font-weight: 500;
+}
 .ink-pri-btn.ink-pri-3 .ink-pri-flag-glyph { color: var(--pri-3); }
 .ink-pri-btn.ink-pri-2 .ink-pri-flag-glyph { color: var(--pri-2); }
 .ink-pri-btn.ink-pri-1 .ink-pri-flag-glyph { color: var(--pri-1); }
@@ -5374,8 +5437,9 @@ textarea.ink-field-notes {
 .ink-tag-row { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
 .ink-tag-chip {
   display: inline-flex; align-items: center; gap: 3px;
-  padding: 1px 6px; border-radius: 9px; font-size: 11px;
-  background-color: color-mix(in srgb, var(--ink-you) 8%, transparent);
+  padding: 2px 8px; border-radius: 999px; font-size: 11px;
+  background-color: var(--workspace-subtle);
+  border: 1px solid var(--workspace-line);
   color: var(--ink-you);
 }
 .ink-tag-x {
@@ -5411,20 +5475,24 @@ textarea.ink-field-notes {
   color: var(--dim);
 }
 .ink-repeat-select {
-  border: 1px solid color-mix(in srgb, var(--ink-you) 15%, transparent);
-  border-radius: 4px; background: none; font: inherit; font-size: 12px;
-  min-height: 24px; padding: 2px 6px; color: var(--ink-you);
+  border: 1px solid var(--workspace-line);
+  border-radius: 6px; background: var(--sheet); font: inherit; font-size: 12px;
+  min-height: 24px; padding: 3px 8px; color: var(--ink-you);
+  transition: border-color 0.14s ease;
 }
+.ink-repeat-select:hover { border-color: var(--rule); }
 .ink-repeat-interval {
   display: inline-flex; align-items: center; gap: 4px;
   font-size: 12px; color: var(--ink-you);
 }
 .ink-repeat-interval input {
   width: 4.5em;
-  border: 1px solid color-mix(in srgb, var(--ink-you) 15%, transparent);
-  border-radius: 4px; background: none; font: inherit; font-size: 12px;
-  min-height: 24px; padding: 2px 6px; color: var(--ink-you);
+  border: 1px solid var(--workspace-line);
+  border-radius: 6px; background: var(--sheet); font: inherit; font-size: 12px;
+  min-height: 24px; padding: 3px 8px; color: var(--ink-you);
+  transition: border-color 0.14s ease;
 }
+.ink-repeat-interval input:hover { border-color: var(--rule); }
 .ink-repeat-days { display: inline-flex; flex-wrap: wrap; gap: 4px; }
 /* 七颗星期几按钮是 <button>，量测夹具（tools/measure-ui.mjs）只对 <input>
    爬祖先找点击区域，<button> 得自己够 24px——min-height/min-width 都不能省。 */
@@ -5432,22 +5500,30 @@ textarea.ink-field-notes {
    aria-pressed 的选中态**——它们是「一次填五个值」的动作，不是一个状态：
    点完之后真正被选中的是右边那几颗星期几，预设本身没有「当前选中」可言。 */
 .ink-repeat-preset {
-  min-height: 24px; padding: 0 8px; margin-right: 4px;
+  min-height: 24px; padding: 2px 9px; margin-right: 4px;
   border: 1px dashed color-mix(in srgb, var(--ink-you) 25%, transparent);
-  border-radius: 4px; background: none; cursor: pointer;
+  border-radius: 6px; background: none; cursor: pointer;
   font: inherit; font-size: 12px; color: var(--dim);
+  transition: color 0.14s ease, border-color 0.14s ease, background-color 0.14s ease;
 }
-.ink-repeat-preset:hover { color: var(--ink-you); }
+.ink-repeat-preset:hover {
+  color: var(--ink-you);
+  background: var(--workspace-subtle);
+  border-color: color-mix(in srgb, var(--ink-you) 40%, transparent);
+}
 
 .ink-repeat-day {
-  min-height: 24px; min-width: 24px; padding: 0 6px;
-  border: 1px solid color-mix(in srgb, var(--ink-you) 15%, transparent);
-  border-radius: 4px; background: none; cursor: pointer;
+  min-height: 24px; min-width: 24px; padding: 2px 7px;
+  border: 1px solid var(--workspace-line);
+  border-radius: 6px; background: var(--sheet); cursor: pointer;
   font: inherit; font-size: 12px; color: var(--ink-you);
+  transition: border-color 0.14s ease, background-color 0.14s ease;
 }
+.ink-repeat-day:hover { border-color: var(--rule); background: var(--workspace-subtle); }
 .ink-repeat-day[aria-pressed='true'] {
   border-color: color-mix(in srgb, var(--ink-you) 45%, transparent);
-  background: color-mix(in srgb, var(--ink-you) 8%, transparent);
+  background: var(--workspace-active);
+  font-weight: 500;
 }
 /* 卡片上的「↻ 每周一」和「@电脑前」两个记号：跟 .ink-task-times 同一档视觉分量
    （等宽、11px、--dim）——都是关于「这件事怎么干」的次要注记，不是正文，
@@ -5554,21 +5630,23 @@ textarea.ink-field-notes {
   margin-bottom: 10px;
 }
 .ink-cal-nav button {
-  border: 1px solid color-mix(in srgb, var(--ink-you) 15%, transparent);
-  border-radius: 4px;
-  background: none;
+  border: 1px solid var(--workspace-line);
+  border-radius: 6px;
+  background: var(--sheet);
   cursor: pointer;
   font: inherit;
   font-size: 13px;
   color: var(--ink-you);
   min-height: 24px;
-  padding: 0 8px;
+  padding: 3px 10px;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
 }
 /* 「月/周/日」三颗切换按钮的按下态——跟 .ink-repeat-day[aria-pressed='true']
    同一档视觉（边框加深 + 淡底），不新起一套记号。 */
 .ink-cal-nav button[aria-pressed='true'] {
   border-color: color-mix(in srgb, var(--ink-you) 45%, transparent);
-  background: color-mix(in srgb, var(--ink-you) 8%, transparent);
+  background: var(--workspace-active);
+  font-weight: 500;
 }
 /* 右边那一串。自己一个 flex，免得被外层的 space-between 拆散。 */
 .ink-cal-tools {
@@ -5584,14 +5662,15 @@ textarea.ink-field-notes {
 .ink-cal-mode { display: inline-flex; }
 
 .ink-cal-modesel {
-  border: 1px solid color-mix(in srgb, var(--ink-you) 15%, transparent);
-  border-radius: 4px;
-  background: none;
+  border: 1px solid var(--workspace-line);
+  border-radius: 6px;
+  background: var(--sheet);
   font: inherit;
   font-size: 13px;
   color: var(--ink-you);
   min-height: 24px;
-  padding: 0 6px;
+  padding: 3px 8px;
+  transition: border-color 0.14s ease;
 }
 
 /* 翻页那三颗连成一段（滴答那边是一个分段控件）：它们是同一件事的三个方向，
@@ -5599,17 +5678,18 @@ textarea.ink-field-notes {
    独立的框。 */
 .ink-cal-pager {
   display: inline-flex;
-  border: 1px solid color-mix(in srgb, var(--ink-you) 15%, transparent);
-  border-radius: 4px;
+  border: 1px solid var(--workspace-line);
+  border-radius: 6px;
+  background: var(--sheet);
   overflow: hidden;
 }
 
-.ink-cal-pager button + button { border-left: 1px solid color-mix(in srgb, var(--ink-you) 15%, transparent); }
+.ink-cal-pager button + button { border-left: 1px solid var(--workspace-line); }
 
 /* 「‹」「›」两颗只有一个字形宽，`.ink-cal-nav button` 那条 `padding: 0 8px`
    算下来是 22px，差 24px 下限两像素——这是这个仓库第 N 次为 24px 单独兜底。
    这一组三颗共用外框，所以只兜宽度、不动边框。 */
-.ink-cal-pager button { min-width: 24px; }
+.ink-cal-pager button { min-width: 24px; border: 0; border-radius: 0; }
 
 /* 大标题。**这一行的主角**——照滴答清单，它比旁边那串控件重一档（18px
    加粗，控件是 13px）。`<h2>` 不是 `<span>`：它就是这一屏在说的那件事（视图名是 `<h1>`，这一层挂在它下面）。 */
@@ -6244,20 +6324,22 @@ textarea.ink-field-notes {
    规则都不许有群青」，两批命令共用同一条不变量，合并测反而更省。 */
 .ink-cmd-input {
   width: 100%;
-  border: 1px solid var(--rule);
-  background: none;
+  border: 1px solid var(--workspace-line);
+  border-radius: 8px;
+  background: var(--workspace-subtle);
   font: inherit;
   font-size: 14px;
   color: var(--ink-you);
-  padding: 6px 8px;
+  padding: 8px 12px;
   min-height: 24px;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
 }
 
 .ink-cmd-list {
   list-style: none;
-  margin: 8px 0 0;
-  padding: 0;
-  max-height: 320px;
+  margin: 10px 0 0;
+  padding: 2px 0;
+  max-height: 340px;
   overflow-y: auto;
 }
 
@@ -6266,10 +6348,12 @@ textarea.ink-field-notes {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 6px 8px;
+  padding: 7px 10px;
+  border-radius: 7px;
   min-height: 24px;
   color: var(--ink-you);
   cursor: pointer;
+  transition: background-color 0.12s ease;
 }
 
 /* 分节小标题（去处 / 清单 / 标签 / 动作）。它不是选项：没有 hover、没有点击
@@ -6279,23 +6363,28 @@ textarea.ink-field-notes {
    推离输入框，看着像中间断了什么。 */
 .ink-cmd-group {
   font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
   color: var(--dim);
-  padding: 8px 8px 2px;
+  padding: 10px 10px 3px;
 }
 
 .ink-cmd-list .ink-cmd-group:first-child { padding-top: 2px; }
 
 .ink-cmd-item-active {
-  background: color-mix(in srgb, var(--ink-you) 8%, transparent);
+  background: var(--workspace-active);
+  font-weight: 500;
 }
 
 .ink-cmd-key {
   font-family: var(--font-mono);
   font-size: 11px;
   color: var(--dim);
+  background: var(--workspace-subtle);
   border: 1px solid var(--rule);
-  border-radius: 3px;
-  padding: 1px 6px;
+  border-radius: 5px;
+  padding: 2px 6px;
+  box-shadow: 0 1px 0 var(--rule);
 }
 
 .ink-cmd-empty {
@@ -6327,11 +6416,11 @@ textarea.ink-field-notes {
   align-items: center;
   flex-wrap: wrap;
   gap: 10px;
-  padding: 8px 16px;
+  padding: 10px 16px;
   background: var(--sheet);
   border: 1px solid var(--rule);
-  border-radius: 6px;
-  box-shadow: 0 2px 14px rgba(0, 0, 0, 0.16);
+  border-radius: 12px;
+  box-shadow: 0 8px 28px rgba(60, 48, 32, 0.16), 0 1px 3px rgba(60, 48, 32, 0.08);
   z-index: 20;
 }
 
@@ -6364,6 +6453,8 @@ textarea.ink-field-notes {
 
 .ink-batch-count {
   font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
   color: var(--ink-you);
   white-space: nowrap;
 }
@@ -6374,13 +6465,13 @@ textarea.ink-field-notes {
    语义不同，没有共同的「当前值」可显示，混用一条规则以后两边想各自微调
    都要小心别牵连对方。 */
 .ink-batch-list-select {
-  border: 1px solid color-mix(in srgb, var(--ink-you) 15%, transparent);
-  border-radius: 4px;
-  background: none;
+  border: 1px solid var(--workspace-line);
+  border-radius: 6px;
+  background: var(--workspace-subtle);
   font: inherit;
   font-size: 12px;
   min-height: 24px;
-  padding: 2px 6px;
+  padding: 3px 8px;
   color: var(--ink-you);
   /* 同 `.ink-list-select` 那条：选项是清单名，长度不受控。实测 375px 下一个长
      清单名把它撑到 409px（外面 343px），右缘越出视口 17px。 */
@@ -6388,12 +6479,13 @@ textarea.ink-field-notes {
 }
 
 .ink-batch-tag-input {
-  border: 1px solid var(--rule);
-  border-radius: 4px;
+  border: 1px solid var(--workspace-line);
+  border-radius: 6px;
+  background: var(--workspace-subtle);
   font: inherit;
   font-size: 12px;
   min-height: 24px;
-  padding: 2px 6px;
+  padding: 3px 8px;
   color: var(--ink-you);
   /* 装得下整句占位符。96px 时「加标签，回车确认」在 12px 字号下被截成
      「加标签，回车确」——实测截图里就是这么显示的，而「回车确认」正是这个
@@ -6429,23 +6521,26 @@ textarea.ink-field-notes {
 .ink-navmode-select {
   flex: 0 0 auto;
   width: 6.5em;
-  border: 1px solid color-mix(in srgb, var(--ink-you) 15%, transparent);
-  border-radius: 4px; background: none; font: inherit; font-size: 12px;
-  min-height: 24px; padding: 2px 6px; color: var(--ink-you);
+  border: 1px solid var(--workspace-line);
+  border-radius: 6px; background: var(--sheet); font: inherit; font-size: 12px;
+  min-height: 24px; padding: 3px 8px; color: var(--ink-you);
+  transition: border-color 0.14s ease;
 }
+.ink-navmode-select:hover { border-color: var(--rule); }
 
 /* ── 快捷键一览（ShortcutHelp） ── */
 /* 左列是键、右列是说明。键那一列右对齐并给固定宽度：一列长短不一的 kbd
    左对齐的话，`?` 和 `Ctrl + K` 的右边缘差出一大截，扫的时候要来回找。 */
 .ink-shortcut-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .ink-shortcut-table th {
-  width: 96px; text-align: right; padding: 4px 12px 4px 0;
+  width: 96px; text-align: right; padding: 5px 12px 5px 0;
   font-weight: 400; vertical-align: baseline; white-space: nowrap;
 }
-.ink-shortcut-table td { padding: 4px 0; color: var(--ink-you); }
+.ink-shortcut-table td { padding: 5px 0; color: var(--ink-you); }
 .ink-shortcut-table kbd {
-  font: inherit; font-size: 12px; padding: 1px 5px;
-  border: 1px solid var(--rule); border-radius: 3px; background: var(--sheet);
+  font-family: var(--font-mono); font-size: 11px; padding: 2px 7px;
+  border: 1px solid var(--rule); border-radius: 5px; background: var(--workspace-subtle);
+  box-shadow: 0 1px 0 var(--rule);
 }
 .ink-shortcut-note { margin: 12px 0 0; font-size: 12px; color: var(--dim); }
 /* 「编辑表单里」那一段的小标题。上面那句说明的前提是「输入框里不生效」，
@@ -6459,14 +6554,23 @@ textarea.ink-field-notes {
 
 /* ── 倒数纪念日（CountdownView） ── */
 .ink-cd-root { max-width: none; }
-.ink-cd-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 14px; }
+.ink-cd-form {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  margin-bottom: 16px;
+  padding: 10px 12px;
+  background: var(--workspace-subtle);
+  border: 1px solid var(--workspace-line);
+  border-radius: 10px;
+}
 .ink-cd-title { max-width: 240px; }
 /* 原生 date 输入，样式跟别处的原生 select 一套（.ink-list-select）。 */
 .ink-cd-date {
-  border: 1px solid color-mix(in srgb, var(--ink-you) 15%, transparent);
-  border-radius: 4px; background: none; font: inherit; font-size: 12px;
-  min-height: 24px; padding: 2px 6px; color: var(--ink-you);
+  border: 1px solid var(--workspace-line);
+  border-radius: 6px; background: var(--sheet); font: inherit; font-size: 12px;
+  min-height: 24px; padding: 3px 8px; color: var(--ink-you);
+  transition: border-color 0.14s ease;
 }
+.ink-cd-date:hover { border-color: var(--rule); }
 /* 「每年」那个勾选。min-height 24px，同 .ink-cal-pref——本来 19px。 */
 .ink-cd-yearly { display: inline-flex; align-items: center; gap: 4px; min-height: 24px; font-size: 12px; color: var(--dim); cursor: pointer; }
 
@@ -6479,7 +6583,7 @@ textarea.ink-field-notes {
   margin: 0; padding: 0; list-style: none;
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr));
-  gap: 0 24px;
+  gap: 10px 14px;
 }
 /* **不折行。** 原来是 `flex-wrap: wrap`，而这一行里挤着名字 + 还有几天 + 日期
    + 每年 + 编辑 + 删除 + 五个 10px 间隙。分列之后每列只有三百来像素，固定部分
@@ -6491,7 +6595,16 @@ textarea.ink-field-notes {
    轮不到收缩。改成 nowrap 之后名字按省略号收，六个元素永远在同一行上。 */
 .ink-cd-row {
   display: flex; align-items: center; flex-wrap: nowrap; gap: 10px;
-  padding: 6px 0; border-bottom: 1px solid var(--rule);
+  padding: 10px 14px;
+  background: var(--sheet);
+  border: 1px solid var(--workspace-line);
+  border-radius: 10px;
+  box-shadow: 0 1px 2px rgba(60, 48, 32, 0.04);
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+.ink-cd-row:hover {
+  border-color: var(--rule);
+  box-shadow: 0 2px 6px rgba(60, 48, 32, 0.07);
 }
 .ink-cd-name { flex: 1 1 auto; min-width: 0; color: var(--ink-you); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 编辑那一行放开折行。展示那一行 `nowrap` 是有道理的（「还有几天」那列数字要对齐、
@@ -6504,7 +6617,7 @@ textarea.ink-field-notes {
 /* 天数是这一行的主角，加粗；三种状态**不上群青**——群青是配给制，只标 AI
    产出，而这是人自己填的日子。「就是今天」用石墨黑加粗，倒数正常，已经过去
    的调淡：它不催任何人。 */
-.ink-cd-days { font-weight: 600; color: var(--ink-you); }
+.ink-cd-days { font-weight: 600; color: var(--ink-you); font-variant-numeric: tabular-nums; }
 .ink-cd-days-up { font-weight: 400; color: var(--dim); }
 .ink-cd-at { font-size: 12px; color: var(--dim); }
 .ink-cd-bad { font-size: 12px; color: var(--overdue); }
@@ -6582,14 +6695,20 @@ textarea.ink-field-notes {
 .ink-hstat-moonav {
   min-width: 24px;
   min-height: 24px;
-  border: 1px solid color-mix(in srgb, var(--ink-you) 15%, transparent);
-  border-radius: 4px;
-  background: none;
+  border: 1px solid var(--workspace-line);
+  border-radius: 6px;
+  background: var(--sheet);
   color: var(--ink-you);
   font: inherit;
   font-size: 13px;
   line-height: 1;
   cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.ink-hstat-moonav:hover:not(:disabled) {
+  border-color: var(--rule);
+  background: var(--workspace-subtle);
 }
 
 .ink-hstat-moonav:disabled { color: var(--dim); cursor: default; opacity: 0.5; }
@@ -6609,9 +6728,12 @@ textarea.ink-field-notes {
   grid-template-columns: minmax(0, 1fr) auto minmax(180px, 1.4fr);
   align-items: center;
   gap: 2px 14px;
-  padding: 7px 2px;
-  border-bottom: 1px solid var(--rule);
+  padding: 10px 8px;
+  border-bottom: 1px solid var(--workspace-line);
+  border-radius: 6px;
+  transition: background-color 0.12s ease;
 }
+.ink-hstat-card:hover { background: var(--workspace-subtle); }
 .ink-hstat-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; min-width: 0; }
 /* 名字是个按钮（点了跳回那条任务），但看起来该是个标题——去掉按钮的外观，
    只留下划线暗示可点。 */
@@ -6659,7 +6781,7 @@ textarea.ink-field-notes {
    的日期才不会顶着边框。 */
 .ink-hstat-cell {
   display: inline-flex; align-items: center; justify-content: center;
-  width: 23px; height: 23px; border-radius: 3px;
+  width: 23px; height: 23px; border-radius: 5px;
   font-size: 11px; color: var(--dim);
   border: 1px solid var(--rule);
 }
@@ -6687,7 +6809,7 @@ textarea.ink-field-notes {
 }
 .ink-hstat-bcell {
   height: 13px;
-  border-radius: 2px;
+  border-radius: 3px;
   background: color-mix(in srgb, var(--dim) 14%, transparent);
 }
 .ink-hstat-bcell-done { background: color-mix(in srgb, var(--ink-you) 55%, transparent); }
@@ -6704,14 +6826,16 @@ textarea.ink-field-notes {
 .ink-hstat-detail { display: none; grid-column: 1 / -1; padding-top: 6px; }
 .ink-hstat-card.is-open .ink-hstat-detail { display: block; }
 .ink-hstat-exp {
-  border: 0; background: none; padding: 0 2px; cursor: pointer;
+  border: 0; border-radius: 5px; background: none; padding: 0 2px; cursor: pointer;
   /* 11px 字号 + line-height: 1 实测 13×11，是本轮量到的最小可点物，够不到
      全站 24px 下限（`.ink-nav-add`、`.ink-trow-more` 同一条教训）。撑的是
      判定区不是视觉：那一行实测 24px 高，24 的下限不会把它撑大。 */
   min-width: 24px; min-height: 24px;
   display: inline-flex; align-items: center; justify-content: center;
   font-size: 11px; line-height: 1; color: color-mix(in srgb, var(--dim) 70%, transparent);
+  transition: background-color 0.12s ease, color 0.12s ease;
 }
+.ink-hstat-exp:hover { background: var(--workspace-hover); color: var(--ink-you); }
 .ink-hstat-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* 窄屏：退回原来那种一列卡片。手机上「点开一行再看月历」这一步没有意义——
@@ -6728,7 +6852,7 @@ textarea.ink-field-notes {
     padding: 12px 14px;
     background: var(--sheet);
     border: 1px solid var(--rule);
-    border-radius: 6px;
+    border-radius: 10px;
   }
   .ink-hstat-band, .ink-hstat-exp { display: none; }
   /* 窄屏月历常驻：这条得排在 `.ink-hstat-detail{display:none}` 后面，
@@ -6745,18 +6869,40 @@ textarea.ink-field-notes {
 /* 松开上限：这一屏的图表和排行本来就想铺开，720px 下 1440 屏右边一半是空的。
    里面的 `.ink-fstat-cells` 自己会 wrap。 */
 .ink-fstat-root { max-width: none; }
-.ink-fstat-cells { display: flex; flex-wrap: wrap; gap: 20px; }
+.ink-fstat-cells { display: flex; flex-wrap: wrap; gap: 12px; }
+.ink-fstat-cell {
+  flex: 1 1 140px;
+  padding: 12px 14px;
+  background: var(--sheet);
+  border: 1px solid var(--workspace-line);
+  border-radius: 10px;
+  box-shadow: 0 1px 2px rgba(60, 48, 32, 0.04);
+}
 .ink-fstat-cell-label { font-size: 12px; color: var(--dim); }
 /* 名字旁那行日期小字：11px 是全站字号下限（同 `.ink-grid-hint`），再小就读不出来了。
    它是这一格里最弱的一层信息，靠字号分出来，不靠第三种灰度。 */
 .ink-fstat-cell-range { font-size: 11px; margin-left: 5px; }
-.ink-fstat-cell-value { font-size: 20px; color: var(--ink-you); line-height: 1.3; }
+.ink-fstat-cell-value {
+  font-size: 20px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-you);
+  line-height: 1.3;
+  margin-top: 2px;
+}
 .ink-fstat-cell-sub { font-size: 12px; color: var(--dim); }
 .ink-fstat-title { margin: 20px 0 8px; font-size: 13px; font-weight: 600; color: var(--ink-you); }
 
 /* 柱状图用 div 高度画，不引图表库——十四根柱子、一个最大值、一句 height:N%。
    外层固定高度，柱子从底部长上来（align-items: flex-end）。 */
-.ink-fstat-trend { display: flex; align-items: flex-end; gap: 4px; height: 96px; }
+.ink-fstat-trend {
+  display: flex; align-items: flex-end; gap: 4px;
+  height: 112px;
+  padding: 14px 12px 8px;
+  background: var(--sheet);
+  border: 1px solid var(--workspace-line);
+  border-radius: 10px;
+}
 .ink-fstat-bar-slot {
   flex: 1 1 0; display: flex; flex-direction: column; align-items: center;
   justify-content: flex-end; height: 100%; min-width: 0;
@@ -6766,7 +6912,8 @@ textarea.ink-field-notes {
 .ink-fstat-bar {
   width: 100%; min-height: 1px;
   background: color-mix(in srgb, var(--ink-you) 30%, transparent);
-  border-radius: 2px 2px 0 0;
+  border-radius: 3px 3px 0 0;
+  transition: background-color 0.14s ease;
 }
 /* 柱子底下那个日期。11px 是全站字号下限——原来 10px，一屏十四根柱子就是
    十四处越线，量测夹具里「小字 42」那个数有三分之一出自这一条。 */
@@ -6775,8 +6922,11 @@ textarea.ink-field-notes {
 .ink-fstat-rank { margin: 0; padding: 0; list-style: none; }
 .ink-fstat-rank-row {
   display: flex; align-items: baseline; gap: 10px;
-  padding: 4px 0; border-bottom: 1px solid var(--rule); font-size: 13px;
+  padding: 6px 6px; border-bottom: 1px solid var(--workspace-line); font-size: 13px;
+  border-radius: 6px;
+  transition: background-color 0.12s ease;
 }
+.ink-fstat-rank-row:hover { background: var(--workspace-subtle); }
 /* 名字吃掉剩下的宽度、超长省略号——任务标题不受控，换行会让每一行高度不一，
    扫下来是锯齿状的。
    **同一个类既给 <span> 也给 <button> 用**：任务那两张表里名字是可点的（跳回
@@ -6796,14 +6946,60 @@ textarea.ink-field-notes {
 .ink-fstat-rank-sub { font-size: 12px; color: var(--dim); }
 .ink-fstat-more { margin: 8px 0 0; font-size: 12px; color: var(--dim); }
 /* 补记那一排。四个控件横着排，窄屏折行。 */
-.ink-fstat-backfill { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.ink-fstat-backfill {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  margin-top: 8px;
+  padding: 10px 12px;
+  background: var(--workspace-subtle);
+  border: 1px solid var(--workspace-line);
+  border-radius: 10px;
+}
 
 /* ── 推荐任务（SuggestPanel，「今天」上面那一条） ── */
 /* 整块都是次要信息：它回答的是「今天列表之外还有什么」，不是今天要做的事。
    所以一律 --dim 的小字，没有边框也没有底色——加一块面板会跟下面真正的
    任务卡抢视觉分量，而它默认还是收起的。 */
 .ink-suggest { margin-bottom: 12px; font-size: 12px; }
-.ink-suggest-group { margin: 8px 0 0; }
+.ink-suggest-toggle.ant-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  color: var(--dim);
+  transition: color 0.14s ease, background-color 0.14s ease;
+}
+.ink-suggest-toggle.ant-btn:hover {
+  color: var(--ink-you);
+  background: var(--workspace-hover);
+}
+.ink-suggest-toggle-open.ant-btn {
+  color: var(--ink-you);
+  background: var(--workspace-subtle);
+}
+.ink-suggest-chev {
+  flex: 0 0 auto;
+  transition: transform 0.16s ease;
+}
+.ink-suggest-chev-open { transform: rotate(90deg); }
+.ink-suggest-count {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--sheet);
+  border: 1px solid var(--workspace-line);
+  color: var(--dim);
+}
+.ink-suggest-body {
+  margin-top: 8px;
+  padding: 10px 14px;
+  background: var(--workspace-subtle);
+  border: 1px solid var(--workspace-line);
+  border-radius: 10px;
+}
+.ink-suggest-group { margin: 10px 0 0; }
+.ink-suggest-group:first-child { margin-top: 0; }
 .ink-suggest-title {
   margin: 0 0 4px; font-size: 12px; font-weight: 600; color: var(--ink-you);
   display: flex; align-items: baseline; gap: 8px;
@@ -6812,8 +7008,12 @@ textarea.ink-field-notes {
 .ink-suggest-list { margin: 0; padding: 0; list-style: none; }
 .ink-suggest-item {
   display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
-  padding: 3px 0; border-bottom: 1px solid var(--rule);
+  padding: 5px 6px; border-bottom: 1px solid var(--workspace-line);
+  border-radius: 6px;
+  transition: background-color 0.12s ease;
 }
+.ink-suggest-item:last-child { border-bottom: 0; }
+.ink-suggest-item:hover { background: var(--workspace-hover); }
 /* 标题吃掉剩下的宽度，把「加到今天」推到右边对齐成一列——一条条扫下来时
    按钮的位置固定，不用每行重新找。 */
 /* 同一个类既给 <span> 也给 <button> 用（接了 onOpen 就是一颗跳回那条任务的
@@ -6848,10 +7048,10 @@ textarea.ink-field-notes {
    的话七个控件跟第一组的七个混成一片，读不出来哪几个是一组。 */
 .ink-filter-or {
   display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
-  width: 100%; margin-left: 12px; padding-left: 8px;
-  border-left: 1px solid var(--rule);
+  width: 100%; margin-left: 8px; padding: 4px 0 4px 12px;
+  border-left: 2px solid var(--rule);
 }
-.ink-filter-or-label { font-size: 12px; color: var(--dim); }
+.ink-filter-or-label { font-size: 12px; font-weight: 500; color: var(--dim); }
 /* 「排除」组跟「或」组共用同一排控件，只有那条竖线换成虚线——两者方向相反
    （一个往结果里加、一个减），扫一眼要能分开，而加一整套配色是为一件小事
    开一个新的视觉词汇。不上颜色：这一栏是界面元件，群青是配给给 AI 产出的。 */
@@ -6873,10 +7073,12 @@ textarea.ink-field-notes {
 /* 跟 .ink-list-select 同一套边框写法。独立一份规则不共用，理由同
    .ink-batch-list-select 上面那段：语义不同，以后想各自微调不用先拆。 */
 .ink-groupsort-select {
-  border: 1px solid color-mix(in srgb, var(--ink-you) 15%, transparent);
-  border-radius: 4px; background: none; font: inherit; font-size: 12px;
-  min-height: 24px; padding: 2px 6px; color: var(--ink-you);
+  border: 1px solid var(--workspace-line);
+  border-radius: 6px; background: var(--sheet); font: inherit; font-size: 12px;
+  min-height: 24px; padding: 3px 8px; color: var(--ink-you);
+  transition: border-color 0.14s ease;
 }
+.ink-groupsort-select:hover { border-color: var(--rule); }
 
 .ink-filter-bar {
   display: flex;
@@ -6889,7 +7091,8 @@ textarea.ink-field-notes {
   padding: 8px 16px;
   background: var(--sheet);
   border: 1px solid var(--rule);
-  border-radius: 6px;
+  border-radius: 10px;
+  box-shadow: 0 1px 3px rgba(60, 48, 32, 0.05);
 }
 
 .ink-filter-select {
@@ -6941,13 +7144,15 @@ textarea.ink-field-notes {
 
 .ink-attach-zone {
   display: block;
-  padding: 6px 10px;
+  padding: 10px 14px;
   border: 1px dashed var(--rule);
-  border-radius: 4px;
+  border-radius: 8px;
+  background: var(--workspace-subtle);
   font-size: 12px;
   color: var(--dim);
   cursor: pointer;
   text-align: center;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
 }
 
 .ink-attach-list {
@@ -6960,7 +7165,11 @@ textarea.ink-field-notes {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 3px 0;
+  padding: 5px 8px;
+  margin-top: 4px;
+  border-radius: 6px;
+  background: var(--workspace-subtle);
+  border: 1px solid var(--workspace-line);
 }
 
 /* 文件名不撑破卡片——跟 .ink-note-text/.ink-trash-title 同一条教训，但这里
@@ -7684,13 +7893,14 @@ textarea.ink-field-notes {
   line-height: 1.9;
   color: var(--ink-you);
   text-align: center;
-  border-radius: 3px;
+  border-radius: 5px;
   padding: 0;
   /* 24px 下限：`line-height: 1.9` × 11px 只有 21px 高，量测夹具在三个宽度下
      各数到 365 个过小点击目标，全是它（一年 365 天，一天一个）。这是这个
      仓库第十二次为 24px 单独兜底。宽度那半不用管：一个月历 7 列摊在 230px
      里，每列 30px 本来就够。 */
   min-height: 24px;
+  transition: background-color 0.12s ease;
 }
 
 /* 补齐用的空格子：占位不占眼，也不该能点。 */
@@ -7726,9 +7936,12 @@ textarea.ink-field-notes {
   display: flex;
   align-items: flex-start;
   gap: 14px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  transition: background-color 0.14s ease;
 }
 
-.ink-agenda-day-selected { background: color-mix(in srgb, var(--ink-you) 4%, transparent); }
+.ink-agenda-day-selected { background: var(--workspace-subtle); }
 
 /* 日期那一块：大号日号 + 底下小小的周几。整块可点 = 选中这一天。 */
 .ink-agenda-date {
@@ -7759,8 +7972,8 @@ textarea.ink-field-notes {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 4px 0;
-  border-bottom: 1px solid var(--rule);
+  padding: 6px 4px;
+  border-bottom: 1px solid var(--workspace-line);
 }
 
 /* 时刻那一列右对齐、等宽：一列长短不一的时刻左对齐的话，「全天」和「9:00」

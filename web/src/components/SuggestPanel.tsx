@@ -38,45 +38,66 @@ export function SuggestPanel({ tasks, now, onPatch, onOpen }: Props) {
 
   return (
     <section className="ink-suggest" aria-label="推荐任务">
-      <Button size="small" type="text" aria-expanded={open} onClick={() => setOpen(!open)}>
-        {open ? '▾' : '▸'} 推荐任务 {total}
+      <Button
+        size="small"
+        type="text"
+        className={open ? 'ink-suggest-toggle ink-suggest-toggle-open' : 'ink-suggest-toggle'}
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        <svg
+          className={open ? 'ink-suggest-chev ink-suggest-chev-open' : 'ink-suggest-chev'}
+          width="12"
+          height="12"
+          viewBox="0 0 12 12"
+          fill="none"
+          aria-hidden="true"
+        >
+          <path d="M4.5 2.5L8 6L4.5 9.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+        <span>推荐任务</span>
+        <span className="ink-suggest-count">{total}</span>
       </Button>
-      {open && groups.map((g) => (
-        <div className="ink-suggest-group" key={g.key}>
-          <h2 className="ink-suggest-title">
-            {g.title}
-            <span className="ink-suggest-hint">{g.hint}</span>
-          </h2>
-          <ul className="ink-suggest-list">
-            {g.tasks.map((t) => {
-              const chip = dueChip(t.due, now);
-              return (
-                <li className="ink-suggest-item" key={t.id}>
-                  {/* 名字点得开：跳回那条任务并把它的编辑表单指出来。这一屏
-                      回答的是「今天列表之外还有什么」，而看见「这条躺了 30 天」
-                      之后想做的**未必**是「加到今天」——也可能是打开它改小、
-                      或者干脆放弃。只有那一个动作的话，另外两条路要自己去别的
-                      视图里把它找出来。跟专注统计、习惯页、回顾里点任务名是
-                      同一个动作（App 的 `openTask`）。 */}
-                  {onOpen
-                    ? <button type="button" className="ink-suggest-name" style={{ textDecoration: 'underline' }} onClick={() => onOpen(t.id)}>{t.title}</button>
-                    : <span className="ink-suggest-name">{t.title}</span>}
-                  {/* 有截止时间的把它显出来：「即将到来」那一组不写日期的话，
-                      「明天」和「后天」在屏幕上长得一模一样。用的是卡片上那颗
-                      chip 的同一份文案（`dueChip`），不另拼一套格式。 */}
-                  {chip && <span className="ink-suggest-when">{chip.text}</span>}
-                  {t.postponeCount > 0 && <span className="ink-suggest-when">推迟过 {t.postponeCount} 次</span>}
-                  <Button
-                    size="small"
-                    aria-label={`把「${t.title}」加到今天`}
-                    onClick={() => onPatch(t.id, { plannedOn: localDay(now) })}
-                  >加到今天</Button>
-                </li>
-              );
-            })}
-          </ul>
+      {open && (
+        <div className="ink-suggest-body">
+          {groups.map((g) => (
+            <div className="ink-suggest-group" key={g.key}>
+              <h2 className="ink-suggest-title">
+                {g.title}
+                <span className="ink-suggest-hint">{g.hint}</span>
+              </h2>
+              <ul className="ink-suggest-list">
+                {g.tasks.map((t) => {
+                  const chip = dueChip(t.due, now);
+                  return (
+                    <li className="ink-suggest-item" key={t.id}>
+                      {/* 名字点得开：跳回那条任务并把它的编辑表单指出来。这一屏
+                          回答的是「今天列表之外还有什么」，而看见「这条躺了 30 天」
+                          之后想做的**未必**是「加到今天」——也可能是打开它改小、
+                          或者干脆放弃。只有那一个动作的话，另外两条路要自己去别的
+                          视图里把它找出来。跟专注统计、习惯页、回顾里点任务名是
+                          同一个动作（App 的 `openTask`）。 */}
+                      {onOpen
+                        ? <button type="button" className="ink-suggest-name" style={{ textDecoration: 'underline' }} onClick={() => onOpen(t.id)}>{t.title}</button>
+                        : <span className="ink-suggest-name">{t.title}</span>}
+                      {/* 有截止时间的把它显出来：「即将到来」那一组不写日期的话，
+                          「明天」和「后天」在屏幕上长得一模一样。用的是卡片上那颗
+                          chip 的同一份文案（`dueChip`），不另拼一套格式。 */}
+                      {chip && <span className="ink-suggest-when">{chip.text}</span>}
+                      {t.postponeCount > 0 && <span className="ink-suggest-when">推迟过 {t.postponeCount} 次</span>}
+                      <Button
+                        size="small"
+                        aria-label={`把「${t.title}」加到今天`}
+                        onClick={() => onPatch(t.id, { plannedOn: localDay(now) })}
+                      >加到今天</Button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          ))}
         </div>
-      ))}
+      )}
     </section>
   );
 }

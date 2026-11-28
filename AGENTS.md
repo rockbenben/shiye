@@ -1,6 +1,6 @@
 # AGENTS.md
 
-仓库开发任务先读 [CONTRIBUTING.md](CONTRIBUTING.md)。桌面界面迭代时，用浏览器按桌面窗口尺寸预览，完整定稿后再用 Electron 验收。网页端和 Android 端的独立设计与复测暂停，用户明确要求时再恢复。
+仓库开发任务先读 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ## 任务系统运行约定
 

@@ -1166,8 +1166,12 @@ describe('设置 → AI 拆解：厂商那一排与小分组', () => {
   it('地址落在某一家预置上时，那句「不在目录里」不出现', () => {
     api({ aiBaseUrl: 'https://api.deepseek.com/chat/completions' });
     expect(screen.queryByText(/不在厂商目录里/)).toBeNull();
-    expect(screen.getByRole('link', { name: 'API 文档' }).getAttribute('href')).toBe('https://api-docs.deepseek.com/');
-    expect(screen.getByRole('link', { name: '获取密钥' }).getAttribute('href')).toBe('https://platform.deepseek.com/api_keys');
+    const docs = screen.getByRole('link', { name: 'API 文档' });
+    const keyLink = screen.getByRole('link', { name: '获取密钥' });
+    expect(docs.getAttribute('href')).toBe('https://api-docs.deepseek.com/');
+    expect(keyLink.getAttribute('href')).toBe('https://platform.deepseek.com/api_keys');
+    expect(docs.closest('.ink-ai-vendor-head')).toBe(screen.getByText('服务商', { exact: true }).parentElement);
+    expect(keyLink.parentElement).toBe(screen.getByText('密钥', { exact: true }).parentElement);
 
     fireEvent.change(urlInput(), { target: { value: 'https://example.com/v1' } });
     expect(screen.queryByRole('link', { name: 'API 文档' })).toBeNull();

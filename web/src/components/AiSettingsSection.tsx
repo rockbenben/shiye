@@ -1,6 +1,6 @@
 import { useRef, useState, type ComponentProps, type ComponentRef, type ReactNode } from 'react';
 import {
-  Alert, AutoComplete, Button, Form, Input, InputNumber, Radio, Select, Switch, Tag, Typography, type InputRef,
+  Alert, AutoComplete, Button, Flex, Form, Input, InputNumber, Radio, Select, Switch, Tag, Typography, type InputRef,
 } from 'antd';
 import { api } from '../api.js';
 import type { AiCliKind, AiEndpoint, AiThinkingLevel, Settings } from '../types.js';
@@ -446,7 +446,12 @@ export function AiSettingsSection({
             label={
               <div className="ink-ai-vendor-head">
                 <span>服务商</span>
-                {countConfigured > 0 && <span className="ink-ai-saved-count">已配置 {countConfigured} 家</span>}
+                {(countConfigured > 0 || resources?.docs) && (
+                  <Flex wrap align="baseline" gap={8}>
+                    {countConfigured > 0 && <span className="ink-ai-saved-count">已配置 {countConfigured} 家</span>}
+                    {resources?.docs && <Typography.Link className="ink-ai-resource" href={resources.docs} target="_blank" rel="noreferrer">API 文档</Typography.Link>}
+                  </Flex>
+                )}
               </div>
             }
           >
@@ -507,7 +512,6 @@ export function AiSettingsSection({
               <>
                 {isCustomUrl && '此地址不在厂商目录里。'}
                 支持 Base URL 或完整的 Chat Completions 地址。
-                {resources?.docs && <>{' '}<Typography.Link className="ink-ai-resource" href={resources.docs} target="_blank" rel="noreferrer">API 文档</Typography.Link></>}
               </>
             )}
           >
@@ -577,14 +581,18 @@ export function AiSettingsSection({
           </Form.Item>
 
           <Form.Item
-            label="密钥"
+            label={(
+              <Flex wrap align="baseline" gap={8}>
+                <span>密钥</span>
+                {resources?.apiKeyUrl && <Typography.Link className="ink-ai-resource" href={resources.apiKeyUrl} target="_blank" rel="noreferrer">获取密钥</Typography.Link>}
+              </Flex>
+            )}
             help={
-              draft.aiEndpointId ? (
-                <>
-                  {url && !movedHost && !rec.key && !isLocalOrNoList ? '这家还没配密钥。' : '密钥随服务商配置保存。'}
-                  {resources?.apiKeyUrl && <>{' '}<Typography.Link className="ink-ai-resource" href={resources.apiKeyUrl} target="_blank" rel="noreferrer">获取密钥</Typography.Link></>}
-                </>
-              ) : '选择服务商或填写接口地址后可用。'
+              !draft.aiEndpointId
+                ? '选择服务商或填写接口地址后可用。'
+                : url && !movedHost && !rec.key && !isLocalOrNoList
+                  ? '这家还没配密钥。'
+                  : '密钥随服务商配置保存。'
             }
           >
             <Input.Password

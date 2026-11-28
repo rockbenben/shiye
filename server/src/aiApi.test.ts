@@ -540,12 +540,21 @@ describe('runViaApi：结果落成 outbox 文件', () => {
     expect(outboxFiles().some((f) => f.endsWith('.tmp'))).toBe(false);
   });
 
+  const existingSteps = [{ text: '保留已完成的一步', done: true }, { text: '保留待完成的一步', done: false }];
   const breakdownEntry = {
-    updates: [{ id: 'a', patch: { subtasks: [{ text: '保留这一步', done: true }, { text: '新增一步', done: false }] }, reason: '把下一步拆开' }],
+    updates: [{
+      id: 'a',
+      patch: { subtasks: [...existingSteps, { text: '新增一步', done: false }] },
+      reason: '把下一步拆开',
+    }],
   };
 
-  it.each([JSON.stringify(breakdownEntry), '[' + JSON.stringify(breakdownEntry)])('单条拆细接受新对象和缺少最外层方括号的旧回复', async (text) => {
-    writeTasks([task({ id: 'a', subtasks: [{ text: '保留这一步', done: true }] })]);
+  it.each([
+    JSON.stringify({ steps: ['新增一步'], reason: '把下一步拆开' }),
+    JSON.stringify(breakdownEntry),
+    '[' + JSON.stringify(breakdownEntry),
+  ])('单条拆细将新增步骤和兼容的旧格式收进建议，保留勾选状态', async (text) => {
+    writeTasks([task({ id: 'a', subtasks: existingSteps })]);
     const wrote = await runViaApi('breakdown', cfg, replying(text), new AbortController().signal, { taskId: 'a', taskTitle: 'A' });
     expect(wrote).toBe(true);
     expect(JSON.parse(readFileSync(outboxFiles()[0], 'utf8'))).toEqual([breakdownEntry]);
@@ -553,13 +562,40 @@ describe('runViaApi：结果落成 outbox 文件', () => {
     expect(readProposals()).toMatchObject([{ taskId: 'a', patch: breakdownEntry.updates[0].patch }]);
   });
 
-  it('拆细空对象结果仍然跳过', async () => {
-    const wrote = await runViaApi('breakdown', cfg, replying('{"updates":[]}'), new AbortController().signal, { taskId: 'a', taskTitle: 'A' });
+  it('拆细期间修改勾选状态后，旧建议无法覆盖用户修改', async () => {
+    writeTasks([task({ id: 'a', subtasks: existingSteps })]);
+    const changed = existingSteps.map((step) => ({ ...step, done: true }));
+    const respond: typeof fetch = async () => {
+      writeTasks([task({ id: 'a', subtasks: changed })]);
+      return replying('{"steps":["新增一步"],"reason":"把下一步拆开"}')('', {});
+    };
+    expect(await runViaApi('breakdown', cfg, respond, new AbortController().signal, { taskId: 'a', taskTitle: 'A' })).toBe(true);
+    mergeOutbox(new Bus());
+    const [suggestion] = readProposals();
+    const response = await createApp().request('/api/proposals/' + suggestion.id + '/accept', { method: 'POST' });
+    expect(response.status).toBe(409);
+    expect(readTasks()[0].subtasks).toEqual(changed);
+  });
+
+  it.each(['{"steps":[]}', '{"updates":[]}'])('拆细空对象结果仍然跳过', async (text) => {
+    const wrote = await runViaApi('breakdown', cfg, replying(text), new AbortController().signal, { taskId: 'a', taskTitle: 'A' });
     expect(wrote).toBe(false);
     expect(outboxFiles()).toEqual([]);
   });
 
+  it.each([
+    '{"updates":[{"id":"a","patch":{"subtasks":[{"text":"保留已完成的一步","done":false}]},"reason":"改状态"}]}',
+    '{"steps":["新增一步"],"reason":"建议","id":"b"}',
+    '{"steps":[{"text":"新增一步","done":true}],"reason":"建议"}',
+  ])('单条拆细拒绝改动旧勾选状态、重新指定目标或传入步骤状态', async (text) => {
+    writeTasks([task({ id: 'a', subtasks: existingSteps })]);
+    await expect(runViaApi('breakdown', cfg, replying(text), new AbortController().signal, { taskId: 'a', taskTitle: 'A' }))
+      .rejects.toThrow(/拆细结果/);
+    expect(outboxFiles()).toEqual([]);
+  });
+
   it('单条拆细拒绝附带其他字段或目标', async () => {
+    writeTasks([task({ id: 'a', subtasks: existingSteps })]);
     const result = replying('[{"updates":[{"id":"b","patch":{"subtasks":[],"title":"x"},"reason":"x"}]}');
     await expect(runViaApi('breakdown', cfg, result, new AbortController().signal, { taskId: 'a', taskTitle: 'A' }))
       .rejects.toThrow('只能建议修改目标任务的子任务');
@@ -700,7 +736,7 @@ describe('拆细带范围', () => {
 
   it('只允许建议改目标的 subtasks，要求保留现有文本和勾选状态', () => {
     const [sys] = buildMessages('breakdown', { taskId: 'me', taskTitle: '装修' });
-    expect(sys.content).toContain('完整保留目标任务已有 subtasks 的 text、done 和顺序');
+    expect(sys.content).toContain('steps 只放新增动作，由服务保留旧步骤和勾选状态');
     expect(sys.content).toContain('只返回一个完整 JSON 对象');
     expect(sys.content).toContain('新旧步骤合计 3–6 条');
     expect(sys.content).toContain('habit:true');

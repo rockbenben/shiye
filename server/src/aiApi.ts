@@ -140,7 +140,7 @@ export function chatUrl(baseUrl: string): string {
  * 容三件事：三反引号围栏、JSON 前后多说的两句话、以及包了一层单键对象
  * （模型即使没被要求也爱包 `{"entries": …}` / `{"tasks": …}`）。
  */
-export function extractJson(text: string, breakdown = false): unknown[] {
+function parseJsonReply(text: string, breakdown = false): unknown {
   const stripped = text.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
   const fenced = /```(?:json)?\s*([\s\S]*?)```/.exec(stripped);
   const body = (fenced ? fenced[1] : stripped).trim();
@@ -161,17 +161,45 @@ export function extractJson(text: string, breakdown = false): unknown[] {
     }
   }
 
+  return parsed;
+}
+
+function replyEntries(parsed: unknown): unknown[] {
   if (Array.isArray(parsed)) return parsed;
   // 包了一层：只认「有且仅有一个键，值是数组」，多个键说不清该拆哪个。
   if (parsed && typeof parsed === 'object') {
-    const entry = parsed as Record<string, unknown>;
-    const vals = Object.values(entry);
-    if (breakdown && vals.length === 1 && Array.isArray(entry.updates)) {
-      return entry.updates.length ? [entry] : [];
-    }
+    const vals = Object.values(parsed as Record<string, unknown>);
     if (vals.length === 1 && Array.isArray(vals[0])) return vals[0];
   }
   throw new Error('AI 回的 JSON 不是数组——外面那层得只有一个键、值是数组（比如 {"tasks": [...]}）');
+}
+
+export function extractJson(text: string): unknown[] {
+  return replyEntries(parseJsonReply(text));
+}
+
+function breakdownEntries(text: string, target?: Task): unknown[] {
+  const reply = parseJsonReply(text, true);
+  if (!reply || typeof reply !== 'object' || Array.isArray(reply)) return replyEntries(reply);
+  const entry = reply as Record<string, unknown>;
+  const fields = Object.keys(entry);
+  if (fields.length === 1 && Array.isArray(entry.updates)) {
+    return entry.updates.length ? [entry] : [];
+  }
+  if (!('steps' in entry)) return replyEntries(reply);
+
+  const { steps, reason } = entry;
+  if (!Array.isArray(steps) || fields.some((key) => key !== 'steps' && key !== 'reason')
+    || !steps.every((step) => typeof step === 'string' && step.trim().length > 0)) {
+    throw new Error('拆细结果只能提供新增步骤和理由');
+  }
+  if (steps.length === 0) return [];
+  if (!target || typeof reason !== 'string' || !reason.trim()) {
+    throw new Error('拆细结果缺少目标任务或建议理由');
+  }
+  // 用生成请求时的完整快照。建议过期检查仍能拦住请求期间的勾选或编辑。
+  const subtasks = [...target.subtasks, ...steps.map((text: string) => ({ text: text.trim(), done: false }))];
+  return [{ updates: [{ id: target.id, patch: { subtasks }, reason }] }];
 }
 
 /** 未引用随手记的工作流以服务的本地时钟为准。 */
@@ -361,7 +389,9 @@ export async function runViaApi(kind: Exclude<AgentKind, 'ideas' | 'redo'>, cfg:
   const pending = kind === 'expand' ? readInbox().filter((item) => !item.processed && (!inboxIds || inboxIds.has(item.id))) : undefined;
   const versions = new Map(pending?.map((item) => [item.id, inboxVersion(item)]));
   const { messages, reviewTaskIds, proposalTargets } = prepareMessages(kind, scope, pending);
-  const entries = extractJson(await chat(cfg, messages, fetchFn, signal), kind === 'breakdown');
+  const text = await chat(cfg, messages, fetchFn, signal);
+  const target = kind === 'breakdown' ? proposalTargets?.[0] : undefined;
+  const entries = kind === 'breakdown' ? breakdownEntries(text, target) : extractJson(text);
   signal.throwIfAborted();
   if (entries.length === 0) return false;
   const checked = entries.map((raw, index) => {
@@ -373,11 +403,15 @@ export async function runViaApi(kind: Exclude<AgentKind, 'ideas' | 'redo'>, cfg:
       return { ...entry, inboxVersion: version };
     }
     if (kind === 'breakdown') {
-      const valid = scope && 'taskId' in scope && Object.keys(entry).length === 1 && Array.isArray(entry.updates)
+      const valid = target && Object.keys(entry).length === 1 && Array.isArray(entry.updates)
         && entries.length === 1 && entry.updates.length === 1
-        && entry.updates.every((item) => item?.id === scope.taskId && item.patch
+        && entry.updates.every((item) => item?.id === target.id && item.patch
           && Object.keys(item.patch).length === 1 && Array.isArray(item.patch.subtasks));
       if (!valid) throw new Error('拆细结果只能建议修改目标任务的子任务');
+      const proposed = (entry.updates as { patch: { subtasks: Task['subtasks'] } }[])[0].patch.subtasks;
+      if (!target.subtasks.every(({ text, done }, i) => proposed[i]?.text === text && proposed[i]?.done === done)) {
+        throw new Error('拆细结果必须保留已有子任务的文字、顺序和勾选状态');
+      }
     }
     if (kind === 'review' && ('tasks' in entry || 'inboxId' in entry)) throw new Error('回顾结果只能提交建议和观察');
     if (reviewTaskIds) {

@@ -1082,7 +1082,7 @@ describe('createAgentRunner：拆细', () => {
     await new Promise((r) => setImmediate(r));
 
     expect(spawnFn).not.toHaveBeenCalled();
-    expect(bodies[0]).toContain('这次只处理任务');
+    expect(bodies[0]).toContain('目标任务');
     expect(bodies[0]).toContain('装修');
     expect(seen[1]).toEqual({
       state: 'skipped', kind: 'breakdown',

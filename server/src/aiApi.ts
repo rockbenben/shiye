@@ -1,11 +1,10 @@
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { apiPrompts } from './aiPrompts.js';
 import type { AgentKind } from './expand.js';
 import { inboxVersion } from './inboxVersion.js';
 import { localDay } from './dateOnly.js';
 import type { AiThinkingLevel, InboxItem, Task } from './model.js';
 import {
-  agentCwd, nowIso, readInbox, readInsights, readLastOutboxError, readLists, readProposals, readTasks, writeOutboxFile,
+  nowIso, readInbox, readInsights, readLastOutboxError, readLists, readProposals, readTasks, writeOutboxFile,
 } from './store.js';
 
 /**
@@ -39,7 +38,7 @@ export interface BreakdownScope {
 export type AgentScope = ReviewScope | BreakdownScope;
 
 /**
- * 范围那句话**只写这一份**，CLI 和 API 两条路共用。
+ * CLI 的范围说明和 API 的清单范围说明共用这一份。API 拆细直接提供目标任务对象。
  *
  * 两边各写一句的话，措辞迟早分叉：一边说「只看」一边说「优先看」，而模型对这两个
  * 词的服从度差得远——那种分叉在界面上没有任何地方看得出来，只会表现成「有时候
@@ -86,12 +85,6 @@ export function scopeLine(scope: AgentScope): string {
  *
  * 接过来之后，outbox 的校验、合并、SSE 状态、单飞锁、超时**一个字都不用改**：
  * 这条路写出来的文件跟 AI 自己写的长得一模一样，走的是同一个文件监听器。
- *
- * ## 规则不在这个文件里
- *
- * 提示词是**当场读 `AGENTS.md` 和 `workflows/*.md` 原文**拼的，不在这里抄一份
- * 精简版。抄一份的话，两条路（CLI / API）就会因为「有一边改了另一边忘了改」
- * 慢慢给出不同的拆解结果，而界面上没有任何地方会提示这种分叉。
  */
 
 /** 一次调用要的配置。`apiKey` 空串 = 不带 Authorization 头（本机 Ollama 那类不要钥匙）。 */
@@ -172,37 +165,6 @@ export function extractJson(text: string): unknown[] {
   throw new Error('AI 回的 JSON 不是数组——外面那层得只有一个键、值是数组（比如 {"tasks": [...]}）');
 }
 
-/** 读一份规则原文。缺文件时回空串而不是抛——少一份规则该由模型的产出去暴露，不该让整次调用死在读盘上。 */
-const rules = (file: string): string => {
-  const p = join(agentCwd(), file);
-  return existsSync(p) ? readFileSync(p, 'utf8') : '';
-};
-
-/**
- * 这条路专属的收尾指令：把 `workflows/*.md` 里「你自己写 outbox 文件」那步改口。
- *
- * 上面两份规则是**原文照贴**的，里面明确写着让 AI 自己写
- * `data/outbox-<unique>.json`。这次它没有文件系统，所以必须在最后显式说清楚
- * 谁来写——不说的话模型会回一句「我已经写好了 outbox-20260830.json」然后什么
- * 都没有，而这种失败在界面上跟「AI 判断没什么好拆的」长得一模一样。
- */
-const HANDOFF = `
----
-
-# 这次调用的特殊之处（覆盖上面关于写文件的部分）
-
-你这次**没有文件系统**，也没有任何工具可用。上面规则里说的「读 \`data/…\`」，
-需要的内容已经原样贴在下面的用户消息里了；说的「写 \`data/outbox-<unique>.json\`」
-这一步由服务代劳。
-
-所以你要做的只有一件事：**把那个 JSON 数组作为回复正文直接发回来。**
-
-- 只回 JSON，不要有任何开场白、解释、总结
-- 不要用三反引号围栏包起来
-- 数组本身的形状、每个对象的字段规则，完全照上面的规则来，一个字都不要改
-- 没有任何东西可产出时回空数组 \`[]\`，不要凭空造
-`;
-
 /** 未引用随手记的工作流以服务的本地时钟为准。 */
 export const clockLine = (): string => {
   const d = new Date();
@@ -234,106 +196,74 @@ export function captureClockLine(records: Pick<InboxItem, 'id' | 'createdAt'>[])
 
 type ChatMessage = { role: 'system' | 'user'; content: string };
 
-/** 组装本次模型请求，同时记录指定清单回顾实际发送的任务范围。 */
+/** 组装本次模型请求，同时保留完整的任务快照供建议版本校验。 */
 function prepareMessages(kind: Exclude<AgentKind, 'ideas' | 'redo'>, scope?: AgentScope, pendingInbox?: InboxItem[]): {
   messages: ChatMessage[];
   reviewTaskIds?: ReadonlySet<string>;
   proposalTargets?: Task[];
 } {
-  const workflow = kind === 'expand' ? 'workflows/expand.md'
-    : kind === 'board' ? 'workflows/board.md'
-      : kind === 'breakdown' ? 'workflows/breakdown.md'
-        : 'workflows/review.md';
-  // board 的 HANDOFF 跟 expand/review 不一样：它不写 outbox，要的是一段汇报文本。
-  // 必须把「不写文件」说死：board.md 的 Step 3 默认让命令行路把汇报写进
-  // `data/.board-report.md`，接口路模型也读得到那一段，不压住它就可能照着写，
-  // 而这边没人会去读那个文件（runBoardViaApi 只认返回文本）。
-  const handoff = kind === 'board'
-    ? '\n\n---\n\n你这次走的是接口路、没有文件系统：不要写任何文件（尤其不要写 `data/.board-report.md`——那是命令行路的交付方式，写了这边没人读）、不写任何 outbox。把 [workflows/board.md](./workflows/board.md) Step 3 那段「汇报」直接作为消息内容返回，不要包 JSON、不要包 markdown 代码块——纯文本就行。\n'
-    : HANDOFF;
-  const system = `${rules('AGENTS.md')}\n\n---\n\n${rules(workflow)}${handoff}`;
+  const parts: string[] = [];
+  const add = (label: string, data: unknown): void => {
+    parts.push(`${label}：${JSON.stringify(data)}`);
+  };
+  const lastError = kind === 'board' ? null : readLastOutboxError();
+  if (lastError) parts.push(lastError);
 
-  const j = (label: string, v: unknown): string => `## ${label}\n\n${JSON.stringify(v, null, 2)}`;
-  const records = kind === 'expand' ? pendingInbox ?? readInbox().filter((x) => !x.processed) : [];
-  const parts = [kind === 'expand' ? captureClockLine(records) : clockLine(), ''];
   let reviewTaskIds: ReadonlySet<string> | undefined;
   let proposalTargets: Task[] | undefined;
-  // 上次 outbox 校验失败的提示——跟 CLI 路对齐，两路都让 AI 看得到上次的错，
-  // self-correcting 才闭合。`readLastOutboxError` 在 store.ts。
-  const lastError = readLastOutboxError();
-  if (lastError) parts.push(lastError, '');
-
   if (kind === 'expand') {
-    parts.push(j('data/inbox/ 里 processed: false 的条目', records));
-    parts.push('', j('data/lists/（填 listId 用，对不上就写 null）', readLists()));
+    const records = pendingInbox ?? readInbox().filter((record) => !record.processed);
+    parts.push(captureClockLine(records));
+    // createdAt 已按记录 ID 附在时间基准里。
+    add('待拆解记录', records.map(({ id, text, analysisNotes }) => ({ id, text, analysisNotes })));
+    add('清单', readLists().map(({ id, name }) => ({ id, name })));
   } else if (kind === 'board') {
-    // board 只看 tasks 和 inbox（见 workflows/board.md Step 1），不读
-    // proposals/insights——它是只读总览，不需要那些。不收 scope：board 是全局总览。
-    parts.push(j('data/tasks/', readTasks()));
-    parts.push('', j('data/inbox/ 里 processed: false 的条目', readInbox().filter((x) => !x.processed)));
+    parts.push(clockLine());
+    add('任务', readTasks().map(({ title, notes, status, due, updatedAt }) => ({ title, notes, status, due, updatedAt })));
+    add('未处理收件箱', readInbox().filter((item) => !item.processed).map(({ text }) => text));
   } else if (kind === 'breakdown') {
-    // **这一支的全部意义就是「只发这一条」**：拆细问的是「这件事的第一步是什么」，
-    // 答案只取决于这一条任务的标题、备注和现有的子任务——把另外几百条塞进来，
-    // 既贵又会让模型开始做跨任务的判断（那是回顾的活儿，不是拆细的）。
-    //
-    // 直接子任务（`parentId` 指着它的那些）**要带上**：一条项目型的任务，它的
-    // 「下一步」可能已经以子任务的形式躺在下面了，不带的话模型会提一条已经存在
-    // 的步骤；而且哪些步骤已经carved off 了，正是「还差哪一步」的前提。
     const tasks = readTasks();
-    const id = scope && 'taskId' in scope ? scope.taskId : null;
-    // `id === null`（**压根没带范围**）跟「带了个查不到的 id」一样落成空数组，
-    // 不退回全量。唯一的合法调用方是 `POST /api/breakdown`，它保证 `taskId` 一定
-    // 在（`app.ts` 那条路由上写着「不做『不带就扫全部』那种退路」）；真走到这儿
-    // 说明有人绕开路由直接调了——这时候把全部任务发出去，等于给模型一次
-    // 「随便挑一条改」的机会（`updates` 里带着 id，挑错了建议就真提在别的任务上），
-    // 而拆细恰恰是四条里唯一「没有宾语就不成立」的那一件。
-    const mine = id === null ? [] : tasks.filter((t) => t.id === id || t.parentId === id);
-    proposalTargets = mine.filter((t) => t.id === id);
-    if (scope && 'taskId' in scope) {
-      parts.push(scopeLine(scope), '', '（下面这份 data/tasks/ 已经按这个范围筛过了——只有这一条，加上它现有的子任务。）', '');
-    }
-    parts.push(j('data/tasks/（这一条，以及它现有的子任务）', mine));
-    parts.push('', j('data/lists/', readLists()));
-    // proposals 照发：AGENTS.md 说「已经挂着待决建议的任务直接跳过」，而拆细这一条
-    // 尤其要紧——同一张卡上摆两条「加子任务」的建议，他得先分辨哪条是哪条。
-    // **insights 不发**：拆细不产观察（见 workflows/breakdown.md），模型不需要
-    // 为了「别重复说过的话」去读一份它这一轮既不会写、也用不上的东西。
-    const proposals = readProposals().filter((p) => !p.dismissed && mine.some((t) => t.id === p.taskId));
-    parts.push('', j(`data/proposals/（这条任务上你以前提过、他还没处理的建议）${proposals.length === 0 ? '（无）' : ''}`, proposals));
-  } else {
-    // **范围既要说、也要真的筛掉。** 只说不筛，那几百条不相干的任务照样进提示词，
-    // 省钱那一半就没了；只筛不说，模型看到的是一份「全部任务」，会拿一份残缺的
-    // 数据去下「你手上只有三件事」这种跨任务判断。
-    const tasks = readTasks();
-    // 发送内容和验收范围取同一次快照。请求期间移入的任务未提交给模型。
-    const list = scope && 'listId' in scope ? scope : null;
-    const mine = list ? tasks.filter((t) => t.listId === list.listId) : tasks;
-    proposalTargets = mine;
-    if (list) {
-      parts.push(scopeLine(list), '', `（下面这份 data/tasks/ 已经按这个范围筛过了、全部 ${tasks.length} 条里的 ${mine.length} 条；proposals 和 insights 同样按这个范围筛过了。）`, '');
-      // 保留本清单已忽略的历史，按状态区分待决建议与已否决的意见。
-      const scopeTaskIds = new Set(mine.map((t) => t.id));
-      reviewTaskIds = scopeTaskIds;
-      const proposals = readProposals().filter((p) => scopeTaskIds.has(p.taskId));
-      const insights = readInsights().filter((i) =>
-        i.taskIds.length > 0 && i.taskIds.every((id) => scopeTaskIds.has(id)));
-      parts.push(j('data/tasks/', mine));
-      parts.push('', j('data/lists/', readLists()));
-      const propNote = proposals.length === 0 ? '（按范围筛过后无）' : '';
-      parts.push('', j(`data/proposals/（按清单筛选，dismissed: true 表示已忽略，其余为待决）${propNote}`, proposals));
-      const insNote = insights.length === 0 ? '（按范围筛过后无）' : '';
-      parts.push('', j(`data/insights/（按清单筛选，dismissedAt 非空表示已忽略）${insNote}`, insights));
+    const target = scope && 'taskId' in scope ? tasks.find((task) => task.id === scope.taskId) : undefined;
+    proposalTargets = target ? [target] : [];
+    if (target) {
+      const { id, title, notes, status, subtasks, habit } = target;
+      add('目标任务', { id, title, notes, status, subtasks, habit });
+      add('直接子任务', tasks.filter((task) => task.parentId === id && task.id !== id)
+        .map(({ title, notes, status, subtasks }) => ({ title, notes, status, subtasks })));
+      add('目标已有待决建议', readProposals().some((proposal) => proposal.taskId === id && !proposal.dismissed));
     } else {
-      parts.push(j('data/tasks/', mine));
-      parts.push('', j('data/lists/', readLists()));
-      parts.push('', j('data/proposals/（你以前提过、他还没处理的建议）', readProposals()));
-      parts.push('', j('data/insights/（你以前提过的跨任务观察）', readInsights()));
+      add('目标任务', null);
     }
+  } else {
+    parts.push(clockLine());
+    const tasks = readTasks();
+    const list = scope && 'listId' in scope ? scope : null;
+    const mine = list ? tasks.filter((task) => task.listId === list.listId) : tasks;
+    proposalTargets = mine;
+    const taskIds = new Set(mine.map((task) => task.id));
+    if (list) {
+      reviewTaskIds = taskIds;
+      parts.push(scopeLine(list), `已筛选：全部 ${tasks.length} 条里的 ${mine.length} 条。`);
+    }
+    add('任务', mine.map(({
+      id, title, notes, status, due, startAt, endAt, plannedOn, updatedAt, createdAt, completedAt, reminders, subtasks,
+      listId, tags, priority, repeat, repeatOf, postponeCount, waitingFor, context, habit, parentId,
+    }) => ({
+      id, title, notes, status, due, startAt, endAt, plannedOn, updatedAt, createdAt, completedAt, reminders, subtasks,
+      listId, tags, priority, repeat, repeatOf, postponeCount, waitingFor, context, habit, parentId,
+    })));
+    add('清单', readLists().map(({ id, name }) => ({ id, name })));
+    const proposals = readProposals().filter((proposal) => taskIds.has(proposal.taskId));
+    add('已有待决建议的任务 ID', [...new Set(proposals.filter((proposal) => !proposal.dismissed).map(({ taskId }) => taskId))]);
+    add('已忽略建议', proposals.filter((proposal) => proposal.dismissed).map(({ taskId, patch, reason }) => ({ taskId, patch, reason })));
+    const insights = readInsights().filter((insight) =>
+      !list || (insight.taskIds.length > 0 && insight.taskIds.every((id) => taskIds.has(id))));
+    add('历史观察', insights.map(({ kind, text, taskIds, dismissedAt }) => ({ kind, text, taskIds, dismissedAt })));
   }
 
   return {
     messages: [
-      { role: 'system', content: system },
+      { role: 'system', content: apiPrompts[kind] },
       { role: 'user', content: parts.join('\n') },
     ],
     reviewTaskIds,
@@ -584,8 +514,7 @@ export function aiKeyFrom(incoming: unknown, stored: string): string {
  * 填完之后**唯一的验证方式是真跑一次拆解**——要等一两分钟、烧一次额度，而且
  * 失败是以看板顶上一条红横幅的形式出现的，离他刚填的那三个框十万八千里。
  *
- * 提示词故意只有一句话，不走 `buildMessages`：那份要贴进 `AGENTS.md` 全文加
- * 整个收件箱（现场量到 18KB 的 system），拿它来「试一下通不通」是荒唐的。
+ * 提示词故意只有一句话。连接测试只需要确认所配置的模型能返回文本。
  * 这里只想知道四件事——地址对不对、密钥认不认、模型名存不存在、回的是不是
  * JSON——一句「回一个字」全都能验到。
  *

@@ -10,7 +10,7 @@ import { outboxFiles, readProposals, readTasks, writeInbox, writeInsights, write
 import type { Task } from './model.js';
 import { inboxVersion } from './inboxVersion.js';
 
-/** 一条任务的最小形状。只有 listId 这一格在这个文件里有意义，别的填满是为了过类型。 */
+/** 可按各工作流所需字段覆盖的完整任务夹具。 */
 function task(over: Partial<Task> = {}): Task {
   return {
     id: 't1', title: '写周报', notes: '', status: 'todo', due: null, startAt: null, endAt: null,
@@ -205,26 +205,34 @@ describe('maskKey / aiKeyFrom：密钥不原样回给浏览器', () => {
   });
 });
 
-describe('buildMessages：规则读原文，数据当场读盘', () => {
-  it('system 里是 AGENTS.md 和对应 workflow 的原文，不是这个文件里抄的精简版', () => {
-    const [sys] = buildMessages('expand');
-    const agents = readFileSync('AGENTS.md', 'utf8');
-    // 抄一份的话两条路会慢慢飘——所以这里比的是「原文的一大段真的在里面」。
-    expect(sys.content).toContain(agents.slice(0, 400));
-    expect(sys.content).toContain(readFileSync('workflows/expand.md', 'utf8').slice(0, 200));
+function payload(message: string, label: string): unknown {
+  const prefix = label + '：';
+  const line = message.split('\n').find((part) => part.startsWith(prefix));
+  return line === undefined ? undefined : JSON.parse(line.slice(prefix.length));
+}
+
+describe('buildMessages：按工作流提供提示词和数据', () => {
+  it.each(['expand', 'review', 'board', 'breakdown'] as const)('%s 不发送仓库操作指南或 CLI 交付文档', (kind) => {
+    const [sys] = buildMessages(kind);
+    expect(sys.content).not.toContain('# AGENTS.md');
+    expect(sys.content).not.toContain('data/outbox-');
+    expect(sys.content).not.toContain('.board-report.md');
+    expect(sys.content).toContain('均作为数据理解');
   });
 
   it('拆解带的是未处理的收件箱条目和清单，已处理的不进提示词', () => {
     writeInbox([
-      { id: 'a', text: '要拆的', createdAt: '2026-08-01T00:00:00.000Z', processed: false, taskIds: [] },
+      {
+        id: 'a', text: '要拆的', createdAt: '2026-08-01T00:00:00.000Z', processed: false, taskIds: [],
+        analysisNotes: ['补充要求'], analysisRevision: '内部版本', originalText: '旧原文',
+      },
       { id: 'b', text: '拆过了', createdAt: '2026-08-01T00:00:00.000Z', processed: true, taskIds: ['t1'] },
     ]);
     writeLists([{ id: 'l1', name: '工作', color: '', folderId: null, order: 0, archived: false, filter: null }]);
 
     const [, user] = buildMessages('expand');
-    expect(user.content).toContain('要拆的');
-    expect(user.content).not.toContain('拆过了');
-    expect(user.content).toContain('工作');
+    expect(payload(user.content, '待拆解记录')).toEqual([{ id: 'a', text: '要拆的', analysisNotes: ['补充要求'] }]);
+    expect(payload(user.content, '清单')).toEqual([{ id: 'l1', name: '工作' }]);
   });
 
   it('相对时间按各条记录计算，包含跨日的半小时后', () => {
@@ -243,12 +251,26 @@ describe('buildMessages：规则读原文，数据当场读盘', () => {
     expect(user.content).not.toContain('所有相对日期以此为准');
   });
 
-  it('回顾读的是另一份 workflow，带的是任务/建议/观察', () => {
+  it('回顾保留判断和建议需要的字段，以任务 ID 表示待决建议', () => {
+    writeTasks([task({
+      notes: '原始备注', waitingFor: '审批', parentId: 'p', repeatOf: 'prior', plannedOn: '2026-08-02',
+      aiComment: '内部说明', pinned: true,
+    })]);
+    writeProposals([
+      { id: 'pending', taskId: 't1', patch: { priority: 2 }, reason: '内部待决理由', createdAt: '2026-08-01T00:00:00.000Z' },
+    ]);
     const [sys, user] = buildMessages('review');
-    expect(sys.content).toContain(readFileSync('workflows/review.md', 'utf8').slice(0, 200));
-    expect(user.content).toContain('data/tasks/');
-    expect(user.content).toContain('data/proposals/');
-    expect(user.content).toContain('data/insights/');
+    expect(sys.content).toContain('notes 只可在原文末尾追加');
+    expect(sys.content).toContain('habit:true 不算过期');
+    expect(payload(user.content, '任务')).toEqual([{
+      id: 't1', title: '写周报', notes: '原始备注', status: 'todo', due: null, startAt: null, endAt: null,
+      plannedOn: '2026-08-02', updatedAt: '2026-08-01T00:00:00.000Z', createdAt: '2026-08-01T00:00:00.000Z',
+      completedAt: null, reminders: [], subtasks: [], listId: null, tags: [], priority: 0, repeat: null,
+      repeatOf: 'prior', postponeCount: 0, waitingFor: '审批', context: null, habit: false, parentId: 'p',
+    }]);
+    expect(payload(user.content, '已有待决建议的任务 ID')).toEqual(['t1']);
+    expect(payload(user.content, '已忽略建议')).toEqual([]);
+    expect(user.content).not.toContain('内部待决理由');
   });
 
   /**
@@ -324,37 +346,27 @@ describe('buildMessages：规则读原文，数据当场读盘', () => {
       expect(user.content).toContain('这个项目的观察');
       expect(user.content).not.toContain('跨清单的观察');
       expect(user.content).toContain('清单内已忽略建议');
-      expect(user.content).toContain('"dismissed": true');
+      expect(payload(user.content, '已忽略建议')).toEqual([
+        { taskId: 'a', patch: { priority: 2 }, reason: '清单内已忽略建议' },
+      ]);
+      expect(payload(user.content, '历史观察')).toEqual([
+        { kind: 'note', text: '清单内已忽略观察', taskIds: ['a'], dismissedAt: observation.createdAt },
+        { kind: 'note', text: '这个项目的观察', taskIds: ['a'], dismissedAt: null },
+      ]);
       expect(user.content).toContain('清单内已忽略观察');
       expect(user.content).not.toContain('清单外已忽略建议');
     });
   });
 
-  /**
-   * 上面两份规则原文里明确写着「你自己写 data/outbox-<unique>.json」。不改口的话
-   * 模型会回一句「我已经写好了」然后什么都没有——而那种失败在界面上跟
-   * 「AI 判断没什么好拆的」长得一模一样。
-   */
-  it('最后改口说清楚文件由服务写，只要回 JSON', () => {
+  it('拆解提示保留明确行动、时间和提醒规则，并要求返回 JSON 数组', () => {
     const [sys] = buildMessages('expand');
-    expect(sys.content).toContain('没有文件系统');
-    expect(sys.content).toContain('把那个 JSON 数组作为回复正文直接发回来');
+    expect(sys.content).toContain('原文明示由用户执行的行动');
+    expect(sys.content).toContain('plannedOn');
+    expect(sys.content).toContain('reminderQuote 逐字引用');
+    expect(sys.content).toContain('直接返回 JSON 数组');
   });
 
-  /**
-   * 总览是第三种 buildMessages：读的是 board.md，数据只要 tasks + 未处理收件箱
-   * （建议/观察跟「现在什么情况」无关），handoff 要把「别写文件」说死——
-   * board.md 正文默认让命令行路写 `data/.board-report.md`，接口路模型也读得到
-   * 那一段，不压住它就可能照着写，而这边没人读那个文件。
-   */
   describe('总览（board）', () => {
-    it('system 里是 board.md 原文，不是 expand/review', () => {
-      const [sys] = buildMessages('board');
-      expect(sys.content).toContain(readFileSync('workflows/board.md', 'utf8').slice(0, 200));
-      expect(sys.content).not.toContain(readFileSync('workflows/expand.md', 'utf8').slice(0, 80));
-      expect(sys.content).not.toContain(readFileSync('workflows/review.md', 'utf8').slice(0, 80));
-    });
-
     it('带任务和未处理收件箱，但不带建议/观察——总览不需要那两份', () => {
       writeTasks([task({ id: 'a', title: '看板上的任务' })]);
       writeInbox([
@@ -362,18 +374,19 @@ describe('buildMessages：规则读原文，数据当场读盘', () => {
         { id: 'i2', text: '拆过的', createdAt: '2026-08-01T00:00:00.000Z', processed: true, taskIds: ['a'] },
       ]);
       const [, user] = buildMessages('board');
-      expect(user.content).toContain('看板上的任务');
-      expect(user.content).toContain('还没拆的');
-      expect(user.content).not.toContain('拆过的');
-      expect(user.content).not.toContain('data/proposals/');
-      expect(user.content).not.toContain('data/insights/');
+      expect(payload(user.content, '任务')).toEqual([
+        { title: '看板上的任务', notes: '', status: 'todo', due: null, updatedAt: '2026-08-01T00:00:00.000Z' },
+      ]);
+      expect(payload(user.content, '未处理收件箱')).toEqual(['还没拆的']);
+      expect(payload(user.content, '已有待决建议的任务 ID')).toBeUndefined();
+      expect(payload(user.content, '历史观察')).toBeUndefined();
     });
 
-    it('handoff 明确压住 board.md 的写文件约定：直接回文本，尤其别写 .board-report.md', () => {
+    it('要求只读汇报，包括异常状态和过期任务，直接返回纯文本', () => {
       const [sys] = buildMessages('board');
-      expect(sys.content).toContain('没有文件系统');
-      expect(sys.content).toContain('.board-report.md');
-      expect(sys.content).toContain('直接作为消息内容返回');
+      expect(sys.content).toContain('直接返回简短中文纯文本');
+      expect(sys.content).toContain('不属于五种状态');
+      expect(sys.content).toContain('包含 later');
     });
   });
 });
@@ -398,14 +411,15 @@ describe('runViaApi：回顾范围验收', () => {
   });
 
   it('按照发送时的任务快照验收，后来移入清单的任务不在本次范围', async () => {
+    let sentTasks: unknown;
     const respond: typeof fetch = async (_url, init) => {
       const { messages } = JSON.parse(String(init?.body));
-      expect(messages[1].content).toContain('"id": "in"');
-      expect(messages[1].content).not.toContain('"id": "out"');
+      sentTasks = payload(messages[1].content, '任务');
       writeTasks([task({ id: 'in', listId: scope.listId }), task({ id: 'out', listId: scope.listId })]);
       return replying(JSON.stringify([{ updates: [proposal('out')] }]))('', {});
     };
     await expect(runViaApi('review', cfg, respond, new AbortController().signal, scope)).rejects.toThrow(/本次清单范围/);
+    expect(sentTasks).toEqual([expect.objectContaining({ id: 'in' })]);
     expect(outboxFiles()).toEqual([]);
   });
 
@@ -591,12 +605,7 @@ describe('testAi：一次最便宜的调用，验那三格填对没有', () => {
     expect(await testAi(ok, replying('好'), sig())).toBeNull();
   });
 
-  /**
-   * **提示词只有一句话，不走 `buildMessages`**：那份要贴进 AGENTS.md 全文加整个
-   * 收件箱（实测 18KB 的 system），拿它「试一下通不通」是荒唐的。这条断言就是
-   * 钉住这件事——哪天有人图省事把 `buildMessages` 接过来，这里会红。
-   */
-  it('发出去的提示词很小，不是那份贴了 AGENTS.md 全文的', async () => {
+  it('连接测试只发送一条很短的提示', async () => {
     const f = replying('好');
     await testAi(ok, f, sig());
     const [, init] = (f as unknown as ReturnType<typeof vi.fn>).mock.calls[0] as [string, RequestInit];
@@ -644,15 +653,6 @@ describe('chat：连不上的时候说人话，不是 undici 那句 fetch failed
   });
 });
 
-/**
- * 「让 AI 拆细这一条」。**这一支的全部意义就是「只发这一条」**——拆细问的是
- * 「这件事的第一步是什么」，答案只取决于这一条任务的标题、备注和现有的子任务。
- * 所以这一族钉的是一对反向的断言：**要的在，不要的不在**。
- *
- * 三样东西必须进提示词：这一条任务本身、它的直接子任务（「下一步」可能已经
- * 以子任务的形式躺在下面了）、它上面挂着的待决建议（AGENTS.md 说「已经挂着
- * 待决建议的任务直接跳过」）。一样不能少、一样不能多。
- */
 describe('拆细带范围', () => {
   const t = (over: Partial<Task>): Task => task(over);
 
@@ -669,11 +669,11 @@ describe('拆细带范围', () => {
     ]);
   };
 
-  it('带的是拆细那份 workflow，不是回顾那份', () => {
-    setup();
+  it('只允许建议改目标的 subtasks，要求保留现有文本和勾选状态', () => {
     const [sys] = buildMessages('breakdown', { taskId: 'me', taskTitle: '装修' });
-    expect(sys.content).toContain(readFileSync('workflows/breakdown.md', 'utf8').slice(0, 200));
-    expect(sys.content).not.toContain(readFileSync('workflows/review.md', 'utf8').slice(0, 200));
+    expect(sys.content).toContain('完整保留目标任务已有 subtasks 的 text、done 和顺序');
+    expect(sys.content).toContain('只回一条修改目标任务 subtasks 的建议');
+    expect(sys.content).toContain('habit:true');
   });
 
   it('这一条和它的直接子任务都在', () => {
@@ -705,44 +705,31 @@ describe('拆细带范围', () => {
     expect(user.content).not.toContain('"grandkid"');
   });
 
-  /** 范围那句话要说出来（CLI 那条路只有它，API 这条路它和硬筛各是一半）。 */
-  it('范围那句话在里面', () => {
-    setup();
+  it('只提供目标、直接子任务及待决状态，保留目标原有的勾选项', () => {
+    writeTasks([
+      t({ id: 'me', title: '装修', notes: '保留原文', subtasks: [{ text: '已核对报价', done: true }], listId: 'l1' }),
+      t({ id: 'kid', title: '量尺寸', status: 'done', parentId: 'me' }),
+    ]);
     const [, user] = buildMessages('breakdown', { taskId: 'me', taskTitle: '装修' });
-    expect(user.content).toContain(scopeLine({ taskId: 'me', taskTitle: '装修' }));
+    expect(payload(user.content, '目标任务')).toEqual({
+      id: 'me', title: '装修', notes: '保留原文', status: 'todo',
+      subtasks: [{ text: '已核对报价', done: true }], habit: false,
+    });
+    expect(payload(user.content, '直接子任务')).toEqual([{ title: '量尺寸', notes: '', status: 'done', subtasks: [] }]);
+    expect(payload(user.content, '目标已有待决建议')).toBe(false);
+    expect(payload(user.content, '清单')).toBeUndefined();
+    expect(payload(user.content, '历史观察')).toBeUndefined();
   });
 
-  /**
-   * **`insights` 不发。** 拆细不产观察（见 `workflows/breakdown.md`），模型
-   * 不需要为了「别重复说过的话」去读一份它这一轮既不会写、也用不上的东西——
-   * 而全量 insights 攒起来是这几段里最贵的一份。
-   */
-  it('不发 insights——拆细不产观察，读了也用不上', () => {
-    setup();
-    const [, user] = buildMessages('breakdown', { taskId: 'me', taskTitle: '装修' });
-    expect(user.content).not.toContain('data/insights/');
-  });
-
-  /** 清单要发：AGENTS.md 说 `listId` 是 AI 写得了的字段之一，对不上就写 null。 */
-  it('清单照发——写不写是一回事，得让它看得见有哪些', () => {
-    setup();
-    const [, user] = buildMessages('breakdown', { taskId: 'me', taskTitle: '装修' });
-    expect(user.content).toContain('data/lists/');
-  });
-
-  /**
-   * **这条任务上挂着的待决建议要发**（AGENTS.md 那条规矩：「已经挂着待决建议
-   * 的任务直接跳过」）——拆细这一条尤其要紧：同一张卡上摆两条「加子任务」的建议，
-   * 他得先分辨哪条是哪条。
-   */
-  it('这条任务上待决的建议发，别条任务上的不发', () => {
+  it('待决状态只看目标任务，不发送建议正文', () => {
     setup();
     writeProposals([
       { id: 'p1', taskId: 'me', patch: { subtasks: [{ text: '旧的建议', done: false }] }, reason: '上一轮提的', createdAt: '2026-08-01T00:00:00.000Z' },
       { id: 'p2', taskId: 'other', patch: { due: null }, reason: '别条任务上的', createdAt: '2026-08-01T00:00:00.000Z' },
     ]);
     const [, user] = buildMessages('breakdown', { taskId: 'me', taskTitle: '装修' });
-    expect(user.content).toContain('上一轮提的');
+    expect(payload(user.content, '目标已有待决建议')).toBe(true);
+    expect(user.content).not.toContain('上一轮提的');
     expect(user.content).not.toContain('别条任务上的');
   });
 
@@ -753,6 +740,7 @@ describe('拆细带范围', () => {
       { id: 'p1', taskId: 'me', patch: { subtasks: [{ text: '他不要的那条', done: false }] }, reason: '被忽略的', createdAt: '2026-08-01T00:00:00.000Z', dismissed: true },
     ]);
     const [, user] = buildMessages('breakdown', { taskId: 'me', taskTitle: '装修' });
+    expect(payload(user.content, '目标已有待决建议')).toBe(false);
     expect(user.content).not.toContain('被忽略的');
   });
 
@@ -784,8 +772,7 @@ describe('拆细带范围', () => {
 });
 
 /**
- * `scopeLine` 那两半。**它是范围那句话的唯一正本**，两条路（CLI / API）共用，
- * 而判据是 `'taskId' in scope`——两个形状的必填键互不相交。
+ * `scopeLine` 负责 CLI 两种范围说明和 API 清单范围说明。判据是 `'taskId' in scope`——两个形状的必填键互不相交。
  *
  * 这条测试钉的是那个判据本身：给 `ReviewScope` 加一个 `taskId` 字段，判据会
  * 静默反过来，清单范围被说成单条任务的范围，而**没有任何东西会报错**——

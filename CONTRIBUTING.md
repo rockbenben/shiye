@@ -1,8 +1,7 @@
 # CONTRIBUTING.md — 改这个仓库的代码时
 
 **这份是给改代码的人/AI 看的，任何工具都适用。**
-拆解收件箱的运行约定在 `AGENTS.md`，那是另一件事（而且那份会被打包进桌面端，
-由 spawn 出来的子进程读，所以开发规矩不放那里）。
+拆解收件箱的运行约定见 [AGENTS.md](AGENTS.md)。桌面界面的开发与验收细则以本文件为准。
 
 `npm test` 跑全量（typecheck + 两档 vitest）。
 
@@ -156,19 +155,13 @@ npm 的字段，作用是挡住 `npm publish`。这是个应用不是库，永�
   `LAN_WARNING` 里补一句（那句话被 `android/冒烟清单.md` 逐字抄了一份，
   `lanBind.test.ts` 有守卫盯着两边一致）。
 
-## 加了界面就拍一眼
+## 桌面界面预览与验收
 
-单测断言的是可访问名和文本，**看不到对齐、间距、换行、窄屏**。这几样只有真跑起来
-才看得见，而这个仓库已经为它们付过账：侧栏一段用错了布局、计数没右对齐、多行的
-随手记被 markdown 折成一长行、行档少一枚 chip——四条都是单测全绿、拍图才现形的。
+1. **设计和迭代用浏览器。** 打开共享前端，按桌面应用的常用窗口尺寸查看布局、排版和受影响的交互。需要检查缩窄时，使用桌面应用支持的较小窗口尺寸。控制浏览器时，先在 shell 运行 `ego-browser skill`，按 `ego-browser` 技能使用 Ego Lite。用户指定浏览器时遵从其选择。Ego Lite 连不上且需要换用其他浏览器时，先报告连接问题。
+2. **完整定稿后用 Electron 验收。** 用 `npm run desktop` 打开应用，检查定稿界面及改动涉及的交互。窗口行为、原生菜单、托盘、系统通知等涉及的原生能力按[桌面版冒烟清单](desktop/冒烟清单.md)核对。条目要求安装版或免安装版时，使用对应产物。
+3. **网页端和 Android 端的独立设计与复测暂停。** 用户明确要求时再恢复。现有自动化测试和发布检查继续按各自流程执行。
 
-起一个带假数据的临时实例（`DATA_DIR`、`DEVICE_CONFIG` **和** `AGENT_CWD` 都要给：
-不指走就用着他真实的 `device.json` 和真实的数据目录，那份设置里「自动拆解」默认
-开着，会真的 spawn 一次 AI；`AGENT_CWD` 不指的话，CLI 那条路还会被 `aiSeesSameData`
-那道守卫当场拒掉，提示是「把 DATA_DIR 和 AGENT_CWD 指到同一处再试」）。假数据和
-那份把「自动拆解」关掉了的 `device.json` 由 `tools/preview-fixture.mjs` 铺（跑法写在
-`tools/design-preview/batch1.html` 头部那段注释里）；`tools/shot.mjs` 拍几屏，
-窄屏也拍一次。
+预览时用 `tools/preview-fixture.mjs` 准备假数据和关闭自动拆解的 `device.json`。把 `DATA_DIR` 指向夹具数据目录，`DEVICE_CONFIG` 指向夹具配置，`AGENT_CWD` 指向夹具数据目录的上一级。完整起法见 [batch1.html](tools/design-preview/batch1.html) 开头的注释。
 
 ### 打磨稿（`tools/design-preview/`）
 

@@ -114,7 +114,7 @@ const modelInput = () =>
  * 0 高 0 宽的盒子里（给 aria-activedescendant 用的），`getByRole('option')` 命中的
  * 全是那份——点它没有任何效果，选中值压根不动。
  */
-const modelOption = (label: string) => screen.getByText(label, { selector: '.ant-select-item-option-content' });
+const modelOption = (label: string) => screen.getByText(label, { selector: '.ink-ai-model-option > div' });
 
 /**
  * 「接口地址」那格。它跟「模型」那一格同为 AutoComplete，`placeholder` 同样不落进
@@ -715,6 +715,7 @@ describe('设置 → AI 拆解：怎么叫 AI', () => {
     fireEvent.mouseDown(modelInput());
     expect(modelOption('DeepSeek Flash')).toBeTruthy();
     expect(modelOption('DeepSeek V4 Pro')).toBeTruthy();
+    expect(screen.getByText('deepseek-v4-pro', { selector: '.ink-ai-model-option .ant-typography' })).toBeTruthy();
   });
 
   it('点候选项，填进框里的是原样发接口的那个 id', () => {
@@ -745,12 +746,13 @@ describe('设置 → AI 拆解：怎么叫 AI', () => {
     expect(screen.queryByText('阿里百炼 Token Plan', { selector: '.ant-select-item-option-content' })).toBeNull();
     // 其余预置照常显示，不是整块被藏了。
     expect(screen.getByRole('checkbox', { name: 'DeepSeek' })).toBeTruthy();
-    // 关着时风险说明不占位。
-    expect(screen.queryByText(/官方文档指明/)).toBeNull();
-
+    const advanced = screen.getByText('高级选项');
+    expect(advanced.closest('details')?.open).toBe(false);
+    fireEvent.click(advanced);
+    expect(advanced.closest('details')?.open).toBe(true);
     fireEvent.click(screen.getByRole('switch', { name: '显示订阅套餐节点（Coding Plan / Token Plan）' }));
     expect(localStorage.getItem('showCodingPlans')).toBe('1');
-    expect(screen.getByText(/官方文档指明/)).toBeTruthy();
+    expect(screen.getByText(/套餐仅限/)).toBeTruthy();
     selectVendor('字节方舟 Coding Plan');
     expect(urlInput().value).toBe('https://ark.cn-beijing.volces.com/api/coding/v3/chat/completions');
   });
@@ -765,6 +767,7 @@ describe('设置 → AI 拆解：怎么叫 AI', () => {
 
   it('打开开关后点订阅套餐预置，套餐端点地址和模型一起填好', () => {
     open({ ...settings, aiMode: 'api' });
+    fireEvent.click(screen.getByText('高级选项'));
     fireEvent.click(screen.getByRole('switch', { name: '显示订阅套餐节点（Coding Plan / Token Plan）' }));
 
     selectVendor('字节方舟 Coding Plan');
@@ -1163,6 +1166,12 @@ describe('设置 → AI 拆解：厂商那一排与小分组', () => {
   it('地址落在某一家预置上时，那句「不在目录里」不出现', () => {
     api({ aiBaseUrl: 'https://api.deepseek.com/chat/completions' });
     expect(screen.queryByText(/不在厂商目录里/)).toBeNull();
+    expect(screen.getByRole('link', { name: 'API 文档' }).getAttribute('href')).toBe('https://api-docs.deepseek.com/');
+    expect(screen.getByRole('link', { name: '获取密钥' }).getAttribute('href')).toBe('https://platform.deepseek.com/api_keys');
+
+    fireEvent.change(urlInput(), { target: { value: 'https://example.com/v1' } });
+    expect(screen.queryByRole('link', { name: 'API 文档' })).toBeNull();
+    expect(screen.queryByRole('link', { name: '获取密钥' })).toBeNull();
   });
 
   /**

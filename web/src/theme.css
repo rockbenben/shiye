@@ -4275,12 +4275,62 @@ body {
 .ink-ai-vendor-bar {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
 .ink-ai-vendor-select {
-  flex: 1 1 auto;
+  flex: 1 1 12rem;
   min-width: 0;
+}
+
+.ink-ai-model-option {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.ink-ai-model-option .ant-typography {
+  font-size: 12px;
+}
+
+.ink-ai-card a.ink-ai-resource {
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+.ink-ai-connection {
+  overflow-wrap: anywhere;
+}
+
+.ink-ai-advanced {
+  margin-top: 14px;
+  padding-top: 8px;
+  border-top: 1px solid var(--workspace-line);
+}
+
+.ink-ai-advanced summary {
+  width: fit-content;
+  min-height: 24px;
+  cursor: pointer;
+  color: var(--dim);
+  line-height: 24px;
+}
+
+.ink-ai-advanced-body {
+  display: grid;
+  gap: 6px;
+  padding-top: 6px;
+}
+
+.ink-ai-advanced-body > .ant-typography {
+  font-size: 12px;
+}
+
+.ink-ai-plan-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
 }
 
 .ink-ai-chips {
@@ -4381,14 +4431,6 @@ body {
 
   .ink-ai-card {
     padding: 12px;
-  }
-
-  .ink-ai-vendor-bar {
-    flex-wrap: wrap;
-  }
-
-  .ink-ai-vendor-select {
-    flex: 1 1 100%;
   }
 }
 

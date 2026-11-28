@@ -93,15 +93,13 @@ describe('AiSettingsSection 独立组件测试', () => {
     testAi.mockResolvedValue({ ok: true });
   });
 
-  it('展示常用模型快速选型标签，点击把模型名写进**当前这一条记录**', () => {
+  it('打开模型候选，选择后把模型 ID 写进当前记录', () => {
     const { setDraft } = renderSection(baseSettings);
 
-    expect(screen.getByText('快速选型:')).toBeDefined();
-    // DeepSeek Flash 应该在推荐列表中
-    const flashTags = screen.getAllByText('DeepSeek Flash');
-    expect(flashTags.length).toBeGreaterThanOrEqual(1);
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: '模型' }));
+    expect(screen.getByText('DeepSeek Flash', { selector: '.ink-ai-model-option > div' })).toBeDefined();
 
-    fireEvent.click(screen.getByText('DeepSeek V4 Pro'));
+    fireEvent.click(screen.getByText('DeepSeek V4 Pro', { selector: '.ink-ai-model-option > div' }));
 
     expect(setDraft).toHaveBeenCalled();
     expect(setDraft.mock.calls[0][0].aiEndpoints.deepseek.model).toBe('deepseek-v4-pro');
@@ -110,17 +108,16 @@ describe('AiSettingsSection 独立组件测试', () => {
     expect(setDraft.mock.calls[0][0].aiEndpointId).toBe('deepseek');
   });
 
-  it('本地模型 (如 Ollama) 展示常见本地模型推荐标签', () => {
+  it('Ollama 的模型候选包含常见本地模型 ID', () => {
     const ollama = apiCfg('ollama', {
       ollama: { baseUrl: 'http://127.0.0.1:11434/v1/chat/completions', key: '', model: '' },
     });
     const { setDraft } = renderSection(ollama);
 
-    expect(screen.getByText('常见本地模型推荐:')).toBeDefined();
-    expect(screen.getByText('qwen2.5:7b')).toBeDefined();
-    expect(screen.getByText('deepseek-r1:8b')).toBeDefined();
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: '模型' }));
+    expect(screen.getByText('qwen2.5:7b', { selector: '.ink-ai-model-option > div' })).toBeDefined();
 
-    fireEvent.click(screen.getByText('deepseek-r1:8b'));
+    fireEvent.click(screen.getByText('deepseek-r1:8b', { selector: '.ink-ai-model-option > div' }));
     expect(setDraft).toHaveBeenCalled();
     expect(setDraft.mock.calls[0][0].aiEndpoints.ollama.model).toBe('deepseek-r1:8b');
   });
@@ -267,7 +264,8 @@ describe('AiSettingsSection 独立组件测试', () => {
 
   it('忘掉这一家：从表里去掉这一条，并把选中清空', () => {
     const { setDraft } = renderSection(apiCfg('deepseek', { deepseek, openai: { baseUrl: OPENAI, key: 'k-openai-k', model: 'm' } }));
-    fireEvent.click(screen.getByText(/忘掉这一家/));
+    fireEvent.click(screen.getByText('高级选项'));
+    fireEvent.click(screen.getByRole('button', { name: '忘掉当前配置' }));
     const next = setDraft.mock.calls[0][0] as Settings;
     expect(next.aiEndpointId).toBe('');
     expect(Object.keys(next.aiEndpoints)).toEqual(['openai']);

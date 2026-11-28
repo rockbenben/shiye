@@ -231,6 +231,19 @@ const sameEndpoint = (a: string, b: string): boolean => {
   return strip(a) !== '' && strip(a) === strip(b);
 };
 
+/** 显示当前兼容端点的文档和密钥入口，也认手填的区域端点。 */
+export function endpointResourcesFor(url: string): { docs?: string; apiKeyUrl?: string; hasModels: boolean } | undefined {
+  if (!url.trim()) return undefined;
+  for (const provider of PROVIDER_CATALOG) {
+    if (provider.protocol !== 'openai') continue;
+    const endpoint = provider.endpoints.find((entry) => sameEndpoint(url, entry.url) || sameEndpoint(url, entry.baseUrl));
+    if (endpoint) {
+      return { docs: endpoint.docs ?? provider.docs, apiKeyUrl: provider.apiKeyUrl, hasModels: provider.models.length > 0 };
+    }
+  }
+  return undefined;
+}
+
 /**
  * 在这些记录里找出「就是这个端点」的那一条。
  *

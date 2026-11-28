@@ -1,11 +1,11 @@
 import { useRef, useState, type ComponentProps, type ComponentRef, type ReactNode } from 'react';
 import {
-  Alert, AutoComplete, Button, Form, Input, InputNumber, Radio, Select, Space, Switch, Tag, Typography, type InputRef,
+  Alert, AutoComplete, Button, Form, Input, InputNumber, Radio, Select, Switch, Tag, Typography, type InputRef,
 } from 'antd';
 import { api } from '../api.js';
 import type { AiCliKind, AiEndpoint, AiThinkingLevel, Settings } from '../types.js';
 import {
-  AI_PRESET_GROUP_LABEL, activeEndpoint, commonAiPresets, customEndpointId, findEndpointByBase, modelSuggestionsFor,
+  AI_PRESET_GROUP_LABEL, activeEndpoint, commonAiPresets, customEndpointId, endpointResourcesFor, findEndpointByBase, modelSuggestionsFor,
   visibleAiPresets, type AiPreset, type AiPresetGroup,
 } from '../lib/aiPresets.js';
 import { reconcileThinking, resolveThinkingSpec } from '../lib/aiThinking.js';
@@ -120,12 +120,16 @@ export function AiSettingsSection({
   const savedUrls = savedEntries.map(([, item]) => item.baseUrl);
   const shownPresets = commonAiPresets(showCodingPlans, url, [...savedUrls, ...urlHistory], 6);
 
-  const isCustomUrl = !!url && !visibleAiPresets(true, url).some((p) => p.url === url || p.base === url);
-  const noListModelVendor = !!url
-    && visibleAiPresets(true, url).some((p) => (p.url === url || p.base === url) && p.model === '');
+  const resources = endpointResourcesFor(url);
+  const isCustomUrl = !!url.trim() && !resources;
+  const noListModelVendor = resources?.hasModels === false;
 
   const suggestions = modelSuggestionsFor(url);
   const isLocalOrNoList = noListModelVendor || /^(https?:\/\/)?(127\.0\.0\.1|localhost)([:/]|$)/i.test(url);
+  const modelOptions = suggestions.length
+    ? [...suggestions]
+    : isLocalOrNoList ? LOCAL_MODEL_RECOMMENDATIONS.map((name) => ({ value: name, label: name })) : [];
+  const exactModelId = modelOptions.some((model) => model.value.toLowerCase() === rec.model.trim().toLowerCase());
   const thinkingSpec = resolveThinkingSpec(url, rec.model);
 
   /** 替换当前记录，并清除过期的测试连接结论。 */
@@ -376,7 +380,7 @@ export function AiSettingsSection({
   return (
     <>
       <h3 className="ink-set-group">谁来拆</h3>
-      <Form.Item label="怎么叫 AI" help="本机命令行本事最大（能自己反复读文件、自己纠错），代价是这台机器上要装对应 CLI。调接口只要一个地址加密钥，任何 OpenAI 兼容的服务都行。">
+      <Form.Item label="怎么叫 AI" help="本机命令行需要先安装对应工具。调接口支持 OpenAI 兼容的 Chat Completions 服务。">
         <Radio.Group
           value={draft.aiMode}
           optionType="button"
@@ -442,35 +446,17 @@ export function AiSettingsSection({
             label={
               <div className="ink-ai-vendor-head">
                 <span>服务商</span>
-                <Space size={10}>
-                  {countConfigured > 0 && (
-                    <span className="ink-ai-saved-count">已存 {countConfigured} 家</span>
-                  )}
-                  <Typography.Link
-                    type={showCodingPlans ? undefined : 'secondary'}
-                    style={{ fontSize: 12 }}
-                    role="switch"
-                    aria-checked={showCodingPlans}
-                    aria-label="显示订阅套餐节点（Coding Plan / Token Plan）"
-                    onClick={() => {
-                      const next = !showCodingPlans;
-                      setShowCodingPlansState(next);
-                      setShowCodingPlans(next);
-                    }}
-                  >
-                    {showCodingPlans ? '已显示订阅套餐节点' : '订阅套餐节点'}
-                  </Typography.Link>
-                </Space>
+                {countConfigured > 0 && <span className="ink-ai-saved-count">已配置 {countConfigured} 家</span>}
               </div>
             }
-            help="各家地址、模型、思考强度与密钥相互独立，切走再切回来不会串味。"
           >
             <div className="ink-ai-vendor-bar">
               <Select
                 showSearch
                 aria-label="选择厂商"
                 className="ink-ai-vendor-select"
-                placeholder="搜索或切换全部厂商…"
+                placeholder="选择或搜索服务商"
+                notFoundContent="没有匹配的服务商"
                 value={selectorValue}
                 options={selectorGroups}
                 filterOption={(input, option) => {
@@ -495,15 +481,6 @@ export function AiSettingsSection({
               <Button size="middle" type="dashed" onClick={pickCustom}>
                 自定义
               </Button>
-              {draft.aiEndpointId && (
-                <Typography.Link
-                  type="danger"
-                  style={{ fontSize: 12, whiteSpace: 'nowrap' }}
-                  onClick={forgetThis}
-                >
-                  忘掉这一家
-                </Typography.Link>
-              )}
             </div>
 
             <div className="ink-ai-chips">
@@ -511,7 +488,7 @@ export function AiSettingsSection({
                 const configured = !!recordFor(p)?.rec.baseUrl.trim();
                 return (
                   <Tag.CheckableTag
-                    key={p.label}
+                    key={p.providerKey}
                     className={configured ? 'ink-ai-chip-saved' : undefined}
                     checked={picked(p)}
                     onChange={() => pickPreset(p)}
@@ -522,16 +499,17 @@ export function AiSettingsSection({
               })}
             </div>
 
-            {showCodingPlans && (
-              <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginTop: 6, marginBottom: 0 }}>
-                官方文档指明：套餐仅限在 AI 编程工具中交互式使用，在允许范围之外使用套餐的 Base URL 和 API Key 可能被识别为滥用，导致订阅停用或账号 / API Key 封禁。请确认了解风险后再开启。
-              </Typography.Paragraph>
-            )}
           </Form.Item>
 
           <Form.Item
             label="接口地址"
-            help="完整地址、或者只写到 /v1 都认；下拉里是这台机器上存过的地址。"
+            help={(
+              <>
+                {isCustomUrl && '此地址不在厂商目录里。'}
+                支持 Base URL 或完整的 Chat Completions 地址。
+                {resources?.docs && <>{' '}<Typography.Link className="ink-ai-resource" href={resources.docs} target="_blank" rel="noreferrer">API 文档</Typography.Link></>}
+              </>
+            )}
           >
             <AutoComplete
               ref={urlRef}
@@ -541,20 +519,19 @@ export function AiSettingsSection({
               filterOption={false}
               options={urlHistory.map((u) => ({ value: u }))}
               onChange={setBaseUrl}
-            />
-            {isCustomUrl && (
-              <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginTop: 4, marginBottom: 0 }}>
-                这个地址不在厂商目录里——按你自己那台服务的规矩填：完整地址、或者只写到 <code>/v1</code> 都认。
-              </Typography.Paragraph>
-            )}
+            >
+              <Input spellCheck={false} />
+            </AutoComplete>
           </Form.Item>
 
           <Form.Item
             label="模型"
             help={
-              draft.aiEndpointId
-                ? '原样发给接口，跟着这一家走。地址落在目录里某一家的端点上，就出它家那份模型清单；地址是自己填的，这里照样能自己写。'
-                : '先在上面选一家服务商（或在「接口地址」里敲一个地址），模型名才有地方放——这一格是跟着那一条记录走的。'
+              !draft.aiEndpointId
+                ? '选择服务商或填写接口地址后可用。'
+                : isLocalOrNoList
+                  ? (rec.model && noListModelVendor ? '当前模型 ID 是之前填的，请核对服务上实际安装的模型。' : '填写服务上实际安装的模型 ID。')
+                  : (suggestions.length ? '可按名称或 ID 搜索，也可以直接输入模型 ID。' : '填写服务商提供的模型 ID。')
             }
           >
             <AutoComplete
@@ -562,48 +539,22 @@ export function AiSettingsSection({
               aria-label="模型"
               disabled={!draft.aiEndpointId}
               value={rec.model}
-              placeholder="gemini-3.8-flash"
-              options={[...suggestions]}
+              placeholder={modelOptions.length ? '选择或输入模型 ID' : '输入模型 ID'}
+              options={modelOptions}
+              filterOption={(input, option) => {
+                const query = input.trim().toLowerCase();
+                return exactModelId || !!option && (option.value.toLowerCase().includes(query) || option.label.toLowerCase().includes(query));
+              }}
+              optionRender={({ data }) => (
+                <div className="ink-ai-model-option">
+                  <div>{data.label}</div>
+                  {data.label !== data.value && <Typography.Text type="secondary">{data.value}</Typography.Text>}
+                </div>
+              )}
               onChange={(v: string) => setModel(v)}
-            />
-
-            {suggestions.length > 0 && (
-              <div style={{ marginTop: 6, display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 4 }}>
-                <span style={{ fontSize: 12, color: 'var(--dim)', marginRight: 4 }}>快速选型:</span>
-                {suggestions.slice(0, 6).map((m) => (
-                  <Tag
-                    key={m.value}
-                    color={rec.model === m.value ? 'blue' : undefined}
-                    style={{ cursor: 'pointer', margin: 0, fontSize: 11 }}
-                    onClick={() => setModel(m.value)}
-                  >
-                    {m.label}
-                  </Tag>
-                ))}
-              </div>
-            )}
-
-            {suggestions.length === 0 && isLocalOrNoList && (
-              <div style={{ marginTop: 6, display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 4 }}>
-                <span style={{ fontSize: 12, color: 'var(--dim)', marginRight: 4 }}>常见本地模型推荐:</span>
-                {LOCAL_MODEL_RECOMMENDATIONS.map((name) => (
-                  <Tag
-                    key={name}
-                    color={rec.model === name ? 'blue' : undefined}
-                    style={{ cursor: 'pointer', margin: 0, fontSize: 11 }}
-                    onClick={() => setModel(name)}
-                  >
-                    {name}
-                  </Tag>
-                ))}
-              </div>
-            )}
-
-            {noListModelVendor && rec.model && (
-              <Typography.Paragraph type="warning" style={{ fontSize: 12, marginTop: 4, marginBottom: 0 }}>
-                这家目录里没有模型清单（本机跑的服务装了什么模型只有它自己知道），所以上面这个 <code>{rec.model}</code> 是之前填的——不对就改成那台机器上的名字。
-              </Typography.Paragraph>
-            )}
+            >
+              <Input spellCheck={false} />
+            </AutoComplete>
           </Form.Item>
 
           <Form.Item label="思考强度" help={thinkingHelp}>
@@ -628,9 +579,12 @@ export function AiSettingsSection({
           <Form.Item
             label="密钥"
             help={
-              draft.aiEndpointId
-                ? '只存这一家的，切到别家不会拿它去撞；读回来的是打码后的形状（改了才会覆盖）。本机跑的 Ollama / LM Studio 不要密钥，留空就行。'
-                : '先在上面选一家服务商（或在「接口地址」里敲一个地址），密钥才有地方放——它跟着那一条记录走，不是一把全局的钥匙。'
+              draft.aiEndpointId ? (
+                <>
+                  {url && !movedHost && !rec.key && !isLocalOrNoList ? '这家还没配密钥。' : '密钥随服务商配置保存。'}
+                  {resources?.apiKeyUrl && <>{' '}<Typography.Link className="ink-ai-resource" href={resources.apiKeyUrl} target="_blank" rel="noreferrer">获取密钥</Typography.Link></>}
+                </>
+              ) : '选择服务商或填写接口地址后可用。'
             }
           >
             <Input.Password
@@ -644,17 +598,12 @@ export function AiSettingsSection({
             />
             {movedHost && (
               <Typography.Paragraph type="warning" style={{ fontSize: 12, marginTop: 4, marginBottom: 0 }}>
-                这一条的地址换到了另一台机器上，密钥要重填一次——保存之后不会沿用原来那把（拿旧钥匙去敲新机器，只会回一句跟真实原因无关的 401）。
-              </Typography.Paragraph>
-            )}
-            {!movedHost && !rec.key && !isLocalOrNoList && (
-              <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginTop: 4, marginBottom: 0 }}>
-                这家还没配密钥。别家是配过的，切过去不会把这把带过来。
+                接口地址的来源已变更，密钥要重填一次。保存时会清除原密钥。
               </Typography.Paragraph>
             )}
           </Form.Item>
 
-          <Form.Item label=" " colon={false} style={{ marginBottom: 0 }}>
+          <div className="ink-ai-connection">
             <Button
               loading={aiTest.testing}
               onClick={handleTestConnection}
@@ -668,7 +617,7 @@ export function AiSettingsSection({
                 showIcon
                 message={
                   aiTest.error === null
-                    ? (aiTest.latencyMs ? `连接成功，这一家配好了。（响应耗时 ${aiTest.latencyMs}ms）` : '连接成功，这一家配好了。')
+                    ? (aiTest.latencyMs !== undefined ? `连接成功 · ${aiTest.latencyMs} ms` : '连接成功')
                     : aiTest.error
                 }
                 description={
@@ -680,7 +629,30 @@ export function AiSettingsSection({
                 }
               />
             )}
-          </Form.Item>
+          </div>
+          <details className="ink-ai-advanced">
+            <summary>{showCodingPlans ? '高级选项 · 已显示套餐节点' : '高级选项'}</summary>
+            <div className="ink-ai-advanced-body">
+              <label className="ink-ai-plan-toggle">
+                <Switch
+                  size="small"
+                  checked={showCodingPlans}
+                  aria-label="显示订阅套餐节点（Coding Plan / Token Plan）"
+                  onChange={(next) => {
+                    setShowCodingPlansState(next);
+                    setShowCodingPlans(next);
+                  }}
+                />
+                显示订阅套餐节点
+              </label>
+              <Typography.Text type="secondary">
+                套餐仅限在允许的 AI 编程工具中交互式使用。超出范围可能导致订阅停用或账号、密钥被封禁。
+              </Typography.Text>
+              {draft.aiEndpointId && (
+                <div><Button danger type="text" onClick={forgetThis}>忘掉当前配置</Button></div>
+              )}
+            </div>
+          </details>
         </div>
       )}
 

@@ -252,17 +252,40 @@ export function resolveCliInvocation(settings: { aiCli?: string; aiCliPath?: str
  * cross-spawn 自己按 PATHEXT 解析出 `.cmd`、自己走 `cmd.exe` 并把每个 argv 按 cmd 的
  * 规则转义（`%`、`&`、引号），调用签名跟原生 spawn 一样。它本来就在依赖树里
  * （electron-builder、@capacitor/cli 都依赖它），加的是一条直接依赖。
+ *
+ * ⚠️ **cross-spawn 7.1.x 起，走 cmd.exe 的 argv 里不许再有换行。** 7.1.1 在
+ * `lib/util/escape.js` 加了 `lineBreakRegExp`，四个转义出口都会抛 `TypeError`
+ * （`cannot contain line breaks when executed through cmd.exe`）——那是修
+ * GHSA-ghv9-86vm-4v8m 的命令注入。而这里的提示词（`PROMPT` 模板 + scope/delivery
+ * 尾巴）天然多行，Windows 上的 npm CLI 又全是 `.cmd` shim（必须过 cmd.exe），
+ * 所以**在过 cmd 之前要先把换行压成空格**，见 `flattenForCmd`。别用「钉回 7.0.6」
+ * 绕过：7.0.6 在 Windows 批处理里遇到换行并不会安全地把它当普通字符，而是把
+ * 命令行拆坏——提示词里拼着用户任务标题（`scopeLine`），那正是这条 GHSA 说的注入面。
  * 注意它的运行时依赖（path-key/shebang-command/shebang-regex/which/isexe）也得进
  * desktop/electron-builder.yml 的 extraResources，不然打包后 ERR_MODULE_NOT_FOUND。
  */
 function spawnStaged(spawn: Spawner, invocation: CliInvocation, cwd: string, cli?: string): ChildProcess {
   const { args, command } = invocation;
   const path = !isAbsolute(command) && /[\\/]/.test(command) ? resolve(agentCwd(), command) : command;
-  const stagedArgs = cli === 'codex' ? [args[0], '--skip-git-repo-check', ...args.slice(1)] : args;
+  const stagedArgs = flattenForCmd(cli === 'codex' ? [args[0], '--skip-git-repo-check', ...args.slice(1)] : args);
   return spawn(path, stagedArgs, {
     cwd, stdio: 'inherit', detached: spawn === crossSpawn && process.platform !== 'win32',
     env: { ...process.env, AGENT_CWD: cwd, DATA_DIR: join(cwd, 'data'), DEVICE_CONFIG: join(cwd, 'device.json') },
   });
+}
+
+/**
+ * Windows 上「要经过 cmd.exe 的 argv」把换行压成空格。纯函数、平台可注入，
+ * 只为了让 expand.test.ts 能直接钉住这条规则（真跑一遍 cmd 的用例太重）。
+ *
+ * 为什么必须压平：npm 装的 CLI 是 `.cmd` shim，cross-spawn 只能经 cmd.exe 落地，
+ * 而 cmd.exe 的命令行容不下换行——7.1.x 直接拒绝（抛 TypeError），7.0.6 及以前
+ * 是静默把命令拆成两截（GHSA-ghv9-86vm-4v8m 说的注入面）。提示词天然多行，
+ * 压成一行只是排版变化，词一个不丢；macOS/Linux 不动它。
+ */
+export function flattenForCmd(args: string[], platform: NodeJS.Platform = process.platform): string[] {
+  if (platform !== 'win32') return args;
+  return args.map((arg) => arg.replace(/[\r\n]+/g, ' '));
 }
 
 function stopCliTree(proc: ChildProcess, realSpawn: boolean): Promise<void> | undefined {

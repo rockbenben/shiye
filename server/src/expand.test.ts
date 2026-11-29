@@ -5,7 +5,7 @@ import { basename, join } from 'node:path';
 import { EventEmitter } from 'node:events';
 import type { ChildProcess } from 'node:child_process';
 import { createApp } from './app.js';
-import { createAgentRunner, parseCustomArgs, resolveCliInvocation, type Spawner } from './expand.js';
+import { createAgentRunner, flattenForCmd, parseCustomArgs, resolveCliInvocation, type Spawner } from './expand.js';
 import { pendingCliDeliveries } from './cliScopedOutbox.js';
 import { Bus, watchData } from './events.js';
 import { mergeOutbox } from './outbox.js';
@@ -536,6 +536,26 @@ describe('parseCustomArgs：解析自定义 CLI 参数模板', () => {
 
   it('模板不包含 {prompt}：在末尾追加提示词', () => {
     expect(parseCustomArgs('--execute --yes', '提示词')).toEqual(['--execute', '--yes', '提示词']);
+  });
+});
+
+describe('flattenForCmd：Windows 经 cmd.exe 的 argv 不许带换行（cross-spawn 7.1.x 的硬约束）', () => {
+  it('win32：\\r\\n / \\n 压成空格，词一个不丢', () => {
+    expect(flattenForCmd(['-p', '第一行\n第二行\r\n第三行', '--yes'], 'win32'))
+      .toEqual(['-p', '第一行 第二行 第三行', '--yes']);
+    // 连续空行只压一个空格——不让提示词里的空行变成一串空格。
+    expect(flattenForCmd(['a\n\n\nb'], 'win32')).toEqual(['a b']);
+  });
+
+  it('win32：没有换行的参数原样通过（路径、URL、JSON 片段都不该被改）', () => {
+    const args = ['-p', 'flat prompt', '--path', 'C:\\Users\\me\\a b\\cli.cmd', '{"k":"v"}'];
+    expect(flattenForCmd(args, 'win32')).toEqual(args);
+  });
+
+  it('darwin / linux：原样返回，提示词的排版不动', () => {
+    const args = ['-p', '第一行\n第二行'];
+    expect(flattenForCmd(args, 'darwin')).toEqual(args);
+    expect(flattenForCmd(args, 'linux')).toEqual(args);
   });
 });
 

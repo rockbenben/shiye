@@ -1726,8 +1726,12 @@ describe('任务行：.ink-trow-* 一个群青都不许有（.ink-trow-proposal 
     try {
       // 变异验证锚点（这次修复的唯一验收标准）：把 .ink-trow-due.ink-time-ai
       // 这条复合选择器规则删掉、退回今天这个坏状态（裸的 .ink-time-ai 单独
-      // 一条规则）——jsdom 算出来的级联赢家会变回 var(--dim)，这条断言必须红。
-      expect(getComputedStyle(el).color).toBe('var(--ink-ai)');
+      // 一条规则）——级联赢家会变回 --dim（rgb(107, 114, 128)），这条断言必须红。
+      //
+      // jsdom 31 起 getComputedStyle 会真的把 var() 解析成计算值（30 及以前
+      // 只原样返回 `var(--ink-ai)` 字符串），所以断言的是解析后的 rgb；
+      // 这比字符串断言更接近「屏幕上真的是群青」这件事。
+      expect(getComputedStyle(el).color).toBe('rgb(46, 62, 212)');
     } finally {
       document.head.removeChild(style);
       document.body.removeChild(el);

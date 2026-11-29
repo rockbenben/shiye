@@ -1178,13 +1178,28 @@ describe('CalendarFull：渲染层群青断言——真的渲染一个 FullCalen
    * 检查——群青出现在字符串**任何位置**都算命中，不要求独占整个值。
    */
   const GROUP_BLUE_HEX = '#2E3ED4';
+  /** 群青在 jsdom/浏览器里可能出现的三种算出来的写法，统一认：
+   *  - `#2E3ED4`（原样字符串，没被解析时）
+   *  - `rgb(46, 62, 212)` / `rgba(...)`（jsdom 30 及以前把 var() 解析到这一层）
+   *  - `color(srgb 0.180392 0.243137 0.831373)`（jsdom 31 起 getComputedStyle
+   *    会把 `color-mix()` 真的按 CSS Color 5 算成 color() 形式——这个形状里
+   *    没有十六进制、也没有 0-255 整数，不认它就等于对 color-mix() 那份重新失明）。
+   */
   function isGroupBlue(value: string): boolean {
     const upper = value.toUpperCase();
     if (upper.includes(GROUP_BLUE_HEX)) return true;
     // rgb(46, 62, 212) / rgba(46,62,212,...)——逗号两边空白不固定，用正则
     // 而不是逐字符相等；不要求这是整个字符串，只要出现在某个位置就算命中
     // （跟上面 includes 版本同一条道理）。
-    return /RGBA?\(\s*46\s*,\s*62\s*,\s*212\b/.test(upper);
+    if (/RGBA?\(\s*46\s*,\s*62\s*,\s*212\b/.test(upper)) return true;
+    const srgb = /COLOR\(\s*SRGB\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)/.exec(upper);
+    if (!srgb) return false;
+    const [r, g, b] = [Number(srgb[1]), Number(srgb[2]), Number(srgb[3])];
+    // 46/255、62/255、212/255——jsdom 输出 6 位小数，留 0.002 的容差足够
+    // 区分任何一个其它色相，又不会被四舍五入误判。
+    return Math.abs(r - 46 / 255) < 0.002
+      && Math.abs(g - 62 / 255) < 0.002
+      && Math.abs(b - 212 / 255) < 0.002;
   }
 
   // 对照组：先证明这套扫描夹具真的抓得到群青，不是「扫了一遍没找到」那种
@@ -1228,13 +1243,15 @@ describe('CalendarFull：渲染层群青断言——真的渲染一个 FullCalen
   });
 
   it('对照组③：color-mix(...) 里裹着群青要抓到——原来是整串相等判定，color-mix() 这种复合值不会跟 #2E3ED4 完全相等；--fc-today-bg-color 现在的真实写法就是 color-mix(in srgb, var(--ink-you) 8%, transparent) 这个形状，偷改成 var(--ink-ai) 也要能抓到', () => {
-    // 用变量间接引用，不直接把 color-mix(...) 写在 background-color 上——
-    // 实测过：jsdom 的 cssstyle 不认识 color-mix() 是一个合法的 <color>
-    // 值，直接写会导致整条声明被判定非法、整个丢弃（computed 值退回初始值，
-    // 连字符串都摸不到）；但 cssstyle 对 var() 引用本身很宽松，任何属性
-    // 挂一个 var(--x) 都会原样放行，跟 --fc-today-bg-color 在真实 theme.css
-    // 里的用法（`background-color: var(--fc-today-bg-color)`，被引用的
-    // 变量本身才是 color-mix() 表达式）是同一个形状。
+    // 用变量间接引用，跟 --fc-today-bg-color 在真实 theme.css 里的用法
+    // （`background-color: var(--fc-today-bg-color)`，被引用的变量本身才是
+    // color-mix() 表达式）同一个形状。
+    //
+    // jsdom 30 及以前：cssstyle 不认识 color-mix() 是合法 <color>，直接写在
+    // background-color 上会让整条声明被判非法丢弃，只能经 var() 间接引用。
+    // jsdom 31 起：getComputedStyle 会真的把 var() 与 color-mix() 算成
+    // `color(srgb 0.180392 0.243137 0.831373)` —— 所以 isGroupBlue 认的是那个
+    // 形状，而不是十六进制原文。
     const style = document.createElement('style');
     style.textContent = ':root { --probe-mix: color-mix(in srgb, #2E3ED4 100%, transparent); }\n.probe-colormix { background-color: var(--probe-mix); }';
     document.head.appendChild(style);

@@ -59,9 +59,11 @@ describe('holidayMark：只回答「这一天跟平常不一样吗」', () => {
     expect(holidayMark(d(2026, 8, 25))).toBeNull();
   });
 
-  it('**数据覆盖不到的年份一律不标**——chinese-days 对表外日期返回 work:true，照那个画会把 2027 国庆标成「班」，一个看起来像答案的错答案', () => {
-    expect(holidayMark(d(2027, 10, 1))).toBeNull();
-    expect(holidayMark(d(2027, 2, 6))).toBeNull();
+  it('**数据覆盖不到的年份一律不标**——chinese-days 对表外日期返回 work:true，照那个画会把 2028 国庆标成「班」，一个看起来像答案的错答案', () => {
+    // 2026-11-29 起数据表覆盖到 2027（chinese-days 1.5.10 / 2.0.0 都带了 2027 的
+    // 放假通知），所以「表外」的判据年份跟着推到 2028。
+    expect(holidayMark(d(2028, 10, 1))).toBeNull();
+    expect(holidayMark(d(2028, 2, 6))).toBeNull();
     expect(holidayMark(d(2030, 5, 1))).toBeNull();
   });
 

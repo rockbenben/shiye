@@ -108,13 +108,20 @@ export function lunarOf(d: Date): { year: number; month: number; day: number } {
 export function solarFromLunar(year: number, month: number, day: number): Date | null {
   for (let d = day; d >= 1; d--) {
     const key = `${year}-${String(month).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-    let solar: string;
+    let solar: string | undefined;
     try {
+      // chinese-days 2.0 把返回值收窄成 `string | undefined`（1.x 声明成 string，
+      // 但日期不存在时同样可能给空）。下面那句 `if (!solar) continue` 就是它。
       solar = cd.getSolarDateFromLunar(key).date;
     } catch {
       return null;
     }
-    if (!solar) return null;
+    // 2.0 起，不存在的农历日返回 `{ isLeap }` 而没有 `date`（1.x 会滚到下一
+    // 个月，靠下面那次往返验证拦下）。**这里必须 continue 而不是 return null**：
+    // 「这个月只有廿九却要排三十」正是外层 for 往下试一天的理由，早退等于把
+    // 「截到当月最后一天」这条既定约定整个作废（repeat.test.ts 的农历九月三十
+    // 就是这条）。
+    if (!solar) continue;
     const back = cd.getLunarDate(solar);
     if (back.lunarMon === month && back.lunarDay === d && !back.isLeap) {
       const [y, m, dd] = solar.split('-').map(Number);

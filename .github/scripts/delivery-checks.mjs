@@ -1,4 +1,4 @@
-// Vendored from desktop-app-standard 0.9.22 (scripts/delivery-checks.mjs) on 2026-11-19.
+// Vendored from desktop-app-standard 0.9.38 (scripts/delivery-checks.mjs) on 2026-11-29.
 // Keep it dependency-free: it reuses the app's installed js-yaml (via electron-builder).
 // Read-only source clues. Dynamic configuration and delegated helpers need review.
 import fs from 'node:fs';

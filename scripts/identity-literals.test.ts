@@ -394,9 +394,11 @@ it('builder 的 publish 指向的 owner/repo 就是仓库自己', () => {
  * 读的是 latest.yml 里的版本号，装的机器拿它跟本机版本比，对不上就永远收不到
  * 更新，而且没有任何报错。
  *
- * `release.yml` 里那道「tag 与 desktop/package.json 的版本对账」拦的是**打 tag
- * 那一刻**；这条守的是**仓库状态**——四处版本号在提交之间就已经撞散了的话，
- * 发版那一步拦到的会是另一个数，白拦。
+ * `release.yml` 那条链现在反过来：`release-version.mjs resolve` 从 tag 取版本，
+ * `apply` 在测试和打包前把它写进根/desktop 清单与锁文件——**tag 是版本源**，
+ * 仓库里写的那三个数与 tag 不一致并不拦发版，会被覆盖。但这条守的是**仓库状态**：
+ * 四处版本号在提交之间就撞散了的话，标签、Release、产物会互相说谎（上面那段
+ * 0.1.7/0.1.6 的事故就是这么来的），所以本地仍要它们四个一致。
  */
 it('应用版本号：根 / server / web / desktop 四个 package.json 写的是同一个', () => {
   const files = ['package.json', 'server/package.json', 'web/package.json', 'desktop/package.json'];

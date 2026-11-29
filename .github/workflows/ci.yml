@@ -1,13 +1,13 @@
 # 干净克隆 + npm ci + 全量测试。
 #
-# **这个 workflow 在真 runner 上跑过 17 次。** 2026-09-03 那天连红 8 次——那批改动
-# 还没跑通，「第一次 push 那次红了是预期内的」说的就是它；之后一路绿，最近一次是
-# 2026-09-26。所以「全量测试在干净环境里是绿的」这件事**已经有真 runner 上的
-# 证据**，不再只有本机这一份。
+# **这个 workflow 的旧版本在真 runner 上跑过 20 次，最近一次是 2026-10-25**（那次
+# 只有 Windows 一个 job；2026-09-03 连红 8 次是还没跑通的改动，之后一路绿）。所以
+# 「全量测试在干净环境里是绿的」在**单平台旧版**上有真 runner 证据。
 #
-# （上一版这里写的是「**这个 workflow 至今没在真 runner 上跑过一次**」——那是仓库
-# 还没有远程、workflow 刚接上的那阵子写的，那时候确实一次都还没跑过。别再照着
-# 那句话推「这套测试没被验证过」。）
+# ⚠️ **当前这份文件（三平台矩阵 + Node 26 + typecheck/构建）还没在远端跑过**：本地
+# `main` 领先 `origin/main` 很多提交，11-11 之后的所有 workflow 改动都还没 push。
+# 第一次推上去时，macOS/Linux 两条腿的结果以真 runner 为准——别拿本机 Windows 的
+# 绿当三平台都绿。
 #
 # 2026-11-11：测试矩阵扩为 Windows、macOS、Linux。此前只有 Windows 的 runner
 # 证据，新增平台是否通过以首次远程运行结果为准。路径与配置目录的平台假设应由
@@ -18,14 +18,15 @@
 # Node 26 是当前这一条发布线（2026-10 从 24 手上接过来），`engines.node` 同步
 # 改成 `>=26.0.0`（原来是 `>=24.0.0`）。
 #
-# **CI 跑的比应用自己跑的更新，这条要说清楚**：桌面端捆的 Electron 45.3.4
-# 自带 Node 24.22.3（`ELECTRON_RUN_AS_NODE=1` 跑 `process.versions.node` 核过，
-# 2026-11-19），而 CI 和开发机都跑 26——**测的是更新的那条线，不是应用内嵌的
-# 那条**。
-# 这么选的理由是：Node 26 就是当前发布线，开发机装的是它；而应用内嵌的
-# Node 由 Electron 说了算，**钉不了**（Electron 45 是当前最新版，没有更靠
-# 后的版本能带上 Node 26）。等 Electron 46 出来、它捆的是 Node 26，两边
-# 就自动齐了。
+# **CI 跑的比应用自己跑的更新，这条要说清楚**：桌面端捆的 Electron 45.5.0
+# 自带 Node 24.22.3、Chromium 156.0.8078.109（`ELECTRON_RUN_AS_NODE=1` 跑
+# `process.versions.node` 核过，2026-11-29），而 CI 钉 26——**测的是更新的那条
+# 线，不是应用内嵌的那条**。开发机的默认 node 未必是 26（本机默认就是 24.22.1，
+# 只会在 npm 里报 EBADENGINE 警告）；2026-11-29 这轮验收用 fnm 的 26.12.1
+# 跑过全量。
+# 这么选的理由是：Node 26 就是当前发布线；而应用内嵌的 Node 由 Electron 说了算，
+# **钉不了**（Electron 45 是当前最新版，没有更靠后的版本能带上 Node 26）。等
+# Electron 46 稳定（官方排期 2027-01-05，计划捆 Node 26.13.1），两边就自动齐了。
 #
 # **升 Electron 45 时核过它的破坏性变更**：这一版动的是 iframe 的
 # nodeIntegration、chrome-extension 的 preload、`chromeMediaSource: 'desktop'`
@@ -57,6 +58,14 @@
 # 不调 `document.fonts.check`、cookie 不参与业务（Chromium profile 只用
 # localStorage），通知观察者与元素泄漏是纯修复。实际变化：内嵌 Node
 # 24.22.2 → 24.22.3、Chromium 156.0.8078.80 → 156.0.8078.100。
+#
+# **升到 45.5.0（2026-11-29）**：区间是 45.4.1（ANGLE/Chromium/Dawn/FFmpeg/
+# PDFium/V8 上游回补，#55907）+ 45.5.0（Chromium 156.0.8078.109；macOS 新增
+# `prefersAnimatedImagesStartPaused`，以及 Web Audio `cancelAndHoldAtTime`、
+# `webFrame.setSpellCheckProvider`、无 signal 的 `dialog.showMessageBox`、
+# `prefers-contrast` 四处修复）。本仓不调 `getAnimationSettings`、不用 Web Audio
+# 与 `webFrame`、只用 `dialog.showErrorBox`、不用 `prefers-contrast`，四条都不
+# 适用；实际收益是 Chromium 109 的安全性/稳定性回补。
 #
 # 顺带记一笔：改之前在 node 20.20.2 上实跑过 1852 条，全绿——所以那次收窄
 # 不是因为 20 跑不过，是因为「声明支持而 CI 不跑」和「不声明」之间，
@@ -119,6 +128,14 @@ jobs:
           cache: npm
 
       - run: npm ci
+
+      # NSIS 安装/卸载向导必须固定英文（house style）。静态审计对 YAML 只能报
+      # 「未验证」；这一步在装好依赖的环境里解析 electron-builder.yml，核对
+      # nsis.installerLanguages == [en_US] 且 displayLanguageSelector == false。
+      # 脚本只读、复用 electron-builder 自带的 js-yaml。Release 的 validate job
+      # 也跑同一份（那里的 tag 门禁），这边提前到每次 push/PR 就能发现配置被改坏。
+      - name: 校验 NSIS 安装界面语言
+        run: npm run check:installer
 
       # runner 的规格。`vitest.config.ts` 的 MAX_WORKERS 是按核数算的，出问题时
       # 要能对着这几个数看——第二、三次 CI 红在「一个 worker 非正常退出」，而

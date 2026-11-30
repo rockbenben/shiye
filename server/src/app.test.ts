@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { EventEmitter } from 'node:events';
 import type { ChildProcess } from 'node:child_process';
 import { execFile } from 'node:child_process';
@@ -9,6 +10,7 @@ import { ALLOWED_ORIGINS, API_VERSION, createApp } from './app.js';
 import { Bus } from './events.js';
 import { mergeOutbox } from './outbox.js';
 import { inboxVersion } from './inboxVersion.js';
+import { notifyCommand } from './reminder.js';
 import * as store from './store.js';
 import { DEFAULT_SETTINGS, deviceConfigPath, ensureDataFiles, newTask, nowIso, paths, readInbox, readInsights, readProposals, readTasks, readTrash, writeInbox, writeLists, writeTrash, writeInsights, writeProposals, writeSettings, writeTasks, type Repeat, type Settings, type Task, type InboxItem, type Proposal } from './store.js';
 import { listConflicts } from './entityStore.js';
@@ -17,9 +19,8 @@ import type { Spawner } from './expand.js';
 import { MAX_ATTACHMENT_BYTES, listAttachments, resolveAttachment } from './attachments.js';
 
 // POST /api/desktop/notify-failed 会经 reminder.ts 的 toastRaw() 走
-// execFile('powershell', ...)——测试环境里没有 PowerShell 可执行。mock 掉，
-// 跟 reminder.test.ts 是同一套做法（importOriginal 透传，别的测试用不到
-// child_process 的别的导出，但保留总比整个替换掉安全）。
+// execFile 补发本机通知。和 reminder.test.ts 一样，只替换 execFile，
+// 让测试记录命令和参数，避免真的执行系统通知。
 vi.mock('node:child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:child_process')>();
   return {
@@ -309,26 +310,28 @@ describe('CORS：只放行手机 WebView 的两个 origin', () => {
 });
 
 // 桌面端「在线」（SSE 连接活着）不等于它自己的 Electron 通知真的弹出来了——
-// 这条路由是它弹失败时的上报口，服务端就地补发一条 PowerShell。这条不依赖
+// 这条路由是它弹失败时的上报口，服务端按平台补发一条系统通知。这条不依赖
 // bus，用不到 createApp(bus)，走的是顶层 beforeEach 建的那个 app。
 describe('POST /api/desktop/notify-failed', () => {
   beforeEach(() => {
     vi.mocked(execFile).mockClear();
   });
 
-  it('title/body 齐全 → 起一次 PowerShell，标题/正文原样传给 toast.ps1', async () => {
-    const res = await post('/api/desktop/notify-failed', { title: '交房租', body: '该做这件事了' });
+  it('title/body 齐全 → 调用一次当前平台的通知命令，传入标题和正文', async () => {
+    const title = '交房租';
+    const body = '该做这件事了';
+    const res = await post('/api/desktop/notify-failed', { title, body });
 
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ ok: true });
     expect(execFile).toHaveBeenCalledTimes(1);
-    const [cmd, args] = vi.mocked(execFile).mock.calls[0];
-    expect(cmd).toBe('powershell');
-    expect(args as string[]).toContain('交房租');
-    expect(args as string[]).toContain('该做这件事了');
+    // 各平台的命令格式由 reminder.test.ts 覆盖，这里验证路由传过来的文案。
+    const script = fileURLToPath(new URL('../../scripts/toast.ps1', import.meta.url));
+    const expected = notifyCommand(process.platform, title, body, script)!;
+    expect(execFile).toHaveBeenCalledWith(expected.cmd, expected.args, expect.any(Function));
   });
 
-  it('title 缺失或全是空白 → 400，不起 PowerShell', async () => {
+  it('title 全是空白 → 400，不调用通知命令', async () => {
     const res = await post('/api/desktop/notify-failed', { title: '   ', body: 'x' });
 
     expect(res.status).toBe(400);

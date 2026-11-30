@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { existsSync, mkdtempSync, realpathSync, renameSync, rmSync, watch, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, watch, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Bus, watchData } from './events.js';
@@ -153,7 +153,8 @@ describe('watchData', () => {
     // 用长的，`invalidate(join(dir, table))` 的键会跟 entityStore 的对不上。
     dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'todo-watch-')));
     process.env.DATA_DIR = dir;
-    ensureDataFiles();
+    // macOS 可能把刚建好的子目录也报给 watcher。各用例只创建需要的目录，
+    // 检查顶层临时文件和备份文件的用例从空目录开始。
   });
 
   /**
@@ -187,6 +188,7 @@ describe('watchData', () => {
   });
 
   it('写 data/tasks/<id>.json 会广播一条 data-changed（file 是 tasks）—— 锁住递归监听', async () => {
+    mkdirSync(paths().tasks);
     const bus = new Bus();
     const seen: unknown[] = [];
     bus.subscribe((e, d) => { if (e === 'data-changed') seen.push(d); });
@@ -210,6 +212,7 @@ describe('watchData', () => {
    * 现在 `.ics` 也要跟着重写，更不能漏。
    */
   it('写 data/countdowns/<id>.json 也广播一条（file 是 countdowns）', async () => {
+    mkdirSync(paths().countdowns);
     const bus = new Bus();
     const seen: unknown[] = [];
     bus.subscribe((e, d) => { if (e === 'data-changed') seen.push(d); });
@@ -231,7 +234,8 @@ describe('watchData', () => {
     expect(seen).toEqual([]);
   });
 
-  it('连着写多次只广播一条 —— Windows 一次写会连发好几个事件', async () => {
+  it('连着写同一张表多次只广播一条', async () => {
+    mkdirSync(paths().tasks);
     const bus = new Bus();
     const seen: unknown[] = [];
     bus.subscribe((e, d) => { if (e === 'data-changed') seen.push(d); });
@@ -244,6 +248,7 @@ describe('watchData', () => {
   });
 
   it('外部直接改 data/tasks/<id>.json 之后，readTasks() 读到的是新内容 —— 缓存失效不能晚于广播', async () => {
+    mkdirSync(paths().tasks);
     const original = newTask({ id: 'cache-me', title: '原始标题' });
     const file = join(paths().tasks, `${original.id}.json`);
     writeFileSync(file, `${JSON.stringify(original, null, 2)}\n`, 'utf8');
@@ -282,6 +287,7 @@ describe('watchData', () => {
   });
 
   it('监听器自己挂掉（fs.watch 报 error）之后，缓存退化成每次都读盘——不用重启服务，也不用等谁再调用 invalidate', () => {
+    mkdirSync(paths().tasks);
     const original = newTask({ id: 'watcher-error-probe', title: '原始标题' });
     const file = join(paths().tasks, `${original.id}.json`);
     writeFileSync(file, `${JSON.stringify(original, null, 2)}\n`, 'utf8');
@@ -309,6 +315,7 @@ describe('watchData', () => {
   });
 
   it('共享目录轮询跳过临时文件和未改动的坏文件，原子替换后重新合并', () => {
+    ensureDataFiles();
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     try {
       const bus = new Bus();
@@ -338,6 +345,7 @@ describe('watchData', () => {
   });
 
   it('outbox-*.json 出现不走 data-changed，走合并——合并完成后才看到 tasks 那一轮 data-changed', async () => {
+    ensureDataFiles();
     const source = { id: 'inbox-1', text: 'x', createdAt: '2026-08-01T00:00:00.000Z', processed: false, taskIds: [] };
     writeInbox([source]);
     const bus = new Bus();
@@ -403,6 +411,7 @@ describe('watchData', () => {
   });
 
   it('两个 outbox-*.json 前后脚写入，共用一次去抖，一次合并里都处理到', async () => {
+    ensureDataFiles();
     const [first, second] = [
       { id: 'inbox-1', text: 'x', createdAt: '2026-08-01T00:00:00.000Z', processed: false, taskIds: [] },
       { id: 'inbox-2', text: 'y', createdAt: '2026-08-01T00:00:00.000Z', processed: false, taskIds: [] },

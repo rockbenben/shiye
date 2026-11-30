@@ -16,8 +16,9 @@ describe('AI 可用性检查：只读，不启动 CLI', () => {
   it('Windows 上 .cmd/.bat 也算 ready——CLI 是 cross-spawn 起的，它会经 cmd.exe 落地；目录和别的扩展名不算', () => {
     const dir = mkdtempSync(join(tmpdir(), 'shiye-cli-check-'));
     try {
-      const cmd = join(dir, 'fake-cli.cmd');
-      writeFileSync(cmd, '@echo off\r\n', 'utf8');
+      // 模拟 Windows 查找规则时，accessSync 和文件名仍由宿主文件系统校验。
+      const cmd = join(dir, 'fake-cli.CMD');
+      writeFileSync(cmd, '@echo off\r\n', { encoding: 'utf8', mode: 0o755 });
       // 显式路径：cross-spawn 认得 .cmd。老版本只认 .exe/.com，于是「检查说没接上、
       // 点下去却能跑」——这条断言钉的就是那个错。
       expect(commandExists(cmd, { platform: 'win32' })).toBe(true);
@@ -25,10 +26,10 @@ describe('AI 可用性检查：只读，不启动 CLI', () => {
       expect(commandExists('fake-cli', { platform: 'win32', env: { PATH: dir } })).toBe(true);
       // PATHEXT 里没有的扩展名不认。
       const txt = join(dir, 'fake-cli.txt');
-      writeFileSync(txt, '', 'utf8');
+      writeFileSync(txt, '', { mode: 0o755 });
       expect(commandExists(txt, { platform: 'win32' })).toBe(false);
       // 目录不算可执行文件（Windows 上 X_OK 对目录也会通过）。
-      const folder = join(dir, 'fake-dir');
+      const folder = join(dir, 'fake-dir.CMD');
       mkdirSync(folder);
       expect(commandExists(folder, { platform: 'win32' })).toBe(false);
     } finally {

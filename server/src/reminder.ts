@@ -483,7 +483,7 @@ export function prepareRecoverySummary(cutoff: Date): Briefing | null {
     report = {
       id, kind: 'recovery', from: queued?.from ?? day, through: day, createdAt: stamp,
       sections: [
-        { title: '仍待拆解', items: pending.map((item) => ({
+        { title: '仍待整理', items: pending.map((item) => ({
           text: item.text.trim().slice(0, 120), recordIds: [item.id],
         })) },
         { title: '错过的重要提醒', items: important },
@@ -502,7 +502,7 @@ export async function fireRecoverySummary(bus: Bus, report: Briefing, now = new 
   const settings = readSettings();
   const [pending, reminders] = report.sections;
   const lines = [
-    pending.items.length ? pending.items.length + ' 条记录仍待拆解' : '',
+    pending.items.length ? pending.items.length + ' 条记录仍待整理' : '',
     reminders.items.length ? '错过 ' + reminders.items.length + ' 项重要提醒：' + summarizeTitles(reminders.items) : '',
   ];
   await publishBriefing(bus, settings, now, report.id, 'recovery-summary', {

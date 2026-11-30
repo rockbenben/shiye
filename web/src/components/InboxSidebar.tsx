@@ -57,7 +57,7 @@ interface Props {
    */
   aiBlocked: string | null;
   /**
-   * 已拆解的条目点回它拆出来的任务：按 id 现取标题。取不到（任务被删了）就
+   * 已整理的条目点回它拆出来的任务：按 id 现取标题。取不到（任务被删了）就
    * 不画入口——点进去没有结果的按钮比不给入口更糟。
    *
    * **是函数不是整张表**：表要在 App 顶层读遍所有标题，一条坏数据会把整个
@@ -242,9 +242,9 @@ function InboxRow({ x, now, taskTitle, onOpenTask, onSplit, onDelete, onRedo, on
     } catch (e) {
       // 保存失败就把编辑框留着、草稿原样在——同一条教训，见 TaskBoard 的 save()。
       // 这里最常见的失败原因就是服务端那句「已处理的条目不能改文字」——AI 在
-      // 编辑器开着的时候把这条拆解掉了，条目还留在未处理列表里没被挪进已拆解
-      // 折叠面板（下面的 onEditingChange 把它按住了），用户点「取消」退出编辑
-      // 态之后就能看到这一行变成「重新拆解」，跟提示文字说的下一步对得上。
+      // 编辑器开着的时候把这条整理掉了，条目还留在未处理列表里（下面的
+      // onEditingChange 把它按住了），用户点「取消」退出编辑态之后就能看到
+      // 这一行变成「重新拆解」，跟提示文字说的下一步对得上。
       void message.error((e as Error).message);
     } finally {
       setSaving(false);
@@ -305,7 +305,7 @@ function InboxRow({ x, now, taskTitle, onOpenTask, onSplit, onDelete, onRedo, on
                 <Button key="split-c" size="small" type="text" disabled={splitting} onClick={cancelSplit}>取消</Button>,
               ]
             : [
-              // 只有未处理的条目能改文字——已拆解的条目改原文不会重拆，编辑了也没有
+              // 只有未处理的条目能改文字——已整理的条目改原文不会重拆，编辑了也没有
               // 意义，服务端那边也这么挡（PATCH /api/inbox/:id）。已处理的条目原来
               // 就有的「重新拆解」按钮还在，翻回未处理之后就能编辑了。
               ...(x.processed
@@ -313,7 +313,7 @@ function InboxRow({ x, now, taskTitle, onOpenTask, onSplit, onDelete, onRedo, on
                   // **AI 判「这不是任务」的时候，把「变成任务」补回来。**
                   // 那一刻的形状是 `processed: true` + `taskIds: []`
                   // （`server/src/outbox.ts` 的 `mergeOutbox` 把这两样一起落盘）：条目从
-                  // 「待拆解」消失、掉进折叠的「已拆 N 条」，行上写着「已拆 0 条」，
+                  // 「待整理」消失、行上变成「已拆 N 条」（0 条那档写「已整理」），
                   // 而这一行的动作只剩「重新拆解」和「删除」——**用户唯一顺手的
                   // 路恰好没了**。想回到有出口的状态得先猜出「重新拆解」、填一句
                   // 说明、再等 92 秒。
@@ -395,7 +395,7 @@ function InboxRow({ x, now, taskTitle, onOpenTask, onSplit, onDelete, onRedo, on
           autoSize={{ minRows: 1, maxRows: 6 }}
           autoFocus
           onKeyDown={(e) => {
-            // 跟收件箱输入框同一套键位：回车换行，Ctrl+回车保存。
+            // 跟记录页的随手记输入框同一套键位：回车换行，Ctrl+回车保存。
             if (e.key !== 'Enter' || !(e.ctrlKey || e.metaKey)) return;
             e.preventDefault();
             void save();
@@ -453,9 +453,9 @@ function InboxRow({ x, now, taskTitle, onOpenTask, onSplit, onDelete, onRedo, on
             </div>
           ))}
           <div className="ink-note-meta">
-            {/* 已拆解的报「拆出了几条」——那是这条记录的产出，有信息量。
-                还没拆的什么都不用报：它就在「待拆解」那一节里，小标题连计数
-                都写着了，每条再挂一个「待拆解」是同屏第三遍。原来那个标记还
+            {/* 已整理的报「拆出了几条」——那是这条记录的产出，有信息量。
+                还没整理的什么都不用报：它就在「待整理」那一节里，小标题连计数
+                都写着了，每条再挂一个「待整理」是同屏第三遍。原来那个标记还
                 用的是过期橙——「还没拆」是新笔记的正常状态，不是警报，
                 把警报色花在这上面，看板上真过期的时候橙色就不说明问题了。 */}
             {x.processed && (

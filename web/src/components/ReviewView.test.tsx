@@ -182,7 +182,7 @@ describe('ReviewView：这一周该过一遍的', () => {
   it('列出该看的那几行，点了切过去', () => {
     const onGo = show([task({ id: 'a', due: daysAgo(3) })]);
     expect(screen.getByRole('heading', { name: '这一周该过一遍的' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: /1 条待拆解/ }));
+    fireEvent.click(screen.getByRole('button', { name: /1 条待整理/ }));
     // 第二个参数是「跳过去之前先设成这个筛选」——收件箱那一行不带（它那个
     // 去处本来就只装那一类），所以是 undefined，不是「没传」。
     expect(onGo).toHaveBeenCalledWith('inbox', undefined);
@@ -247,7 +247,7 @@ describe('ReviewView：清单那几行带着筛选跳', () => {
  *
  * 它取代的是一句指路（「在这个文件夹里敲 /review」）——那句话既没说是哪个
  * 工具，也没说是哪个文件夹，使用者看不懂。换成按钮后，防误触靠的不是确认框，
- * 是【没东西可回顾时置灰】——跟「立即拆解」在待拆解为 0 时置灰是同一个做法。
+ * 是【没东西可回顾时置灰】——跟「立即整理」在待整理为 0 时置灰是同一个做法。
  */
 describe('ReviewView：让 AI 回顾一遍', () => {
   const NOW = new Date('2026-08-25T12:00:00.000Z');
@@ -618,7 +618,7 @@ describe('ReviewView：一拖再拖', () => {
 });
 
 /**
- * 同「立即拆解」那一条：这两颗原来只按「有没有活儿」置灰，配置没配或连不上服务
+ * 同「立即整理」那一条：这两颗原来只按「有没有活儿」置灰，配置没配或连不上服务
  * 时照样亮着。判据在 `lib/aiReady.ts`。
  */
 describe('ReviewView：AI 跑不了的时候那两颗', () => {

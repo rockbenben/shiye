@@ -283,7 +283,7 @@ describe('mergeOutbox：inboxId 找不到', () => {
 describe('mergeOutbox：inboxId 已经 processed —— 幂等', () => {
   it('已经标成 processed:true 的条目整条跳过，不二次入库、不碰 inbox 那一条', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    // 模拟：这条收件箱记录已经被前一次拆解处理过了（比如网页「立即拆解」跟终端
+    // 模拟：这条收件箱记录已经被前一次拆解处理过了（比如网页「立即整理」跟终端
     // 里的 /expand 前后脚都在跑，两边各自写了一份 outbox）。
     writeInbox([{ ...inboxItem(), processed: true, taskIds: ['old-task'] }]);
     writeOutbox([{ inboxId: 'inbox-1', inboxVersion: fixtureVersion, tasks: [rawTask({ id: 'dup-task', title: '重复拆出来的' })] }]);
@@ -393,7 +393,7 @@ describe('mergeOutbox：多个文件', () => {
 
 describe('mergeOutbox：空数组', () => {
   it('直接删掉，不算错——但要广播「收件箱里没有要拆的」，不能一声不吭', () => {
-    // 之前这里断言「不广播状态」：那正是 C 类静默失败——用户点了「立即拆解」
+    // 之前这里断言「不广播状态」：那正是 C 类静默失败——用户点了「立即整理」
     // 等了 90 秒，AI 看了一圈发现收件箱是空的，写了个空数组交差，界面上却什么
     // 反应都没有，跟卡住了长得一模一样。现在要求给一条诚实的、不吓人的提示。
     writeOutbox([]);
@@ -435,8 +435,8 @@ describe('mergeOutbox：AI 判断都不是任务（C：produced-nothing 的另�
     // 只是判断都不算任务，两种「没有新任务」不能共用一句话糊弄过去。
     //
     // 末尾那一句是**差清单第 12 条**：光报「没有产出新任务」，用户不知道是哪一条
-    // 被判成了「不是一件要做的事」——那些条目从「待拆解」消失、掉进折叠的
-    // 「已拆解」，得自己翻才找得到。
+    // 被判成了「不是一件要做的事」——那些条目从「待整理」里消失，行上只剩
+    // 一句「已整理」，不主动说就找不到。
     expect(seen).toEqual([{
       state: 'skipped',
       message: 'AI 跑完了，但没有产出新任务（可能是内容都不算需要拆的任务，或者对应的任务已经存在）'
@@ -448,7 +448,7 @@ describe('mergeOutbox：AI 判断都不是任务（C：produced-nothing 的另�
    * **差清单第 12 条的正题**：3 条待拆、拆出 1 条，那 2 条去了哪儿？
    *
    * 横幅只报「新增 1 个任务」的话，用户完全看不出另外 2 条被 AI 判成了
-   * 「不是一件要做的事」——它们躺在折叠的「已拆解」里，**只有界面知道**。
+   * 「不是一件要做的事」——它们留在记录里、行上只有一句「已整理」，**只有界面知道**。
    */
   it('拆出一部分、其余被判成「不是任务」：横幅说清是几条', () => {
     writeInbox([inboxItem({ id: 'i1' }), inboxItem({ id: 'i2' }), inboxItem({ id: 'i3' })]);

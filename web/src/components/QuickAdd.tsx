@@ -99,7 +99,7 @@ export function QuickAdd({ onCreate, view, boardFilter, now, defaults, indent, l
 
   const smart = useMemo(() => parseIgnoring(text, now, defaults.smart, ignored), [text, now, defaults.smart, ignored]);
   const smartOn = !smartOff && smart.hits.length > 0;
-  // 草稿怎么拼**搬去了 lib/composeDefaults.ts 的 smartDraft**——收件箱里
+  // 草稿怎么拼**搬去了 lib/composeDefaults.ts 的 smartDraft**——记录里
   // 「变成任务」要拼的是同一份，两处各写一份迟早分叉，理由写在那儿。
   // 这里还留着 `smart`：下面那颗「智能识别按掉」的开关要读 `smart.hits`
   // 决定出不出现，那是这一行独有的东西，不属于草稿本身。

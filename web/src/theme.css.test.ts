@@ -2923,13 +2923,13 @@ describe('间距：相邻块叠出来的总空白有上限', () => {
 });
 
 /**
- * 收件箱那一栏的小标题和「立即拆解」那颗按钮。
+ * 记录那一栏的小标题和「立即整理」那颗按钮。
  *
- * 原来这条 flex 是 `space-between` + `gap: 12px`：1440px 上「待拆解」右缘在
+ * 原来这条 flex 是 `space-between` + `gap: 12px`：1440px 上「待整理」右缘在
  * x=419，按钮左缘在 x=791——**中间空 371px**。那颗按钮跟它服务的那一栏在版面上
  * 没有任何关系，读起来像属于右边另一栏。这条守卫钉的就是别再回到 space-between。
  */
-describe('收件箱「待拆解」那一行：按钮贴着它服务的标签', () => {
+describe('记录「待整理」那一行：按钮贴着它服务的标签', () => {
   it('justify-content 是 flex-start、间距 8px——不是把按钮推到另一端', () => {
     const m = bare.match(/\n\.ink-pending-head\s*(?=[,{])[^{}/]*\{([^}]*)\}/);
     expect(m, '.ink-pending-head 规则不见了').not.toBeNull();

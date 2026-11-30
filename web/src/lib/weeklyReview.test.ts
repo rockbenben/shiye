@@ -19,7 +19,7 @@ describe('weeklyReview：这一周该过一遍的', () => {
     expect(weeklyReview([task({ id: 'a' })], [], NOW)).toEqual([]);
   });
 
-  it('收件箱只数没处理的', () => {
+  it('记录只数没处理的', () => {
     const rows = weeklyReview([], [...inbox(2), ...inbox(3, true)], NOW);
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ key: 'inbox', count: 2, go: 'inbox' });
@@ -90,7 +90,7 @@ describe('weeklyReview：这一周该过一遍的', () => {
     expect(rows[0].text).toContain(String(days));
   });
 
-  it('过期和收件箱那两行不带筛选——它们各自的去处本来就只装那一类', () => {
+  it('过期和记录那两行不带筛选——它们各自的去处本来就只装那一类', () => {
     const rows = weeklyReview([task({ id: 'a', due: daysAgo(3) })], inbox(1), NOW);
     expect(rows.every((r) => r.filter === undefined)).toBe(true);
   });

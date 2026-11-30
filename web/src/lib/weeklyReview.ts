@@ -118,11 +118,11 @@ export function weeklyReview(tasks: Task[], inbox: InboxItem[], now: Date): Revi
   //
   // **这一屏六行的句式是一条：「数字 + 量词 + 什么事」。** 原来第一行写成
   // 「收件箱还有 2 条没处理」——数字夹在句子中间，而它下面五行全是「2 条…」
-  // 开头，扫读的时候眼睛要在一屏里换两套找数字的办法。「待拆解」跟顶部导航、
+  // 开头，扫读的时候眼睛要在一屏里换两套找数字的办法。「待整理」跟顶部导航、
   // 收件箱那一栏的小标题是同一个词，不在这儿另起一套叫法。
   const unprocessed = inbox.filter((x) => !x.processed).length;
   if (unprocessed > 0) {
-    rows.push({ key: 'inbox', count: unprocessed, go: 'inbox', text: `${unprocessed} 条待拆解` });
+    rows.push({ key: 'inbox', count: unprocessed, go: 'inbox', text: `${unprocessed} 条待整理` });
   }
 
   // ② 过期的。判据复用 `countStale`（就是卡片上那个红标签的条件），不另定义。

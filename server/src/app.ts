@@ -500,7 +500,7 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
     const i = all.findIndex((x) => x.id === c.req.param('id'));
     if (i < 0) return c.json({ error: '没有这一条' }, 404);
 
-    // 只有未处理的条目能改文字：已拆解的条目任务已经生成了，改原文不会重拆，
+    // 只有未处理的条目能改文字：已整理的条目任务已经生成了，改原文不会重拆，
     // 编辑了也没有意义。**想要一个不一样的拆法，走「重新拆解」那颗按钮**——
     // 那儿能直接写一句「哪儿不对」（见下面 /redo 那条路由），比回头改原话直接。
     if (text !== undefined && all[i].processed) {
@@ -557,7 +557,7 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
     const item = inbox[i];
     const existingTaskIds = Array.isArray(item.taskIds) ? item.taskIds : [];
     if (item.processed && existingTaskIds.length > 0) {
-      return c.json({ error: '这条已经拆过了，去「已拆解」里看它拆出来的任务' }, 409);
+      return c.json({ error: '这条已经整理过了，去记录里看它拆出来的任务' }, 409);
     }
 
     const all = readTasks();
@@ -1409,7 +1409,7 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
      * 所有未处理的条目标进 `attempted`（那是对的，防重试风暴），然后红横幅说
      * 「设置里的 AI 模型名还没填」。用户照着做——打开设置、填上、保存——**然后
      * 什么都不会发生**：那些条目还在 `attempted` 里，`evaluate()` 筛出来是空的，
-     * 自动拆解对这批积压永久失效，直到他手动点一次「立即拆解」、或者记一条新的、
+     * 自动拆解对这批积压永久失效，直到他手动点一次「立即整理」、或者记一条新的、
      * 或者重启服务。横幅让他做的那件事恰恰不管用。
      *
      * 判据是「这几格变了没有」，不是「保存了没有」：改番茄钟时长不该顺带把一批
@@ -1725,7 +1725,7 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
 
   app.post('/api/expand', (c) => {
     /**
-     * **收件箱里没有待拆解的条目就不跑。** 界面上那颗按钮本来就按「还有几条没拆」
+     * **记录里没有待整理的条目就不跑。** 界面上那颗按钮本来就按「还有几条没整理」
      * 禁用着（`InboxSidebar.tsx` 的 `pendingCount`），这道是防**按钮之外
      * 的调用方**：局域网里那台手机、脚本、或者一份停在旧状态的页面——它们报上来的
      * 「该拆了」不一定还是真的。白起一个 AI 进程读一份空收件箱，代价是一次额度，
@@ -1735,7 +1735,7 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
      * 清空（那等于让已经试过的条目重新排上一轮）。
      */
     if (!readInbox().some((x) => !x.processed)) {
-      return c.json({ error: '收件箱里没有待拆解的条目，这一趟不跑' }, 409);
+      return c.json({ error: '记录里没有待整理的条目，这一趟不跑' }, 409);
     }
     // 手动触发不受自动拆解的重试限制，而且不管这次 start() 成不成功（单飞锁
     // 可能把它 409 掉）都清空尝试记录——用户明确要求重来就是重来，这个「重来」

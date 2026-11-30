@@ -440,7 +440,7 @@ const unlocked = {
     const item = inbox[i];
     const existing = Array.isArray(item.taskIds) ? item.taskIds : [];
     if (item.processed && existing.length > 0) {
-      throw new Error('这条已经拆过了，去「已拆解」里看它拆出来的任务');
+      throw new Error('这条已经整理过了，去记录里看它拆出来的任务');
     }
     for (const p of patches) {
       if (!p.title?.trim()) throw new Error('标题不能为空');

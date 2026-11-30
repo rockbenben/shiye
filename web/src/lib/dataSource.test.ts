@@ -604,7 +604,7 @@ describe('localApi：离线读 / 离线写 / 写完读回来', () => {
   it('inboxToTasks：已经拆过且有任务时拒绝，一条都不写——不能覆盖 AI 写下的 taskIds', async () => {
     await localInbox.write([inboxItem({ id: 'i1', processed: true, taskIds: ['t-ai'] })]);
 
-    await expect(localApi.inboxToTasks('i1', [{ title: '再拆一条' }])).rejects.toThrow(/已经拆过/);
+    await expect(localApi.inboxToTasks('i1', [{ title: '再拆一条' }])).rejects.toThrow(/已经整理过/);
 
     expect(await localApi.tasks()).toEqual([]);
     expect((await localApi.inbox())[0].taskIds).toEqual(['t-ai']);

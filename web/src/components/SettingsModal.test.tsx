@@ -956,7 +956,7 @@ describe('SettingsModal：导入数据', () => {
 
     // 条数：任务夹具正好 1 条；三句警告里的附件那句也要在。
     await waitFor(() => expect(screen.getByText(/任务 1 条/)).toBeTruthy());
-    expect(screen.getByText(/收件箱 1 条/)).toBeTruthy();
+    expect(screen.getByText(/记录 1 条/)).toBeTruthy();
     expect(screen.getByText(/附件文件不会被恢复/)).toBeTruthy();
 
     fireEvent.click(replaceBtn()!);

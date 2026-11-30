@@ -254,7 +254,7 @@ describe('离线改的东西回到局域网真的推得回去（不 mock 中间�
     await localInbox.write([gone]);
 
     const backOnline = await mountOffline();
-    fireEvent.click(screen.getByRole('button', { name: /^记录/ }));
+    fireEvent.click(screen.getByRole('button', { name: '记录' }));
     await waitFor(() => expect(within(inboxPanel()).getByText('买菜')).toBeTruthy());
     // btnIn 而不是 getByRole：antd 会往「恰好两个汉字、没有图标」的按钮里插一个
     // 空格（应用本体在 main.tsx 关掉了，测试不经那层 ConfigProvider）。

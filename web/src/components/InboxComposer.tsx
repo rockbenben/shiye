@@ -19,7 +19,7 @@ interface Props {
   draftRef?: { current: string };
 }
 
-/** 随手丢一句话进收件箱。不要求格式，格式是 AI 的活。 */
+/** 随手丢一句话进记录。不要求格式，格式是 AI 的活。 */
 export function InboxComposer({ onSubmit, compact = false, draftRef }: Props) {
   const { message } = AntApp.useApp();
   const [text, setTextState] = useState(() => draftRef?.current ?? '');

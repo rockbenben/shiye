@@ -121,7 +121,7 @@ const parseTags = (s: string): string[] =>
  * 不是 `proposals` 这种他看不懂的内部字段名。
  */
 const IMPORT_LABELS: Record<string, string> = {
-  inbox: '收件箱', tasks: '任务', settings: '设置', proposals: 'AI 建议', lists: '清单',
+  inbox: '记录', tasks: '任务', settings: '设置', proposals: 'AI 建议', lists: '清单',
   folders: '文件夹', countdowns: '纪念日', insights: '观察', trash: '垃圾箱',
 };
 const REQUIRED_KEYS = Object.keys(IMPORT_LABELS);
@@ -630,7 +630,7 @@ export function SettingsModal({ open, value, onClose, onSave, navOptions, navMod
           {section === 'defaults' && (
             <>
               <Typography.Paragraph type="secondary" style={{ marginTop: 0, fontSize: 12 }}>
-                这几项<b>只影响手工建的那条路</b>（列表顶上那一行「添加任务」、新任务表单，以及收件箱里的「变成任务」「拆成多条」）。AI 拆出来的任务归哪个清单、排哪一天，是它读了你那句话之后的判断，不该被这台机器上的一个偏好盖掉。
+                这几项<b>只影响手工建的那条路</b>（列表顶上那一行「添加任务」、新任务表单，以及记录里的「变成任务」「拆成多条」）。AI 拆出来的任务归哪个清单、排哪一天，是它读了你那句话之后的判断，不该被这台机器上的一个偏好盖掉。
               </Typography.Paragraph>
               <Form.Item label="默认清单">
                 <Select

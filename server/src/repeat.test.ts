@@ -164,7 +164,7 @@ describe('nextOccurrence', () => {
     expect(localDateStr(nextOccurrence(R({ every: 'month' }), feb!)!)).toBe('2026-03-28');
   });
 
-  it('monthDay 只管月重复，别的档位不读它', () => {
+  it('monthDay 只管月/农历重复，别的档位不读它', () => {
     expect(localDateStr(nextOccurrence(R({ every: 'day', monthDay: 31 }), local(2026, 1, 5, 9))!))
       .toBe('2026-01-06');
   });
@@ -218,7 +218,7 @@ describe('nextInstance', () => {
     expect(next.repeat?.monthDay).toBe(31);
   });
 
-  it('别的重复档位不补锚点——那个字段只有月重复读', () => {
+  it('别的重复档位不补锚点——周重复不读这个字段', () => {
     const next = nextInstance(task({
       status: 'done', due: local(2026, 1, 31, 9).toISOString(), repeat: R({ every: 'week' }),
     }), local(2026, 1, 31, 10))!;
@@ -230,6 +230,25 @@ describe('nextInstance', () => {
       status: 'done', due: null, repeat: R({ every: 'month' }),
     }), local(2026, 1, 31, 10))!;
     expect(next.repeat?.monthDay).toBeNull();
+  });
+
+  it('农历重复第一次推进也补锚点，而且记的是**农历**日号——「九月三十」被小月截成廿九之后还回得去', () => {
+    const next = nextInstance(task({
+      status: 'done', due: local(2026, 11, 8, 9).toISOString(), repeat: R({ every: 'lunar-year' }),
+    }), local(2026, 11, 8, 10))!;
+    // 2026 农历九月三十 = 公历 11/8；2027 年农历九月只有廿九天，这一次截到廿九……
+    expect(next.due).toBe(local(2027, 10, 28, 9).toISOString());
+    // ……但锚点记的仍是「三十」，所以再往后还能回到三十，不会永久停在廿九。
+    expect(next.repeat?.monthDay).toBe(30);
+    const after = nextInstance({ ...next, status: 'done' }, local(2027, 10, 29, 10))!;
+    expect(after.repeat?.monthDay).toBe(30);
+  });
+
+  it('农历每月同样补农历锚点（公历日号会记错：11/8 是农历三十，不是公历 8 号）', () => {
+    const next = nextInstance(task({
+      status: 'done', due: local(2026, 11, 8, 9).toISOString(), repeat: R({ every: 'lunar-month' }),
+    }), local(2026, 11, 8, 10))!;
+    expect(next.repeat?.monthDay).toBe(30);
   });
 
   it("from: 'done'：按完成那一刻往后推，不是按 due——「每三天做一次」拖到今天做完，下一次就从今天算", () => {

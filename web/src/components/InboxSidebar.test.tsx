@@ -24,7 +24,7 @@ const splitNoop = async () => 0;
 const byText = (text: string) => screen.getAllByRole('button').find((b) => b.textContent?.replace(/\s/g, '') === text);
 
 describe('InboxSidebar：重新拆解按钮', () => {
-  it('只出现在已拆解（processed）的条目上，还没拆的条目没有这个按钮', () => {
+  it('只出现在已整理（processed）的条目上，还没整理的条目没有这个按钮', () => {
     render(
       <InboxSidebar
         now={NOW}
@@ -39,7 +39,7 @@ describe('InboxSidebar：重新拆解按钮', () => {
     expect(byText('重新拆解')).toBeUndefined();
   });
 
-  /** 展开「已拆解」那个折叠面板并点开重拆气泡，回气泡里那颗确认按钮。 */
+  /** 渲染一条已整理的条目，点开「重新拆解」的气泡，回气泡里那颗确认按钮。 */
   const openRedo = (onRedo: (id: string, note: string) => void | Promise<void>) => {
     render(
       <AntApp>
@@ -61,7 +61,7 @@ describe('InboxSidebar：重新拆解按钮', () => {
     return () => screen.getAllByRole('button').filter((b) => b.textContent?.replace(/\s/g, '') === '重新拆解').at(-1)!;
   };
 
-  it('已拆解的条目上有这个按钮，点开写一句要求再确认，id 和那句话一起传回去', async () => {
+  it('已整理的条目上有这个按钮，点开写一句要求再确认，id 和那句话一起传回去', async () => {
     const onRedo = vi.fn();
     const confirm = openRedo(onRedo);
 
@@ -103,7 +103,7 @@ describe('InboxSidebar：重新拆解按钮', () => {
   });
 });
 
-describe('InboxSidebar：待拆解为 0 条时「立即整理」禁用——点了也不会发生任何事', () => {
+describe('InboxSidebar：待整理为 0 条时「立即整理」禁用——点了也不会发生任何事', () => {
   it('全部条目都已处理：按钮禁用', () => {
     render(
       <InboxSidebar
@@ -271,7 +271,7 @@ describe('InboxSidebar：编辑文字（只有未处理的条目能改）', () =
     await waitFor(() => expect(onEditText).toHaveBeenCalledWith('b', 'B的替换文字'));
   });
 
-  it('编辑器开着的时候条目被拆解（processed 变 true），草稿不消失——还留在未处理列表里，没被挪进已拆解折叠面板', () => {
+  it('编辑器开着的时候条目被整理（processed 变 true），草稿不消失——还留在同一份列表里，没被挪到别处卸载', () => {
     const { rerender } = render(
       <InboxSidebar
         now={NOW}
@@ -300,11 +300,11 @@ describe('InboxSidebar：编辑文字（只有未处理的条目能改）', () =
       />,
     );
 
-    // 草稿还在——组件没有被卸载重建。挪进已拆解折叠面板会导致组件卸载、
-    // state 清空，草稿无声消失且不会有任何提示。
+    // 草稿还在——组件没有被卸载重建。原来处理过的条目会被挪进另一个折叠面板，
+    // 那会卸载组件、清空 state，草稿无声消失且不会有任何提示。
     expect(screen.getByDisplayValue('改到一半')).toBeDefined();
-    // 也没有跑去已拆解折叠面板里出现第二份（不该同时存在两处）。
-    expect(screen.queryByText(/已拆解 1 条/)).toBeNull();
+    // 也没有第二份编辑器（处理过的条目留在同一份列表里，不另起一处渲染）。
+    expect(screen.getAllByDisplayValue('改到一半')).toHaveLength(1);
   });
 });
 
@@ -342,7 +342,7 @@ describe('InboxSidebar：删除要先确认', () => {
     await waitFor(() => expect(onDelete).toHaveBeenCalledWith('i-del'));
   });
 
-  it('已拆解的条目要说清楚：拆出来的任务不受影响，没的只是这段原话', async () => {
+  it('已整理的条目要说清楚：拆出来的任务不受影响，没的只是这段原话', async () => {
     setup({ processed: true, taskIds: ['t1'] });
 
     await waitFor(() => expect(deletes().length).toBeGreaterThan(0));
@@ -353,9 +353,9 @@ describe('InboxSidebar：删除要先确认', () => {
 });
 
 /**
- * 顺序。**在这之前两份列表都不排序**，而 `GET /api/inbox` 给的是服务端读目录
- * 的顺序（文件名是 uuid）——也就是随机：连着记三条，出现的先后跟你写的先后
- * 没有关系。
+ * 顺序。**在这之前拿到的是服务端读目录的顺序**，而 `GET /api/inbox` 给的就是
+ * 那个顺序（文件名是 uuid）——也就是随机：连着记三条，出现的先后跟你写的先后
+ * 没有关系。现在合成一份列表，按 `createdAt` 倒序。
  */
 describe('InboxSidebar：按写下的先后排', () => {
   const at = (d: number, over: Partial<InboxItem> = {}) =>
@@ -364,22 +364,23 @@ describe('InboxSidebar：按写下的先后排', () => {
   const texts = (sel: string) =>
     [...document.querySelectorAll(sel)].map((e) => e.textContent);
 
-  it('待拆解那份：先写的在上面——这是一条要从头处理的队列，等得最久的排最前', () => {
-    // 故意按「新的在前」传进去：不排序的实现会原样吐回来，这条就红。
-    const items = [at(20, { text: '后写的' }), at(10, { text: '先写的' })];
+  it('后写的在上面——这一屏是回看/找原话的地方，刚记下的最可能想马上确认', () => {
+    // 故意按「旧的在前」传进去：不排序的实现会原样吐回来，这条就红。
+    const items = [at(10, { text: '先写的' }), at(20, { text: '后写的' })];
     render(<AntApp><InboxSidebar now={NOW} items={items} onExpand={noop} onDelete={noop} onRedo={noop} onMakeTask={vi.fn()} onSplit={splitNoop} onEditText={noopAsync} expanding={false} aiBlocked={null} /></AntApp>);
     const got = texts('.ink-note-pending').map((s) => s ?? '');
-    expect(got.findIndex((s) => s.includes('先写的'))).toBeGreaterThan(got.findIndex((s) => s.includes('后写的')));
+    expect(got.findIndex((s) => s.includes('后写的'))).toBeLessThan(got.findIndex((s) => s.includes('先写的')));
   });
 
-  it('已拆解那份同一条', () => {
+  it('已整理的那一份同一条', () => {
+    // 同样故意按「旧的在前」传。
     const items = [
-      at(20, { text: '后写的', processed: true, taskIds: ['t1'] }),
       at(10, { text: '先写的', processed: true, taskIds: ['t2'] }),
+      at(20, { text: '后写的', processed: true, taskIds: ['t1'] }),
     ];
     render(<AntApp><InboxSidebar now={NOW} items={items} onExpand={noop} onDelete={noop} onRedo={noop} onMakeTask={vi.fn()} onSplit={splitNoop} onEditText={noopAsync} expanding={false} aiBlocked={null} /></AntApp>);
     const got = texts('.ink-note-done').map((s) => s ?? '');
-    expect(got.findIndex((s) => s.includes('先写的'))).toBeGreaterThan(got.findIndex((s) => s.includes('后写的')));
+    expect(got.findIndex((s) => s.includes('后写的'))).toBeLessThan(got.findIndex((s) => s.includes('先写的')));
   });
 
   it('时间解析不了的不把整份顺序打乱——落 0 排最前，不抛', () => {
@@ -599,7 +600,7 @@ describe('InboxSidebar：拆成多条', () => {
 /**
  * 这一栏空着的时候说得出**下一步**。
  *
- * 原来只有一句「没有待拆解的」——它回答了「这一栏空着」，没回答「东西从哪儿来」。
+ * 原来只有一句「没有待拆解的」（当时的说法）——它回答了「这一栏空着」，没回答「东西从哪儿来」。
  * 而随手记 → 收件箱 → 拆解这条链，在整个界面上只有这一屏说得出（写进设置里
  * 没人找，画个插图更是谁都不会去点）。
  */
@@ -619,7 +620,7 @@ describe('InboxSidebar：空着的时候给出下一步', () => {
     expect(screen.getByText('用「随手记」保存第一条记录')).toBeTruthy();
   });
 
-  it('「都拆完了」那种空法（有已拆解的条目）：第一句照旧说「没有待拆解的」，不说「还没有东西进来」——后者在这种时候是假话', () => {
+  it('「都拆完了」那种空法（有已整理的条目）：不说「还没有东西进来」——后者在这种时候是假话，行上报的是它拆出来几条', () => {
     showEmpty([item({ processed: true, taskIds: ['t1'] })]);
     expect(screen.queryByText('用「随手记」保存第一条记录')).toBeNull();
     expect(screen.getByText('已拆 1 条')).toBeTruthy();
@@ -629,7 +630,7 @@ describe('InboxSidebar：空着的时候给出下一步', () => {
 /**
  * 「有活儿」不等于「能干活」。
  *
- * 这颗按钮原来只看待拆解条数，配置没配、连不上服务时照样亮着——点下去换来的
+ * 这颗按钮原来只看待整理条数，配置没配、连不上服务时照样亮着——点下去换来的
  * 是一分半钟的等待和一句不知道怎么修的错。判据在 `lib/aiReady.ts`，这里只钉
  * 「按钮真的灰了，而且原因就摆在旁边」这一件事。
  */
@@ -705,7 +706,7 @@ describe('InboxSidebar：AI 跑不了的时候,那条不需要 AI 的路得被�
     expect(screen.getByText('用「随手记」保存第一条记录')).toBeTruthy();
   });
 });
-describe('InboxSidebar：已拆解能点回拆出来的任务', () => {
+describe('InboxSidebar：已整理能点回拆出来的任务', () => {
   const titles = (map: Record<string, string>) => (id: string) => map[id];
   const show = (
     items: InboxItem[],

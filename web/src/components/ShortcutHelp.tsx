@@ -34,7 +34,7 @@ export interface ShortcutRow {
 }
 
 export const SHORTCUTS: ShortcutRow[] = [
-  { scope: 'page', kind: 'new', keys: 'N', what: '随手记一条进收件箱' },
+  { scope: 'page', kind: 'new', keys: 'N', what: '随手记一条进记录' },
   // 建任务的**两条路各有一条**。原来只有随手记那条有键：`N` 通向的是「丢进
   // 收件箱等 AI 拆」（默认 60 秒），而「已经知道自己要做什么」该走的那条
   // 一直只能用鼠标点视图标题栏那颗按钮——键盘上快的那一个通向慢的那条路。

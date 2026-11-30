@@ -15,7 +15,7 @@ beforeEach(() => localStorage.clear());
 
 const NOW = new Date('2026-08-14T12:00:00.000Z');
 const defs: ViewDef[] = [
-  { key: 'inbox', label: '收件箱', group: 'tasks', count: ({ inbox }) => inbox.filter((e) => !e.processed).length, render: () => null },
+  { key: 'inbox', label: '记录', group: 'tasks', count: ({ inbox }) => inbox.filter((e) => !e.processed).length, render: () => null },
   { key: 'today', label: '今天', group: 'tasks', count: () => 3, render: () => null },
   { key: 'source', label: '按来源', group: 'tasks', render: () => null },
 ];
@@ -110,7 +110,7 @@ describe('Sidebar：导航', () => {
 
   it('有 count 的显示数字，没有 count 的**不显示 0**', () => {
     setup({ inbox: [{ id: 'i1', text: 'x', createdAt: '2026-08-01T00:00:00.000Z', processed: false, taskIds: [] }] as InboxItem[] });
-    expect(screen.getByRole('button', { name: /收件箱/ }).textContent).toContain('1');
+    expect(screen.getByRole('button', { name: /记录/ }).textContent).toContain('1');
     // 「按来源」没有 count——它是个档案视图，数字对它没有意义。显示 0 会让人
     // 以为里面是空的。
     expect(screen.getByRole('button', { name: /按来源/ }).textContent).not.toMatch(/\d/);
@@ -118,7 +118,7 @@ describe('Sidebar：导航', () => {
 
   it('计数为 0 时不显示数字——一个常驻的「0」是噪音', () => {
     setup({ inbox: [] });
-    expect(screen.getByRole('button', { name: /收件箱/ }).textContent).not.toMatch(/\d/);
+    expect(screen.getByRole('button', { name: /记录/ }).textContent).not.toMatch(/\d/);
   });
 
   it('清单区从真实数据来，一个清单一个入口', () => {

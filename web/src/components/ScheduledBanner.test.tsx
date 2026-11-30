@@ -49,7 +49,7 @@ describe('ScheduledBanner', () => {
     const onSkip = vi.fn();
     render(<ScheduledBanner at={at} onRunNow={onRunNow} onSkip={onSkip} />);
 
-    fireEvent.click(screen.getByRole('button', { name: '立即拆解' }));
+    fireEvent.click(screen.getByRole('button', { name: '立即整理' }));
     fireEvent.click(screen.getByRole('button', { name: '这次不拆' }));
 
     expect(onRunNow).toHaveBeenCalledTimes(1);

@@ -674,7 +674,7 @@ export function AiSettingsSection({
         />
         <SwitchItem
           label="自动拆解"
-          help="收件箱出现还没处理的条目，等一段时间没有新动静就自动拆一次；拆不动的条目不会无限重试，「重新拆解」或点「立即拆解」能让它重新排上。"
+          help="记录里出现还没处理的条目，等一段时间没有新动静就自动拆一次；拆不动的条目不会无限重试，「重新拆解」或点「立即整理」能让它重新排上。"
           checked={draft.autoExpand}
           onChange={(v) => setDraft({ ...draft, autoExpand: v })}
         />

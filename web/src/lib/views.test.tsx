@@ -105,7 +105,7 @@ describe('视图注册表', () => {
     expect(today.count?.({ tasks: [inToday, later], inbox: [], now: NOW, insights: [], trash: [] })).toBe(1);
   });
 
-  it('「收件箱」的计数是**还没拆的**条数，不是收件箱总条数', () => {
+  it('「记录」的计数是**还没整理的**条数，不是记录总条数', () => {
     const box = findSpec('inbox')!;
     const n = box.count?.({
       tasks: [],
@@ -231,7 +231,7 @@ describe('数字键 1–9 的那九个去处', () => {
     ).toContain(want);
   });
 
-  it('抠到的确实是九个、而且第一个是收件箱——不是拿空表在比', () => {
+  it('抠到的确实是九个、而且第一个是记录——不是拿空表在比', () => {
     expect(first9).toHaveLength(9);
     expect(first9[0].key).toBe('inbox');
   });

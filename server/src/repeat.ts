@@ -262,25 +262,42 @@ function advance(t: Task, at: Date): { next: Date; delta: number } | null {
 /**
  * 带给下一条的重复规则：次数减一、艾宾浩斯步数加一，**外加把月重复的锚点补上**。
  *
- * `anchorDay` 是这一条 `due` 落在几号。只在 `every: 'month'` 且 `monthDay` 还
- * 没记过时写进去——那一天正是他自己定的锚，不用迁移、也不用在表单里多摆一个
- * 控件。记了之后不再改：`monthDay` 一旦有值，就是「这条月重复认哪一号」的
- * 唯一出处，让后面的 clamp 有个回得去的地方（见 `nextOccurrence` 里 month 那支）。
+ * `anchorDay` 是这一条 `due` 落在几号（月重复记公历日号，农历那两档记农历日号）。
+ * 只在「按号数重复」的三档（`month` / `lunar-month` / `lunar-year`）且 `monthDay`
+ * 还没记过时写进去——那一天正是他自己定的锚，不用迁移、也不用在表单里多摆一个
+ * 控件。记了之后不再改：`monthDay` 一旦有值，就是「这条重复认哪一号」的
+ * 唯一出处，让后面的 clamp 有个回得去的地方（见 `nextOccurrence` 里 month 和
+ * lunar 那两支）。
  */
 const stepRepeat = (r: Repeat, anchorDay?: number): Repeat => ({
   ...r,
   ...(r.count === null || r.count === undefined ? {} : { count: r.count - 1 }),
   ...(r.every === 'ebbinghaus' ? { step: (r.step ?? 0) + 1 } : {}),
-  ...(r.every === 'month' && (r.monthDay === null || r.monthDay === undefined) && anchorDay
+  ...((r.every === 'month' || r.every === 'lunar-month' || r.every === 'lunar-year')
+    && (r.monthDay === null || r.monthDay === undefined) && anchorDay
     ? { monthDay: anchorDay }
     : {}),
 });
 
-/** 这条任务的 `due` 落在几号。没有 due / 解析不了就是 `undefined`。 */
+/** 这条任务的 `due` 落在公历几号。没有 due / 解析不了就是 `undefined`。 */
 const dueDay = (t: Task): number | undefined => {
   if (!t.due) return undefined;
   const ms = Date.parse(t.due);
   return Number.isNaN(ms) ? undefined : new Date(ms).getDate();
+};
+
+/**
+ * 记录锚点时该记的「几号」：公历月重复记公历日号，农历那两档记**农历日号**
+ * （`monthDay` 跟公历共用，见 `nextOccurrence` 里 lunar 那支）。
+ *
+ * 不区分的话，农历「九月三十」在小月那年被截到廿九之后，下一轮会把廿九当成新的
+ * 锚点，从此再也回不到三十——跟公历 31 号漂成 28 号是同一个错。
+ */
+const anchorDayOf = (r: Repeat, t: Task): number | undefined => {
+  if (r.every !== 'lunar-month' && r.every !== 'lunar-year') return dueDay(t);
+  if (!t.due) return undefined;
+  const ms = Date.parse(t.due);
+  return Number.isNaN(ms) ? undefined : lunarOf(new Date(ms)).day;
 };
 
 /**
@@ -329,7 +346,7 @@ export function skipPatch(t: Task, at: Date): SkipPatch | null {
       return { at: Number.isNaN(ms) ? r.at : new Date(ms + step.delta).toISOString(), firedAt: null };
     }),
     subtasks: t.subtasks.map((s) => ({ ...s, done: false })),
-    repeat: stepRepeat(t.repeat, dueDay(t)),
+    repeat: stepRepeat(t.repeat, anchorDayOf(t.repeat, t)),
     // **时间段跟着走**，用的是同一个 `step.delta`——跟 `nextInstance` 那两行
     // 一模一样的做法和理由（见 `shift` 的注释：两端平移的量必须一样）。
     //
@@ -550,7 +567,7 @@ export function nextInstance(done: Task, at: Date): Task | null {
     subtasks: done.subtasks.map((s) => ({ ...s, done: false })),
     // 次数减一带给下一条（`null` = 一直重复，原样传）；艾宾浩斯还要把步数
     // 往前推一格，不然它会永远停在第一个间隔上，变成「每天」。跳过走同一条。
-    repeat: stepRepeat(done.repeat, dueDay(done)),
+    repeat: stepRepeat(done.repeat, anchorDayOf(done.repeat, done)),
     status: 'todo',
     completedAt: null,
     postponeCount: 0,

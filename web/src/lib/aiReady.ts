@@ -3,12 +3,12 @@ import { activeEndpoint } from './aiPresets.js';
 import { findProvider } from '../vendor/providerCatalog.generated.js';
 
 /**
- * **AI 那几颗按钮（立即拆解 / 让 AI 回顾一遍 / AI 总览）现在能不能点。**
+ * **AI 那几颗按钮（立即整理 / 让 AI 回顾一遍 / AI 总览）现在能不能点。**
  * 返回 `null` = 能点；返回一句话 = 不能点，那句话就是要摆在他面前的原因。
  *
  * ## 为什么要有这个
  *
- * 这三颗按钮原来只看「有没有活儿可干」：收件箱里有几条没拆、清单里有没有没了结
+ * 这三颗按钮原来只看「有没有活儿可干」：记录里有几条没整理、清单里有没有没了结
  * 的任务。**配置没配也照样点得下去**，点完等它跑一两分钟，然后失败——而失败是
  * 服务端在子进程起不来那一刻才报出来的。对一个刚装好的应用来说，这是新用户第一
  * 分钟就会撞上的一堵墙：按钮亮着、点了、什么都不发生、最后来一句他不知道怎么修
@@ -21,7 +21,7 @@ import { findProvider } from '../vendor/providerCatalog.generated.js';
  *
  * ## 为什么住在 lib 而不是各自判断
  *
- * 三颗按钮分在两处（`InboxSidebar` 的「立即拆解」、`ReviewView` 的「回顾」和
+ * 三颗按钮分在两处（`InboxSidebar` 的「立即整理」、`ReviewView` 的「回顾」和
  * 「总览」）。各写一份 `settings?.aiMode === 'api' && !activeEndpoint(settings)`
  * 的话，第三个设置项加进来的时候前两处会安静地漏掉——这正是 `STATUS_LABEL`、
  * `CONTEXT_LABEL`、`RESCHEDULE_LABEL` 各自被提出来做成单一出处的同一个原因，

@@ -28,13 +28,15 @@ type CommandLookupOptions = {
   cwd?: string;
 };
 
-/** 在 PATH（或显式路径）里找可执行文件；不执行它。
+/**
+ * 在 PATH（或显式路径）里找可执行文件；不执行它。
  *
- * **只认真正 spawn 得起来的文件。** Windows 上 `spawn(cmd, args, {shell:false})`
- * 不能直接跑 `.cmd` / `.bat`：实测显式路径抛 `EINVAL`，只靠 PATH 找到的裸命令
- * 回 `ENOENT`。以前这里把 `PATHEXT` 里的 `.CMD`/`.BAT` 也算上，于是检查说
- * 「已接上」、点下去却起不来。这里跟 `spawn` 对齐，只认 `.exe` / `.com`；
- * 目录也用 `isFile()` 排除（Windows 上 `X_OK` 对目录同样会通过）。
+ * **判据跟真正起进程那一侧对齐。** CLI 是用 `cross-spawn` 起的（`expand.ts`
+ * 顶上那段写了为什么：npm 装的 CLI 在 Windows 上全是 `.cmd` shim），而
+ * cross-spawn 在 Windows 上按 `PATHEXT` 找命令、找到 `.cmd`/`.bat` 自己走
+ * `cmd.exe` 落地——所以检查也得按 `PATHEXT` 认，不能只认 `.exe`/`.com`。
+ * 曾经这里只认后两者，于是 npm 装的 CLI 被这条检查判成「没接上」，点下去却能跑。
+ * 目录用 `isFile()` 排除（Windows 上 `X_OK` 对目录同样会通过）。
  */
 export function commandExists(command: string, opts: CommandLookupOptions = {}): boolean {
   const raw = command.trim();
@@ -44,10 +46,16 @@ export function commandExists(command: string, opts: CommandLookupOptions = {}):
   const platform = opts.platform ?? process.platform;
   const pathSep = platform === 'win32' ? ';' : ':';
   const pathValue = env.PATH ?? env.Path ?? '';
-  const exts = platform === 'win32' ? ['.EXE', '.COM'] : [''];
+  /** Windows 上学 cross-spawn：按 `PATHEXT` 认扩展名（大小写不敏感，缺省用 which 那份）。 */
+  const pathext = platform === 'win32'
+    ? (Object.entries(env).find(([k]) => k.toUpperCase() === 'PATHEXT')?.[1] ?? '.EXE;.CMD;.BAT;.COM')
+      .split(';').map((s) => s.trim()).filter(Boolean)
+    : [''];
   const hasExt = extname(raw) !== '';
-  if (platform === 'win32' && hasExt && !/\.(exe|com)$/i.test(raw)) return false;
-  const suffixes = hasExt ? [''] : exts;
+  if (platform === 'win32' && hasExt && !pathext.some((ext) => ext.toLowerCase() === extname(raw).toLowerCase())) {
+    return false;
+  }
+  const suffixes = hasExt ? [''] : pathext;
   const hasPath = isAbsolute(raw) || raw.includes('/') || raw.includes('\\');
   const check = (candidate: string) => {
     try {

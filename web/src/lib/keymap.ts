@@ -8,7 +8,7 @@
 import type { RescheduleTo } from './reschedule.js';
 
 export type KeyAction =
-  | { kind: 'new' } // N —— 随手记，往收件箱里丢一段话
+  | { kind: 'new' } // N —— 随手记，往记录里丢一段话
   | { kind: 'compose' } // C —— 「新任务」表单（带智能识别），见 App.tsx 那两个入口的注释
   | { kind: 'search' } // /
   | { kind: 'view'; index: number } // 1..9 → 导航上第 index 个（从 0 起）

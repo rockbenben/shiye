@@ -1576,14 +1576,14 @@ describe('观察', () => {
 describe('POST /api/expand', () => {
   const fakeProc = (): ChildProcess => (new EventEmitter() as unknown as ChildProcess);
   /** 按钮之外没人拦得住的调用方（手机、脚本、旧页面）也不该白烧一次额度。 */
-  it('收件箱里没有待拆解的条目：409 带这句话，一个进程都不起', async () => {
+  it('记录里没有待整理的条目：409 带这句话，一个进程都不起', async () => {
     writeInbox([{ id: 'i1', text: '早就拆过的', createdAt: nowIso(), processed: true, taskIds: ['t1'] }]);
     const spawnFn: Spawner = vi.fn(() => fakeProc());
     const withRunner = createApp(undefined, spawnFn);
 
     const res = await withRunner.request('/api/expand', { method: 'POST' });
     expect(res.status).toBe(409);
-    expect(((await res.json()) as { error: string }).error).toMatch(/没有待拆解的条目/);
+    expect(((await res.json()) as { error: string }).error).toMatch(/没有待整理的条目/);
     expect(spawnFn).not.toHaveBeenCalled();
   });
 

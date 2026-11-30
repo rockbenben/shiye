@@ -13,14 +13,21 @@ describe('AI 可用性检查：只读，不启动 CLI', () => {
     expect(commandExists('definitely-not-installed-shiye-cli')).toBe(false);
   });
 
-  it('Windows 上 .cmd/.bat 和目录不算 ready——spawn 不带 shell 根本起不来，检查不能撒谎', () => {
+  it('Windows 上 .cmd/.bat 也算 ready——CLI 是 cross-spawn 起的，它会经 cmd.exe 落地；目录和别的扩展名不算', () => {
     const dir = mkdtempSync(join(tmpdir(), 'shiye-cli-check-'));
     try {
       const cmd = join(dir, 'fake-cli.cmd');
       writeFileSync(cmd, '@echo off\r\n', 'utf8');
-      expect(commandExists(cmd, { platform: 'win32' })).toBe(false);
-      // 只靠 PATH 找到的裸命令也不会被 libuv 解析成 .cmd。
-      expect(commandExists('fake-cli', { platform: 'win32', env: { PATH: dir } })).toBe(false);
+      // 显式路径：cross-spawn 认得 .cmd。老版本只认 .exe/.com，于是「检查说没接上、
+      // 点下去却能跑」——这条断言钉的就是那个错。
+      expect(commandExists(cmd, { platform: 'win32' })).toBe(true);
+      // 只靠 PATH 找到的裸命令：按 PATHEXT 解析（缺省含 .CMD），同样认。
+      expect(commandExists('fake-cli', { platform: 'win32', env: { PATH: dir } })).toBe(true);
+      // PATHEXT 里没有的扩展名不认。
+      const txt = join(dir, 'fake-cli.txt');
+      writeFileSync(txt, '', 'utf8');
+      expect(commandExists(txt, { platform: 'win32' })).toBe(false);
+      // 目录不算可执行文件（Windows 上 X_OK 对目录也会通过）。
       const folder = join(dir, 'fake-dir');
       mkdirSync(folder);
       expect(commandExists(folder, { platform: 'win32' })).toBe(false);

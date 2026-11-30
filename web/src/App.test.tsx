@@ -2859,8 +2859,8 @@ describe('App：设置里的番茄钟时长真的传到了卡片上——三处�
   });
 });
 
-describe('App：收件箱现在也是一个可切换的视图，切走不能把正在编辑的草稿卸载掉（I1）', () => {
-  it('切走再切回来，「收件箱」里正在编辑的草稿还在——以前它常驻在左栏，不会被顶层切换影响，现在它自己也是一个视图，得靠 keepMounted 补回同样的保护', async () => {
+describe('App：记录现在也是一个可切换的视图，切走不能把正在编辑的草稿卸载掉（I1）', () => {
+  it('切走再切回来，「记录」里正在编辑的草稿还在——以前它常驻在左栏，不会被顶层切换影响，现在它自己也是一个视图，得靠 keepMounted 补回同样的保护', async () => {
     currentInbox = [{ id: 'i1', text: '原话', createdAt: '2026-08-01T00:00:00.000Z', processed: false, taskIds: [] }];
     const { container } = render(<NoMotion><AntApp><App /></AntApp></NoMotion>);
     await waitFor(() => expect(navButton(/^记录/)).toBeDefined());
@@ -2872,7 +2872,7 @@ describe('App：收件箱现在也是一个可切换的视图，切走不能把�
     // 「编辑」在 InboxRow 上是个直接可见的按钮，不像 TaskCard 那样收在 ⋯
     // 菜单里——按钮文字找，不用 getByRole（同一条 jsdom 性能教训）。
     const editBtn = [...panel().querySelectorAll('button')].find((b) => b.textContent === '编辑');
-    if (!editBtn) throw new Error('收件箱这一行没有「编辑」按钮');
+    if (!editBtn) throw new Error('记录这一行没有「编辑」按钮');
     fireEvent.click(editBtn);
     const textarea = () => panel().querySelector('textarea') as HTMLTextAreaElement;
     fireEvent.change(textarea(), { target: { value: '改到一半还没存' } });
@@ -2886,8 +2886,8 @@ describe('App：收件箱现在也是一个可切换的视图，切走不能把�
   });
 });
 
-describe('App：「新任务」在收件箱这类视图里也能点，得说清楚新卡去哪了（I2）', () => {
-  it('从「收件箱」建一条任务，提示说清楚它在「按来源」里——不是一句不痛不痒、看不出去哪了的「已添加」', async () => {
+describe('App：「新任务」在记录这类视图里也能点，得说清楚新卡去哪了（I2）', () => {
+  it('从「记录」建一条任务，提示说清楚它在「按来源」里——不是一句不痛不痒、看不出去哪了的「已添加」', async () => {
     currentTasks = [];
     currentInbox = [];
     render(<NoMotion><AntApp><App /></AntApp></NoMotion>);
@@ -3221,7 +3221,7 @@ describe('App：「今天」视图里的卡片也要看得到清单归属（Toda
 });
 
 describe('App：每个视图的 <section> 都留着可访问名（I3）', () => {
-  it('keepMounted 的三个视图（今天/按来源/收件箱）各自的 <section> 都有 aria-label，不会静默丢成没有 region 角色的 generic 容器', async () => {
+  it('keepMounted 的三个视图（今天/按来源/记录）各自的 <section> 都有 aria-label，不会静默丢成没有 region 角色的 generic 容器', async () => {
     render(<NoMotion><AntApp><App /></AntApp></NoMotion>);
     await waitFor(() => expect(navButton(/今天/)).toBeDefined());
 
@@ -3273,7 +3273,7 @@ describe('App：两个视图各自的错误边界互不影响', () => {
 });
 
 describe('App：任务看板崩了不能带走整个页面', () => {
-  it('看板渲染期间炸出异常时，设置按钮和收件箱照常能用，只有看板本身换成错误提示', async () => {
+  it('看板渲染期间炸出异常时，设置按钮和记录照常能用，只有看板本身换成错误提示', async () => {
     // 用一个目前还没专门 guard 类型的字段（subtasks）触发一次真实的渲染期
     // 异常——错误边界要接住的是「任何没预料到的崩」，不是只有 #2 号已经在
     // taskView.ts 里修掉的 taskIds 那一种。data/tasks.json 同样是手改的，
@@ -4149,18 +4149,18 @@ describe('App：同步冲突的常驻横幅——不解决，只是让人看见'
     const banner = await screen.findByRole('alert', { name: /冲突/ });
     expect(banner.textContent).toContain('3');       // 总数
     expect(banner.textContent).toContain('任务');     // kind 说人话
-    expect(banner.textContent).toContain('收件箱');
+    expect(banner.textContent).toContain('记录');
     // 上面三条 toContain 挡不住去重被拿掉：夹具里 tasks 出现两次，「任务、
-    // 任务、收件箱」一样能让三条 toContain 通过——甚至连 `banner.textContent`
-    // 里找 '任务、收件箱' 这个子串都挡不住：「任务、任务、收件箱」本身就以
-    // '任务、收件箱' 结尾，toContain 一样会绿（真的试过，这个坑比想的更深）。
+    // 任务、记录」一样能让三条 toContain 通过——甚至连 `banner.textContent`
+    // 里找 '任务、记录' 这个子串都挡不住：「任务、任务、记录」本身就以
+    // '任务、记录' 结尾，toContain 一样会绿（真的试过，这个坑比想的更深）。
     // 这里改成整串相等：直接取 <span> 的第一个子节点——JSX 里
     // `{expr}` 后面紧跟一段字面量文本，两者在真实 DOM 里是两个独立的文本
     // 节点，不会被拼到一起，取第一个就精确对应 join(...) 的结果，不受它
     // 后面那段说明文字干扰。变异验证：把 App.tsx 里 `[...new Set(...)]`
-    // 去掉，这一条会红（值变成「任务、任务、收件箱」）。
+    // 去掉，这一条会红（值变成「任务、任务、记录」）。
     const span = banner.querySelector('span');
-    expect(span?.childNodes[0]?.textContent).toBe('任务、收件箱');
+    expect(span?.childNodes[0]?.textContent).toBe('任务、记录');
   });
 
   it('总数跟着夹具变——两个冲突文件时显示 2，不是写死的 3', async () => {
@@ -4880,7 +4880,7 @@ describe('App：命令面板接进 App（task-4-brief）', () => {
     const hiddenInPalette = items.filter((el) => {
       const text = el.textContent ?? '';
       return [...visibleSet].every((l) => !text.includes(l))
-        && ['收件箱', '今天', '接下来', '全部', '未归类', '按来源', '已完成', '垃圾箱', '日历', '四象限', '习惯', '专注统计', '纪念日', '回顾']
+        && ['记录', '今天', '接下来', '全部', '未归类', '按来源', '已完成', '垃圾箱', '日历', '四象限', '习惯', '专注统计', '纪念日', '回顾']
           .some((name) => text.includes(name));
     });
     expect(hiddenInPalette.length, '夹具是空的，被收窄掉的那些应该在面板里但不带号').toBeGreaterThan(0);
@@ -6463,7 +6463,7 @@ describe('App：首次加载与 SSE 刷新', () => {
 });
 
 describe('App：全量刷新并行读表', () => {
-  it('收件箱未返回时已开始读取其他表，坏文件等实体读取结束，但无需等设置', async () => {
+  it('记录未返回时已开始读取其他表，坏文件等实体读取结束，但无需等设置', async () => {
     let finishInbox!: (rows: InboxItem[]) => void;
     let finishSettings!: (value: Settings) => void;
     vi.mocked(api.inbox).mockReturnValueOnce(new Promise((resolve) => { finishInbox = resolve; }));
@@ -6765,7 +6765,7 @@ describe('App：回到在线就把离线改动推回桌面（task-8-brief）', (
     // 光说「没删」不够，要说清后果和怎么收场。收件箱那半也数进 revived（见
     // pushBack.ts 的 revivedCount），所以复活的地方不能只写「看板」。
     expect(toast.textContent).toContain('会重新出现');
-    expect(toast.textContent).toContain('随手记回收件箱');
+    expect(toast.textContent).toContain('随手记回记录');
     expect(toast.textContent).toContain('再删一次');
     // 既不是错误也不是「推成功了」：用 info 这一档。theme.ts 把 colorInfo 一并压成了
     // 你的墨，群青是 AI 产出内容的配额，同步/冲突一点都不许借。
@@ -6975,7 +6975,7 @@ describe('本地通知接线：tasks 是唯一输入，权限被拒挂常驻记�
  * 发生**——那种绿分不出「守卫真的挡住了」和「订阅根本就没活着」，两格都紧跟着
  * 补发一条真的分享当活性证明。
  */
-describe('App：分享进来的文字，走随手记同一条路进收件箱', () => {
+describe('App：分享进来的文字，走随手记同一条路进记录', () => {
   beforeEach(() => {
     // `mockReset()` 一并清掉 `mockRejectedValueOnce` 排的队（@vitest/spy 的
     // `mockReset` 会把 `onceMockImplementations` 清空）——失败那一格万一断言先
@@ -7006,7 +7006,7 @@ describe('App：分享进来的文字，走随手记同一条路进收件箱', (
     expect(vi.mocked(api.addInbox).mock.calls[0]![0]).toBe('排期表\nhttps://example.invalid/q3');
     // 走的是随手记那一个调用，不是新开的写入路径——这里没有第二个能写收件箱
     // 的东西可断，「只有它被调过」就是这条约束在这一层的形状。
-    const toast = await screen.findByText(/已存进收件箱/);
+    const toast = await screen.findByText(/已存进记录/);
     expect(toast.textContent).toContain('排期表');
   });
 
@@ -7022,7 +7022,7 @@ describe('App：分享进来的文字，走随手记同一条路进收件箱', (
 
     act(() => { emitShared!({ action: ACTION_SEND, text: '买酱油' }); });
 
-    const toast = await screen.findByText(/已存进收件箱/);
+    const toast = await screen.findByText(/已存进记录/);
     expect(toast.textContent).toContain('买酱油');
     // 成功那一格不是红的：绿字那族，不是 `.ant-message-error`。
     expect(document.querySelector('.ant-message-error')).toBeNull();
@@ -7042,7 +7042,7 @@ describe('App：分享进来的文字，走随手记同一条路进收件箱', (
     const before = vi.mocked(api.inbox).mock.calls.length;
 
     act(() => { emitShared!({ action: ACTION_SEND, text: '买酱油' }); });
-    await screen.findByText(/已存进收件箱/);
+    await screen.findByText(/已存进记录/);
 
     expect(vi.mocked(api.inbox).mock.calls.length).toBe(before);
   });
@@ -7053,7 +7053,7 @@ describe('App：分享进来的文字，走随手记同一条路进收件箱', (
 
     act(() => { emitShared!({ action: ACTION_SEND, text: '买酱油' }); });
 
-    const toast = await screen.findByText(/分享的内容没存进收件箱/);
+    const toast = await screen.findByText(/分享的内容没存进记录/);
     expect(toast.textContent).toContain('磁盘满了');
     // **出路是这条文案的一半**：`route()` 在线那一支失败之后不回落本地
     // （dataSource.ts 的 `route()`），所以这段文字哪儿都没写成、本地也没有——不指路的话
@@ -7063,7 +7063,7 @@ describe('App：分享进来的文字，走随手记同一条路进收件箱', (
     expect(toast.textContent).toContain('回去重新分享一次');
     expect(document.querySelector('.ant-message-error')).toBeTruthy();
     // 失败不许同时冒充成功。
-    expect(screen.queryByText(/已存进收件箱/)).toBeNull();
+    expect(screen.queryByText(/已存进记录/)).toBeNull();
   });
 
   it('普通点图标启动（ACTION_MAIN）：一个字都不写、一句都不说——这条路每次启动都会走到', async () => {
@@ -7129,10 +7129,10 @@ describe('App：分享进来的文字，走随手记同一条路进收件箱', (
 
     act(() => { emitShared!({ action: ACTION_SEND, text }); });
 
-    const toast = await screen.findByText(/已存进收件箱/);
-    expect(toast.textContent).toBe(`已存进收件箱：${'🍎'.repeat(24)}…`);
+    const toast = await screen.findByText(/已存进记录/);
+    expect(toast.textContent).toBe(`已存进记录：${'🍎'.repeat(24)}…`);
     expect(toast.textContent).not.toContain('�');
-    // **截断只发生在这句提示上**：存进收件箱的是整份原文。
+    // **截断只发生在这句提示上**：存进记录的是整份原文。
     expect(vi.mocked(api.addInbox).mock.calls[0]![0]).toBe(text);
   });
 });
@@ -7143,21 +7143,21 @@ describe('App：分享进来的文字，走随手记同一条路进收件箱', (
  * 常驻的废话，而废话是这个仓库文案约定里最贵的那种问题。
  */
 describe('App：两处「不该说话就闭嘴」', () => {
-  it('收件箱空的时候，顶栏不挂一句「收件箱 0 条待拆解」', async () => {
+  it('记录空的时候，顶栏不挂一句「记录 0 条待整理」', async () => {
     currentInbox = [];
     render(<NoMotion><AntApp><App /></AntApp></NoMotion>);
     await waitFor(() => expect(handlers.onChange).toBeDefined());
 
-    expect(screen.queryByText(/条待拆解/)).toBeNull();
+    expect(screen.queryByText(/条待整理/)).toBeNull();
   });
 
-  it('点击顶部待拆解提示进入收件箱', async () => {
+  it('点击顶部待整理提示进入记录', async () => {
     currentInbox = [{ id: 'i1', text: '随手记一句', createdAt: '2026-08-01T00:00:00.000Z', processed: false, taskIds: [] }];
     render(<NoMotion><AntApp><App /></AntApp></NoMotion>);
 
-    fireEvent.click(await screen.findByRole('button', { name: /条待拆解/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /条待整理/ }));
     expect(await screen.findByRole('heading', { name: '记录', level: 1 })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: /条待拆解/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /条待整理/ })).toBeNull();
   });
 
   it('**「回顾」这一屏整个不挂那条脚注**——那句「怎么再跑一遍」由这一屏自己常驻的那颗按钮说（ReviewView 的 runBlock），脚注说的是另一件事（有 N 条过期了），两句上下摆着就是一句话说两遍', async () => {
@@ -7855,7 +7855,7 @@ describe('App：认不出的去处，标题说人话', () => {
  *
  * 三条规矩各有各的理由，写在 App.tsx 那个 effect 上面：成功/告知类自动消失
  * （antd 自己的 message/notification 默认就是这么分的），错误留着等人读，
- * 而计时只在页面可见时走——人点完「立即拆解」多半会切走干别的，挂死定时器
+ * 而计时只在页面可见时走——人点完「立即整理」多半会切走干别的，挂死定时器
  * 的话他回来时提示已经没了，跟「什么都没发生」一模一样。
  */
 describe('App：AI 拆解结果那条提示', () => {
@@ -7996,11 +7996,11 @@ describe('App：AI 拆解结果那条提示', () => {
    * 实测抓到的事件序列（服务端 /api/events 上原样抓的）：
    * `running → failed → scheduled`。
    *
-   * 手动点「立即拆解」失败时，服务端先发 `failed`（带一句「AI 命令行工具
+   * 手动点「立即整理」失败时，服务端先发 `failed`（带一句「AI 命令行工具
    * 没找到，确认 … 在 PATH 里；或者去设置 → AI 拆解，改成「调接口」」），
    * 紧接着自动排期又发一条 `scheduled`。原来这两样塞在**同一个** `agent`
    * 字段里，后到的把先到的顶掉——红字横幅一眨眼就没了，屏幕上只剩一条跟
-   * 点之前一模一样的倒计时。**用户点了「立即拆解」，屏幕上什么都没说。**
+   * 点之前一模一样的倒计时。**用户点了「立即整理」，屏幕上什么都没说。**
    *
    * 排期跟结果是两件事，各存各的（App.tsx 的 `agent` / `agentResult`）。
    */
@@ -8205,7 +8205,7 @@ describe('首屏 AI 状态提示', () => {
   /**
    * 服务端 `configProblem` 不把密钥当必填（本机模型不要钥匙），但客户端对已知
    * 云厂商仍要求密钥。只看服务端的话，缺密钥的 DeepSeek 会被首屏放过，用户
-   * 进了收件箱才发现「立即拆解」是灰的——两边必须共用客户端这份缺失判断。
+   * 进了记录才发现「立即整理」是灰的——两边必须共用客户端这份缺失判断。
    */
   it('接口模式：服务端说 ready，但已知厂商缺密钥，首屏仍然提示', async () => {
     currentTasks = [];
@@ -8286,7 +8286,7 @@ describe('App：随手记草稿跨模块', () => {
  * 收件箱再覆盖成别的任务视图。现在用 state 驱动 effect，等视图真的就绪再聚焦。
  */
 describe('App：先手动记', () => {
-  it('从没有随手记的模块点它，落到收件箱并把光标送进框里', async () => {
+  it('从没有随手记的模块点它，落到记录并把光标送进框里', async () => {
     currentTasks = [];
     currentInbox = [];
     vi.mocked(api.aiStatus).mockResolvedValueOnce({ mode: 'cli', ready: false, cli: 'claude' });

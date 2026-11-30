@@ -57,7 +57,7 @@ export function ScheduledBanner({ at, onRunNow, onSkip }: Props) {
           {/* 跟侧栏那颗按钮同名——两处调的是同一个 api.expand()，而且这条横幅
               出现的时候侧栏那颗就在旁边，同屏两个名字指同一件事。
               见 2026-08-12-ux-audit.md「一个动作在整个流程里必须用同一个词」。 */}
-          <Button size="small" onClick={onRunNow}>立即拆解</Button>
+          <Button size="small" onClick={onRunNow}>立即整理</Button>
           <Button size="small" onClick={onSkip}>这次不拆</Button>
         </Space>
       }

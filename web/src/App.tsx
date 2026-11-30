@@ -118,7 +118,7 @@ import type { StatusFilter } from './lib/taskView.js';
 //   是因为这三处的意义就是「一屏看见尽可能多条」，用户没有理由想切回卡片，
 //   不是退而求其次的权宜之计。
 // - 按来源：存在的意义就是展示 aiComment 整段文字，固定卡片，规格正面答过。
-// - 收件箱：`InboxSidebar` 自己手写渲染，不经过 `TaskGrid`——收件箱条目
+// - 记录：`InboxSidebar` 自己手写渲染，不经过 `TaskGrid`——记录条目
 //   不是 `Task`，行/卡密度这个概念对它不适用。
 //
 // **`'today'` 是 task-5 补的**——task-2 交出去时漏了它，是全应用最常用的
@@ -227,7 +227,7 @@ const QUICKADD_AT_TOP = new Set(['today', 'source']);
 //
 // 只有 9 个数字键（`keymap.ts` 只认 '1'..'9'），排在第 10 个之后的去处
 // （四象限、习惯、专注统计、纪念日、回顾）数字键够不到，命令面板才是它们的入口。
-// 默认全显示时**前九个是**：收件箱 / 今天 / 接下来 / 全部 / 未归类 / 按来源 /
+// 默认全显示时**前九个是**：记录 / 今天 / 接下来 / 全部 / 未归类 / 按来源 /
 // 已完成 / 垃圾箱 / 日历——这份名单 README 也抄了一份，`views.test.tsx` 拿
 // VIEW_SPECS 现算的那份去比，两边飘了会红（原来那份漏了「未归类」、还留着早就不是
 // 去处的「看板」，而且这条注释自己把「垃圾箱」写成了够不到的，它其实是第 8）。
@@ -236,7 +236,7 @@ const NAV_VIEW_SPECS = VIEW_SPECS.filter((v) => !SKIP_IN_NAV.has(v.key));
 
 // 冲突横幅说人话用的——key 是 paths() 的目录名，跟 ConflictFile.kind 一一对应。
 const KIND_LABEL: Record<string, string> = {
-  tasks: '任务', inbox: '收件箱', proposals: '建议', lists: '清单',
+  tasks: '任务', inbox: '记录', proposals: '建议', lists: '清单',
   folders: '文件夹', insights: '回顾', countdowns: '纪念日', trash: '垃圾箱',
 };
 
@@ -376,7 +376,7 @@ export function App() {
   // 函数，不是另外发一次探测/另判一套「在不在线」）。
   const [offline, setOffline] = useState(false);
   /**
-   * **AI 那三颗按钮（立即拆解 / 让 AI 回顾一遍 / AI 总览）现在该不该灰。**
+   * **AI 那三颗按钮（立即整理 / 让 AI 回顾一遍 / AI 总览）现在该不该灰。**
    *
    * `null` = 能点；一句话 = 不能点，那句话直接摆到按钮下面。判据在
    * `lib/aiReady.ts`，三颗共用一份——原先它们只按「有没有活儿」亮着，而配置没配
@@ -389,7 +389,7 @@ export function App() {
   const aiBlocked = aiBlockedReason(settings, offline);
   // 首屏提示跟按钮共用同一份「缺哪几格」判据：服务端 `configProblem` 不把密钥
   // 当必填，而三颗按钮对已知厂商仍要求密钥——只看服务端的话，缺密钥的云厂商
-  // 会被首屏放过、进了收件箱才发现按钮是灰的。
+  // 会被首屏放过、进了记录才发现按钮是灰的。
   const aiMissing = settings ? apiMissingFields(settings) : [];
   const aiSetupReason = aiMissing.length > 0 ? `接口配置还差：${aiMissing.join('、')}` : aiStatus?.reason;
   const aiSetupNeeded = !!aiStatus && (!aiStatus.ready || aiMissing.length > 0);
@@ -402,14 +402,14 @@ export function App() {
    * **「眼下的排期」和「上一次的结果」是两件事，各存一份。**
    *
    * 原来只有 `agent` 一个字段，后到的状态把先到的顶掉——而**顶掉的那一条
-   * 往往正是唯一有用的那条**。手动点「立即拆解」失败时，服务端先发
+   * 往往正是唯一有用的那条**。手动点「立即整理」失败时，服务端先发
    * `failed`（带一句「AI 命令行工具没找到，确认 … 在 PATH 里；或者去设置 →
    * AI 拆解，改成「调接口」」），紧接着自动排期又发一条 `scheduled`——
    * `scheduled` 一到，红字横幅就没了，屏幕上只剩一条跟点之前**一模一样**的
    * 倒计时。
    *
    * 实测抓到的事件序列（服务端 /api/events 上原样抓的）：
-   * `running → failed → scheduled`。也就是**用户点了「立即拆解」，屏幕上
+   * `running → failed → scheduled`。也就是**用户点了「立即整理」，屏幕上
    * 什么都没说**——他既不知道失败了，也不知道该去哪儿修。60 秒后自动重试
    * 再失败一次，那次错误才留得住（那时条目已经在 attempted 里，不再重新排期）。
    *
@@ -764,7 +764,7 @@ export function App() {
         // 两个数都是 0，上面两档一档都不成立，任务默默回到看板上、零解释
         // （整分支审查 M3）。这一整批要消灭的正是这种静默。
         if (summary && summary.revived > 0) {
-          void message.info(`${summary.revived} 条离线删掉的没带基准（上一版留下的记号），判不出桌面这期间动没动过，这次一条都没删——桌面上还在的会重新出现（任务回看板、随手记回收件箱），再删一次就行`);
+          void message.info(`${summary.revived} 条离线删掉的没带基准（上一版留下的记号），判不出桌面这期间动没动过，这次一条都没删——桌面上还在的会重新出现（任务回看板、随手记回记录），再删一次就行`);
         }
       }
 
@@ -879,7 +879,7 @@ export function App() {
   const { denied: notifDenied, coverage: notifCoverage } = useNotificationSchedule(tasks, tasksLoaded, notificationError);
 
   // 分享接入（设计正本第十一节「分享接入」小节）：别的 App 里选中文字 →
-  // 分享到「办事师爷」→ 直接进收件箱。**这一层只剩两件事**：存哪儿、屏幕上说什么。
+  // 分享到「办事师爷」→ 直接进记录。**这一层只剩两件事**：存哪儿、屏幕上说什么。
   // 「算不算一次分享」「标题跟正文怎么拼」全在 `lib/sharePlan.ts`，「在不在
   // 原生壳里」「怎么订阅退订」在 `lib/shareNative.ts`，这儿一个判断都不该长。
   //
@@ -895,10 +895,10 @@ export function App() {
   // 路径。冷启动分享时 POST 可能早于 SSE 连上——那一格由上面 `subscribe` 的
   // `onOpen` 里那次 `refreshSnapshot()`（`reload()` + `refreshOffline()`）兜住，不用在这儿补第三条。
   // **切去处也不做**：他分享完多半直接切回原来那个 App，把他的看板从「今天」
-  // 掀到「收件箱」是他没要过的副作用，连分享三条还会被掀三次。
+  // 掀到「记录」是他没要过的副作用，连分享三条还会被掀三次。
   //
   // **成功也说一句话，虽然这个仓库的规矩是「成功不说话」**：那条规矩的前提是
-  // 「结果就在屏幕上」。随手记存完，条目就在眼前的收件箱列表里；而分享是从
+  // 「结果就在屏幕上」。随手记存完，条目就在眼前的记录列表里；而分享是从
   // **别的 App** 过来的，落地那一刻主看板还是默认的「今天」，新条目根本不在
   // 屏幕上——这一句是这条路径上唯一的「它真的进去了」的信号。带一小段原文有
   // 两个用处：固定 key 会让连着分享的两条互相顶掉，没有原文就分不出说的是哪
@@ -943,12 +943,12 @@ export function App() {
         const cs = [...text];
         void message.success({
           key: 'share-in',
-          content: `已存进收件箱：${cs.length > 24 ? `${cs.slice(0, 24).join('')}…` : text}`,
+          content: `已存进记录：${cs.length > 24 ? `${cs.slice(0, 24).join('')}…` : text}`,
         });
       },
       (e: Error) => void message.error({
         key: 'share-in',
-        content: `分享的内容没存进收件箱：${e.message}。这段文字还在你刚才那个 App 里，回去重新分享一次。`,
+        content: `分享的内容没存进记录：${e.message}。这段文字还在你刚才那个 App 里，回去重新分享一次。`,
       }),
     );
   }), [message]);
@@ -1874,7 +1874,7 @@ export function App() {
    * 同一句话从两个入口进来会建出两条不一样的任务。
    *
    * 建完把这条收件箱记录标成已处理、并记下它拆出了哪条任务（`taskIds`）——
-   * 跟 AI 拆解那条路留下的痕迹是同一种，「已拆解」那个折叠面板里点得进去。
+   * 跟 AI 整理那条路留下的痕迹是同一种，行上「已拆 N 条」那颗就点得进去。
    * **这一趟是一个请求**（`api.inboxToTasks`）：期间 AI 把原文拆掉的话服务端
    * 会拒绝，不会覆盖它已经写下的 taskIds。
    *
@@ -2505,10 +2505,10 @@ export function App() {
           setInbox((entries) => entries.map((entry) => entry.id === next.id ? next : entry));
         }}
         now={now}
-        // 「有活儿」不等于「能干活」：配置没配、连不上服务时那颗「立即拆解」也
+        // 「有活儿」不等于「能干活」：配置没配、连不上服务时那颗「立即整理」也
         // 灰着，并把原因摆在按钮下面。判据三颗 AI 按钮共用一份（lib/aiReady.ts）。
         aiBlocked={aiBlocked}
-        // 已拆解那一条能点回任务；标题按 id 现取（只在收件箱边界里读），
+        // 已整理的那一条能点回任务；标题按 id 现取（只在记录边界里读），
         // 删掉的任务不画入口。
         taskTitle={(id) => tasks.find((t) => t.id === id)?.title}
         onOpenTask={openTask}
@@ -2948,7 +2948,7 @@ export function App() {
         // 一条写路径——写进文件 → watcher → SSE → reload，界面自己会更新
         // （`guard()` 上面那条规矩）。
         onReviewed={(id) => patchOne(id, { reviewedAt: new Date().toISOString() })}
-        // 「让 AI 回顾一遍」。跟「立即拆解」是同一条链路的两个提示词，服务端
+        // 「让 AI 回顾一遍」。跟「立即整理」是同一条链路的两个提示词，服务端
         // 共用一把单飞锁（server/src/expand.ts 的 AgentKind），所以 `reviewing`
         // 直接用同一个 agent 状态——正在拆解时点回顾会被 409，不如先别让点。
         onReview={() => guard(() => api.review())}
@@ -3128,13 +3128,13 @@ export function App() {
     void message.success(`${all.length} 条都推到 ${snoozeLabel(minutes)}后再提醒你`);
   };
 
-  // 顶栏那行小字用的：收件箱里还有多少条没被 AI 读走。这是「AI 队列还有多少
+  // 顶栏那行小字用的：记录里还有多少条没被 AI 读走。这是「AI 队列还有多少
   // 活」，跟群青「标记 AI 产出」是同一件事的另一面，所以数字本身用群青——
-  // 导航上「收件箱」旁边那个徽标数的其实是同一个数字（见 lib/views.tsx 里
+  // 导航上「记录」旁边那个徽标数的其实是同一个数字（见 lib/views.tsx 里
   // inbox 视图的 count），但那边统一用 --dim（导航徽标不单独强调某一项）。
   // 两处颜色不一样是故意的：这里是把「AI 还有多少活没干」单独拎出来强调，
   // 不是两份不同语义的计数——上一版注释说两边算的是不同的数，那时候侧栏还
-  // 有独立的「待拆解」小标题；换成导航之后已经不成立了。
+  // 有独立的「待整理」小标题；换成导航之后已经不成立了。
   const pendingInboxCount = inbox.filter((x) => !x.processed).length;
 
   // 「可以让 AI 回顾一遍」那句提示的触发条件，见下面渲染处的注释。
@@ -3227,7 +3227,7 @@ export function App() {
    * ## 不可见的时候不计时
    *
    * 这一条是这个场景特有的，也是上面那类通行做法里容易漏的一半：**人点了
-   * 「立即拆解」之后多半会切走干别的**（一轮要几十秒），而这条提示存在的全部
+   * 「立即整理」之后多半会切走干别的**（一轮要几十秒），而这条提示存在的全部
    * 意义就是他回来时能看见「办完了」。挂个死定时器的话，切走 90 秒回来提示
    * 已经自己走了，屏幕上跟「什么都没发生」一模一样——正是它当初要解决的问题。
    *
@@ -3449,7 +3449,7 @@ export function App() {
     };
   }, [isNarrow]);
   // `view` 在依赖里：从「习惯」这类没有随手记的模块点「先手动记」时，第一次
-  // effect 跑完框还没挂出来，切到收件箱之后这一次才会真的找到它。
+  // effect 跑完框还没挂出来，切到记录之后这一次才会真的找到它。
   useEffect(() => {
     if (!focusCapturePending) return;
     const box = document.querySelector<HTMLTextAreaElement>('.ink-composer textarea');
@@ -3942,15 +3942,15 @@ export function App() {
               再报错。只在真的空着的新机器上出现：已经有任务/收件箱条目时，
               用户已经在流程里，失败横幅会负责说明。先读到任务和收件箱，
               再用这两份数据判断是不是空看板。判据是服务端只读检查 + 客户端「缺哪几格」
-              （`aiSetupNeeded`），跟收件箱那颗「立即拆解」共用同一套，不会出现
+              （`aiSetupNeeded`），跟记录那颗「立即整理」共用同一套，不会出现
               「首屏说没事、按钮却灰着」。两个出口都是现成的：去设置，或者先去
-              随手记写一条（收件箱里可以手动拆成多条）。 */}
+              随手记写一条（记录里可以手动拆成多条）。 */}
           {!offline && settings && aiStatus && aiSetupNeeded && tasksLoaded && !tasksFailed && inboxLoaded && tasks.length === 0 && inbox.length === 0 && (
             <Alert
               type="info"
               showIcon
               message="AI 拆解还没接上"
-              description={`当前没有可用的 AI${aiSetupReason ? `：${aiSetupReason}` : ''}。去设置接入本机命令行或接口；不接也能先写进「随手记」，再在收件箱里手动拆成多条。`}
+              description={`当前没有可用的 AI${aiSetupReason ? `：${aiSetupReason}` : ''}。去设置接入本机命令行或接口；不接也能先写进「随手记」，再在记录里手动拆成多条。`}
               action={(
                 <Space size={4}>
                   <Button size="small" onClick={() => { setSettingsSection('ai'); setSettingsOpen(true); }}>
@@ -3984,7 +3984,7 @@ export function App() {
               'skipped'（outbox 里的条目全都已经处理过、或者本来就没有要拆的、
               或者 AI 判断都不算任务，总之这次没有新增任务）是同一个道理：没出错，
               但也没有新卡片出现，用户一样得知道为什么——只是不该用「失败」这个词
-              吓人，所以另起一档 warning。'ok' 之前完全不渲染：用户点了「立即拆解」
+              吓人，所以另起一档 warning。'ok' 之前完全不渲染：用户点了「立即整理」
               等了 90 秒，跑完之后卡片确实出现了，但没有任何东西告诉他「结束了」，
               跟真的卡住长得一模一样。这里补一条一闪而过的绿色提示，不是警告，
               就是「办完了」。 */}
@@ -4053,7 +4053,7 @@ export function App() {
             />
           )}
 
-          {/* 排上了一次自动拆解：倒计时 + 「立即拆解」/「这次不拆」。跟下面的
+          {/* 排上了一次自动整理：倒计时 + 「立即整理」/「这次不拆」。跟下面的
               失败/完成横幅不共用——那几个是「结果」，这个是「即将发生的事」，
               文案和动作都不一样，硬塞进同一个 Alert 只会让 JSX 更难读。
               
@@ -4269,22 +4269,22 @@ export function App() {
                           <div className="ink-header-status">
                   {agent?.state === 'running' && <span>AI {agentWord(agent.kind).running}…</span>}
           {/* 0 的时候整句不渲染，跟侧栏导航「计数为 0 不渲染数字」同一条规矩
-                      （Sidebar.tsx 的 `count ? … : null`）：一个常驻的「收件箱 0 条
-                      待拆解」是噪音，而且收件箱本来就大部分时间是空的——那才是正常
+                      （Sidebar.tsx 的 `count ? … : null`）：一个常驻的「记录 0 条
+                      待整理」是噪音，而且记录本来就大部分时间是空的——那才是正常
                       状态，不需要每一屏都汇报一次。下面「AI 建议 N 条待确认」从一开始
                       就是这么写的（`proposals.length > 0 &&`），这里补齐。 */}
                   {pendingInboxCount > 0 && view !== 'inbox' && (
                     <button type="button" className="ink-inbox-shortcut" onClick={() => navigate('inbox')}>
-                      收件箱 <b>{pendingInboxCount}</b> 条待拆解
+                      记录 <b>{pendingInboxCount}</b> 条待整理
                       <span aria-hidden="true"> ›</span>
                     </button>
                   )}
           {/* 建议只渲染在各自的任务卡里，而那张卡很可能不在「今天」——回顾专挑
                       「在 doing 里躺很久的」，那种任务多半没有时间字段、进不了今天视图。
                       横幅说「在对应的任务卡上等你确认」，人却在默认视图上什么也看不到，
-                      而且横幅关掉就再没有任何线索了。这里给一个常驻的计数，跟收件箱
+                      而且横幅关掉就再没有任何线索了。这里给一个常驻的计数，跟记录
                       那个同一个位置、同一个作用：告诉你 AI 那边还有多少东西挂着。
-                      数字用群青——它数的是 AI 产出的东西，跟收件箱那个计数同一个语义。 */}
+                      数字用群青——它数的是 AI 产出的东西，跟记录那个计数同一个语义。 */}
                   {proposals.length > 0 && <span>AI 建议 <b>{proposals.length}</b> 条待确认</span>}
           {/* 「设置」沉到最左那条竖栏底下了（Rail.tsx），不在这儿。 */}
                 </div>

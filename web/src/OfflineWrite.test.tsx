@@ -146,7 +146,7 @@ describe('离线写入之后界面立刻更新（不 mock api.js，真穿 route 
   it('改收件箱里那条的文字（不经 guard 的写入点）：保存之后列表上就是新文字', async () => {
     await localInbox.write([inboxItem({ text: '买菜' })]);
     await renderOffline();
-    fireEvent.click(screen.getByRole('button', { name: /^记录/ }));
+    fireEvent.click(screen.getByRole('button', { name: '记录' }));
     await waitFor(() => expect(within(inboxPanel()).getByText('买菜')).toBeTruthy());
 
     fireEvent.click(within(inboxPanel()).getByRole('button', { name: /编辑/ }));
@@ -161,7 +161,7 @@ describe('离线写入之后界面立刻更新（不 mock api.js，真穿 route 
   it('删掉收件箱里那条（经 guard 的写入点）：确认之后这一行从列表上消失', async () => {
     await localInbox.write([inboxItem({ text: '买菜' })]);
     await renderOffline();
-    fireEvent.click(screen.getByRole('button', { name: /^记录/ }));
+    fireEvent.click(screen.getByRole('button', { name: '记录' }));
     await waitFor(() => expect(within(inboxPanel()).getByText('买菜')).toBeTruthy());
 
     // btnIn 而不是 getByRole：antd 会往「恰好两个汉字、没有图标」的按钮里插
@@ -373,6 +373,6 @@ describe('分享进来的一条真的进得了收件箱（不 mock api.js，真�
     // 真落进本地存储了，不只是一次乐观渲染——回到局域网时靠的就是这一份。
     expect((await localInbox.read()).map((x) => x.text)).toContain('排期表\nhttps://example.invalid/q3');
     // 存进去了这件事屏幕上也说了一句（这条路径上唯一的落地信号）。
-    expect((await screen.findByText(/已存进收件箱/)).textContent).toContain('排期表');
+    expect((await screen.findByText(/已存进记录/)).textContent).toContain('排期表');
   });
 });

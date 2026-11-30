@@ -288,7 +288,7 @@ export const api = {
   // 单飞已经在跑时回 409，req() 把响应体里的 error 字段包成 Error 抛出来——
   // 跟别的写操作一样走 guard()，不需要在这单独处理。手机上没有 claude 子
   // 进程，离线时本来就做不到，见 已归档的 docs/superpowers/plans/2026-08-21-offline-core.md 开工前①。
-  expand: () => route(() => req<{ ok: true }>('/api/expand', { method: 'POST' }), offlineUnsupported('拆解收件箱')),
+  expand: () => route(() => req<{ ok: true }>('/api/expand', { method: 'POST' }), offlineUnsupported('整理记录')),
   // 「这次不拆」：取消已经排上的自动拆解，不运行、不影响下次排期资格。
   expandSkip: () => route(() => req<{ ok: true }>('/api/expand/skip', { method: 'POST' }), offlineUnsupported('跳过这次拆解')),
   // 让 AI 把已有任务回顾一遍。跟 expand 共用服务端那把单飞锁，所以同样可能 409

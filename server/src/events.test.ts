@@ -1,5 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, watch, writeFileSync } from 'node:fs';
+import type { FSWatcher, WatchListener, WatchOptions } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Bus, watchData } from './events.js';
@@ -247,7 +249,7 @@ describe('watchData', () => {
     expect(seen).toEqual([{ file: 'tasks' }]);
   });
 
-  it('外部直接改 data/tasks/<id>.json 之后，readTasks() 读到的是新内容 —— 缓存失效不能晚于广播', async () => {
+  it('收到任务文件变更事件后，缓存先失效，再广播 data-changed', async () => {
     mkdirSync(paths().tasks);
     const original = newTask({ id: 'cache-me', title: '原始标题' });
     const file = join(paths().tasks, `${original.id}.json`);
@@ -258,23 +260,20 @@ describe('watchData', () => {
     expect(readTasks().find((t) => t.id === original.id)?.title).toBe('原始标题');
 
     const bus = new Bus();
-    // 第五次「跑完 510/510 全绿」还是假绿：原来这里的断言长在 vi.waitFor 的
-    // 回调**外面**的调用点没变，变的是回调里读的是「随时间反复调用
-    // readTasks()」——那对「invalidate 排在 emit 之前」和「invalidate 晚
-    // 50ms 才在 emit 之后发生」两种实现同样会通过，因为 waitFor 只关心
-    // 「最终」收敛到新值，不关心收到 data-changed 那一刻是不是已经收敛了。
-    // 复审者实测：把 events.ts 的 invalidate 从「emit 之前」挪到「emit 之后」
-    // （同一次去抖回调内部，只是顺序颠倒），旧写法的测试照样绿。
-    //
-    // 改成在**订阅回调内部**、`data-changed` 触发的那一刻同步调用
-    // readTasks()——这一刻就是真实前端「收到通知，立刻重新拉数据」的那一刻，
-    // 直接编码「顺序不能反」这条不变量，而不是「等它某个时候变新」。外层的
-    // vi.waitFor 只用来等这唯一一次 data-changed 真的发生（去抖定时器是异步
-    // 的，等不掉），不再重复读 readTasks()。
+    // 收到广播时立刻读缓存。等到测试最后才读，会漏掉先广播后失效的回归。
     let titleSeenAtEmit: string | undefined;
     bus.subscribe((e) => {
       if (e === 'data-changed') titleSeenAtEmit = readTasks().find((t) => t.id === original.id)?.title;
     });
+    // macOS 的 FSEvents 在后台启动，可能收不到 fs.watch 返回后紧接着的写入。
+    // 这里控制变更事件的到达时刻，前面的递归监听用例仍走真实 fs.watch。
+    const watcher: FSWatcher = Object.assign(new EventEmitter(), {
+      close: vi.fn(),
+      ref: vi.fn().mockReturnThis(),
+      unref: vi.fn().mockReturnThis(),
+    });
+    const watchWithOptions = vi.mocked(watch as (dir: string, options: WatchOptions, listener: WatchListener<string>) => FSWatcher);
+    watchWithOptions.mockImplementationOnce((_dir, _options, listener) => watcher.on('change', listener));
     stop = watchData(bus, dir, 50);
 
     // 绕过 writeOne，直接用 writeFileSync 模拟「同步客户端拉下了别的设备的
@@ -282,6 +281,8 @@ describe('watchData', () => {
     // 监听器必须靠这次 fs 事件才知道要 invalidate。
     const updated = { ...original, title: '外部改过的标题' };
     writeFileSync(file, `${JSON.stringify(updated, null, 2)}\n`, 'utf8');
+    expect(readTasks().find((t) => t.id === original.id)?.title).toBe('原始标题');
+    watcher.emit('change', 'change', join('tasks', `${original.id}.json`));
 
     await vi.waitFor(() => expect(titleSeenAtEmit).toBe('外部改过的标题'), { timeout: 3000 });
   });

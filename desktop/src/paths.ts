@@ -29,9 +29,9 @@ export interface ResolvedPaths {
  * `Preferences`、`Cookies`……），AI 带着 `--permission-mode acceptEdits` 的
  * Write/Edit/Bash 不该在那种目录里跑。`<userData>/agent/` 下将来会放
  * `data/`、`AGENTS.md`、`workflows/`，名副其实——`AGENTS.md`/`workflows/`
- * 虽然按 extraResources 落在 `resourcesPath`，但 AI 实际工作目录是
- * `<userData>/agent`：**需要在启动时把它们拷贝/同步进去**，这是 Electron
- * 主进程那部分（Task 2）的事，这个函数只管算路径。
+ * 虽然按 extraResources 落在 `resourcesPath`，但 AI 每轮跑之前是从
+ * `<userData>/agent` 把它们拷进那次运行的临时工作目录的：**需要在启动时把它们
+ * 拷贝/同步进去**，这是 Electron 主进程那部分（Task 2）的事，这个函数只管算路径。
  *
  * **DATA_DIR 显式指到同步盘时，那个目录必须字面叫 "data"（大小写敏感）**：
  * `agentDataDir()` 算的是 `join(AGENT_CWD, 'data')`，末尾永远拼字面量

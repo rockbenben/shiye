@@ -718,9 +718,9 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
    *
    * 旧写法（网页发 N 条并发 PATCH，`Promise.all`）有三个真实故障，根子都是
    * 「一次移动 = N 次独立的读-改-写」：
-   * - `writeAtomic` 每次都把当前文件整份拷进唯一一份 `.bak`，N 条并发 PATCH
-   *   连着写 N 次，会把 `.bak` 冲成重排过程中的某个中间态，而不是重排前的
-   *   真正快照——手动恢复的最后一道退路被自己烧了。
+   * - N 条并发 PATCH 各自做一次「读整份 → 改一条 → 写回」，互相会盖掉对方刚
+   *   写下的 `order`：落盘的是这堆写里最后一个的中间态，而不是重排完成后的
+   *   那一份。
    * - N 次独立写各自都会把 `updatedAt` 刷成现在，连只是「排在被移动那张卡
    *   旁边、位置其实没变」的任务也被误标成「刚碰过」，`workflows/board.md`
    *   「在进行中躺很久的」那份汇报就是靠 `updatedAt` 认的，会被这么一次
@@ -732,7 +732,7 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
    * 这里把它们收成一次 `readTasks()` + 至多一次 `writeTasks()`：整份新顺序
    * 通过 `ids`（当前可见列表，从上到下）一次性提交，数组下标就是新的 `order`。
    *
-   * ids 里有 tasks.json 里已经找不到的（多半是重排请求还在路上时被删了）——
+   * ids 里有 data/tasks/ 里已经找不到的（多半是重排请求还在路上时被删了）——
    * 跳过那一个，其余正常写入，不报错、不回滚整个请求：这条端点存在的意义
    * 就是把「一次移动」收紧成一次写，如果因为一个过期 id 就拒掉整批，等于
    * 把「关闭并发写窗口」这件事本身又撕开一个新的窗口。
@@ -756,7 +756,7 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
     const { tasks: next, changedIds } = applyReorder(readTasks(), body.ids as string[], nowIso());
     // 没有任何一条的 order 真的变了（比如整份列表原样重新提交了一次）就不写——
     // 跟别的路由同一条规矩，见 DELETE /api/tasks/:id 那条同款测试的注释：
-    // 空转的写会占掉唯一一份 .bak 名额、白白触发一轮目录监听器。
+    // 空转的写只会白白触发一轮目录监听器。
     if (changedIds.length > 0) writeTasks(next);
     return c.json({ ok: true });
   });
@@ -834,8 +834,8 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
     const { rows, born, touched } = patchMany(all, byId, new Date());
 
     // 一条都没命中（比如空数组，或者给的全是已经不存在的 id）就不写——跟
-    // reorder「没有任何变化就不写」同一条规矩，空转的写只会占掉唯一一份
-    // .bak 名额、白白触发一轮目录监听器。
+    // reorder「没有任何变化就不写」同一条规矩，空转的写只会白白触发一轮
+    // 目录监听器。
     if (touched.length > 0) writeTasks(born.length ? [...rows, ...born] : rows);
     return c.json({ updated: touched.length });
   });
@@ -960,9 +960,9 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
     if (!all.some((x) => x.id === id)) return c.json({ error: '没有这个任务' }, 404);
 
     // 四个文件全部在**第一次写之前**读完——跟 mergeOneFile 同一个规矩。
-    // 原来 readProposals() 在两次写之后才调用：proposals.json 要是写坏了，
+    // 原来 readProposals() 在两次写之后才调用：data/proposals/ 要是读不出来，
     // 任务和收件箱都已经落盘、卡片也已经从界面上消失，接口却回 500，
-    // 用户读到的是「删除失败」。读在前面的话，坏文件在动任何东西之前就把
+    // 用户读到的是「删除失败」。读在前面的话，读盘出错在动任何东西之前就把
     // 请求挡下来，而且这条任务名下的建议也不会变成看不见的孤儿。
     const inbox = readInbox();
     const proposals = readProposals();
@@ -1216,7 +1216,7 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
    * 接受一条提议：把 patch 应用到任务上，再删掉这条提议。
    *
    * **两步在这一个端点里做完**，不是让网页发两个请求——那样中间断了会留下一条
-   * 已经生效却还挂着的提议。写入顺序是先 tasks.json 后 proposals.json：这中间
+   * 已经生效却还挂着的提议。写入顺序是先 data/tasks/ 后 data/proposals/：这中间
    * 崩了确实会留下那条提议，但**再点一次「接受」是无害的**，patch 里全是绝对值
    * （标题、时间），重复应用得到同一个结果，不是加减。反过来先删提议再写任务，
    * 中间崩了这条建议就永远消失了，而它其实没生效——那才是真的丢东西。
@@ -1236,7 +1236,7 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
     }
 
     // 磁盘上那份 patch 也要过一遍白名单，不能因为「是我们自己写进去的」就当它
-    // 可信：proposals.json 没有任何界面能编辑，想批量清掉过期建议只能手改，
+    // 可信：data/proposals/ 没有任何界面能编辑，想批量清掉过期建议只能手改，
     // 手改过的文件、或者别的版本的合并逻辑写出来的文件，都可能带上 `id` 或
     // `status`——`applyTaskPatch` 是个裸展开，`id` 一旦被换掉，这条任务跟收件箱
     // 的 taskIds 反向引用、跟别的建议就全断了。checkTask 会重新校验 outbox 的输入，
@@ -1296,8 +1296,8 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
   /**
    * 忽略一条建议：**打墓碑，不是删行。**
    *
-   * 删掉的话内容去重（outbox.ts 的 proposalKey）就认不出来了，下一轮回顾读到
-   * 一份不再提这条任务的 proposals.json，重新得出同样的判断，写出一条一字不差
+   * 删掉的话内容去重（outbox.ts 的 proposalKey）就认不出来了，下一轮回顾在
+   * data/proposals/ 里读不到提过这条任务的记录，重新得出同样的判断，写出一条一字不差
    * 的建议——它顺利通过去重，又出现在卡片上。「忽略」等于没点，每轮都得再点
    * 一次。留着这一行，去重才拦得住。
    *
@@ -1343,7 +1343,7 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
   /**
    * **密钥不原样回给浏览器**：这个服务会绑到局域网上（`lanBind.ts`），拿到配对
    * 凭据的设备就能 GET 这条路由（这条只要求设备凭据、不要求管理员；`adminPaths`
-   * 收的是导出、导入、AI 测试和桌面通知兜底那几条）。逐条记录各打各的码
+   * 收的是导出、导入、AI 测试、桌面通知兜底和工作回溯那几条）。逐条记录各打各的码
    * （`••••` 加后四位）——
    * 全打成 `••••` 的话，界面上没法告诉他「这家存着的是哪一把」，换钥匙时只能盲改。
    */
@@ -1414,7 +1414,7 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
      *
      * 判据是「这几格变了没有」，不是「保存了没有」：改番茄钟时长不该顺带把一批
      * 因为别的原因失败过的条目全放回候选池。`autoExpand` 本来也一直不管这个——
-     * 它自己只在收件箱变化时评估。
+     * 它自己在收件箱和设置变化时都会评估，但从不清理试过的记录。
      */
     const aiChanged = (['aiMode', 'aiCli', 'aiCliPath', 'aiCliCustomArgs', 'aiEndpointId'] as const).some((k) => stored[k] !== next[k])
       // 表是对象，`!==` 恒真——按内容比。否则每次保存都算「AI 改了」，把自动拆解
@@ -1698,7 +1698,7 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
     } | null;
     const stored = readSettings();
     const emptyRec: AiEndpoint = { baseUrl: '', key: '', model: '' };
-    // 测的是**他此刻框里那一条**，不是存着的那一条：三样都从请求体收，`endpointId`
+    // 测的是**他此刻框里那一条**，不是存着的那一条：地址、模型、密钥都从请求体收，`endpointId`
     // 决定拿哪条记录打底（不给就是当前选中的那条）。合并整套复用 `mergeEndpoint`——
     // 「打码回显 = 没动密钥」和「主机换了密钥不跟着搬」这两条判据，测试按钮和真正
     // 保存必须走同一份，不然「测着通、存下去却不通」那种分裂又长回来了。
@@ -1726,7 +1726,7 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
   app.post('/api/expand', (c) => {
     /**
      * **收件箱里没有待拆解的条目就不跑。** 界面上那颗按钮本来就按「还有几条没拆」
-     * 禁用着（`InboxSidebar.tsx` 的 `unprocessedCount === 0`），这道是防**按钮之外
+     * 禁用着（`InboxSidebar.tsx` 的 `pendingCount`），这道是防**按钮之外
      * 的调用方**：局域网里那台手机、脚本、或者一份停在旧状态的页面——它们报上来的
      * 「该拆了」不一定还是真的。白起一个 AI 进程读一份空收件箱，代价是一次额度，
      * 回报是一条凭空的绿色「拆解完成」。
@@ -1794,8 +1794,8 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
   });
 
   // 「AI 总览」按钮走这条。跟拆解/回顾共用同一把单飞锁——它也叫起一个 CLI/API
-  // 子进程，同时跑会乱；board 一次跑 90 秒，期间拆解/回顾会 409，按钮 tooltip
-  // 已经说清「AI 总览运行时拆解/回顾会排队」。board 不带 listId、不收 scope——
+  // 子进程，同时跑会乱；board 一次跑 90 秒，期间拆解/回顾会 409，按钮旁边那句
+  // 「AI 正在跑，一般要一两分钟…」说的就是这件事。board 不带 listId、不收 scope——
   // 它是全局总览，按清单筛反而失了「总览」语义。见 `workflows/board.md`。
   app.post('/api/board', (c) => {
     // 同 `/api/expand`、`/api/review` 那两道：零条任务时这一趟只会拿回一句

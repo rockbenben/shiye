@@ -57,7 +57,7 @@ interface GroupSectionProps {
   onDuplicate?: (t: Task) => void;
   /**
    * 跳过这一次 + 检查事项转子任务，只是转交给每张 TaskCard。**不给 `onSkip`
-   * 的话那张卡的「跳过」会退回发一条普通 patch，服务端把它记成一次拖延**——
+   * 的话那张卡的「跳过」压根不出现（`canSkip`），功能静默少一个**——
    * 这两个视图不走 `gridWiring`（手写 props），就是在这儿漏过一次，
    * 见 `cardWiring.guard.test.ts`。
    */
@@ -231,7 +231,7 @@ interface Props {
   onDuplicate?: (t: Task) => void;
   /**
    * 跳过这一次 + 检查事项转子任务，只是转交给每张 TaskCard。**不给 `onSkip`
-   * 的话那张卡的「跳过」会退回发一条普通 patch，服务端把它记成一次拖延**——
+   * 的话那张卡的「跳过」压根不出现（`canSkip`），功能静默少一个**——
    * 这两个视图不走 `gridWiring`（手写 props），就是在这儿漏过一次，
    * 见 `cardWiring.guard.test.ts`。
    */

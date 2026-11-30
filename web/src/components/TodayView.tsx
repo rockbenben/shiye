@@ -87,7 +87,7 @@ interface Props {
   onDuplicate?: (t: Task) => void;
   /**
    * 跳过这一次 + 检查事项转子任务，只是转交给每张 TaskCard。**不给 `onSkip`
-   * 的话那张卡的「跳过」会退回发一条普通 patch，服务端把它记成一次拖延**——
+   * 的话那张卡的「跳过」压根不出现（`canSkip`），功能静默少一个**——
    * 这两个视图不走 `gridWiring`（手写 props），就是在这儿漏过一次，
    * 见 `cardWiring.guard.test.ts`。
    */
@@ -635,8 +635,8 @@ export function TodayView({ tasks, preRead, now, onPatch, onEditTask, onDelete, 
         {/* 今天做完的。**默认折叠**：一天做完十几件事之后，展开着会把真正
             要做的那几条挤到屏幕外面——而这一节要回答的是「我今天干了什么」，
             那是回头看的问题，不是此刻要做决定的问题。
-            用原生 <details>，跟编辑表单那几组一样：折叠状态是浏览器管的，
-            不用为它存一份偏好，也不用写开合的交互。
+            用原生 <details>：折叠状态是浏览器管的，不用为它存一份偏好，
+            也不用写开合的交互。
             **不进上面那个拖拽列表**：手动排序排的是「接下来先做哪个」，
             已经做完的没有先后可言。 */}
         {doneToday.length > 0 && (

@@ -79,13 +79,15 @@ export function scopeLine(scope: AgentScope): string {
  *
  * ## 跟 `expand.ts` 那条 CLI 路的分工
  *
- * CLI 那条起的是一个 **agent**：它自己读 `AGENTS.md`、自己读 `data/inbox/`、
- * 自己写 `data/outbox-*.json`。纯对话接口读不了文件也写不了文件，所以这条路
- * 把两头的活儿接过来——**服务读盘、服务写盘，模型只负责中间那一步想**。
- * `workflows/expand.md` 的三步里，Step 1 和 Step 3 本来就是机械的，能接。
+ * CLI 那条起的是一个 **agent**：服务把 `AGENTS.md`、本轮 `workflows/<kind>.md` 和
+ * 一份数据快照拷进临时工作目录，agent 在那个目录里自己读文件、自己写一份
+ * `outbox-*.json`，退出后由服务校验并合并进真实 `data/`。纯对话接口既读不了文件
+ * 也写不了文件，所以这条路把「读盘、写盘、校验、合并」全部收到服务这一侧——
+ * 模型只负责中间那一步想。`workflows/expand.md` 的三步里，Step 1 和 Step 3
+ * 本来就是机械的，能接。
  *
  * 接过来之后，outbox 的校验、合并、SSE 状态、单飞锁、超时**一个字都不用改**：
- * 这条路写出来的文件跟 AI 自己写的长得一模一样，走的是同一个文件监听器。
+ * 这条路写出来的 outbox 跟 CLI 路交付的那份形状一样，走的也是同一个文件监听器。
  */
 
 /** 一次调用要的配置。`apiKey` 空串 = 不带 Authorization 头（本机 Ollama 那类不要钥匙）。 */
@@ -403,7 +405,7 @@ export async function chat(cfg: AiConfig, messages: ChatMessage[], fetchFn: Fetc
     });
   } catch (e) {
     // **连不上时 undici 只说一句 `fetch failed`**，这句话对着一个填错的地址等于
-    // 什么都没说。跟上面 ByteString 那条同一类：不翻译的话，用户拿到的是运行时
+    // 什么都没说。跟下面 `configProblem()` 里 ByteString 那条同一类：不翻译的话，用户拿到的是运行时
     // 的内部措辞，而不是「我该改哪一格」。地址原样报出来——他能一眼看出是不是
     // 少了 `/v1`、端口写错了，或者本机那个模型压根没起。
     const name = (e as Error).name;
@@ -498,7 +500,8 @@ export async function runViaApi(kind: Exclude<AgentKind, 'ideas' | 'redo' | 'boa
  * 文本（见 `workflows/board.md` Step 3），直接当 agent-status 的 message 广播。
  *
  * `emitAgentStatus` 从 `expand.ts` 拿——`runBoardViaApi` 在 `startApi` 里被调用，
- * 那边有 `bus`，通过参数传进来；不在 aiApi.ts 里 import expand.ts（会循环）。
+ * 那边有 `bus`，通过参数传进来；不在 aiApi.ts 里 import `expand.ts` 的运行时值
+ * （会循环；上面那个 `AgentKind` 是 `import type`，不进运行时）。
  */
 export async function runBoardViaApi(
   cfg: AiConfig, fetchFn: Fetcher, signal: AbortSignal,

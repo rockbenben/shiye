@@ -198,7 +198,7 @@ describe('newTask', () => {
     expect(t).toMatchObject({
       title: '买菜', notes: '', status: 'todo', due: null, startAt: null, endAt: null,
       reminders: [], persistentReminder: false, subtasks: [], source: 'user', aiComment: '',
-      // Task 2 新加的 11 个字段——分类相关的、回顾的地基、番茄钟与习惯打卡。
+      // Task 2 起陆续新加的字段——分类相关的、回顾的地基、番茄钟与习惯打卡。
       listId: null, section: null, tags: [], priority: 0, repeat: null, completedAt: null,
       postponeCount: 0, waitingFor: null, attachments: [], estimateMinutes: null, focusSessions: [], habit: false, pinned: false, reviewedAt: null, parentId: null,
     });

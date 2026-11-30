@@ -545,7 +545,7 @@ describe('任务', () => {
     const body = (await res.json()) as { error: string; field: string };
     expect(body.error).toContain('status');
     expect(body.field).toBe('status');   // 结构化的那一份，给调用方用，不用从 error 里抠字符串
-    // I3：这条走的是 checkTaskPatch 共用的文案，四个值对人经网页发起的
+    // I3：这条走的是 checkTaskPatch 共用的文案，里面的值对人经网页发起的
     // PATCH 都合法（包括 later），跟 outbox.ts 里专门给 AI 看的版本不是
     // 同一句——见 outbox.test.ts「status 校验失败的横幅不把 later 列成选项」。
     expect(body.error).toContain('later');
@@ -1669,10 +1669,10 @@ describe('POST /api/review', () => {
   });
 
   /**
-   * 「只回顾这一份清单」。CLI 那条路上 AI 是自己去读 `data/tasks/` 的，但范围不是
-   * 只靠提示词：启动时把本清单的任务 id 登记进专用 outbox 的范围文件，合并那一步
-   * 按它硬核对。所以这一族钉的是「那句话确实发出去了」和「一个认不出来的 id 不会
-   * 静默变成全量扫描」。
+   * 「只回顾这一份清单」。CLI 那条路上 AI 读的是启动时复制给它的那份 `data/tasks/`
+   * 快照，但范围不是只靠提示词：启动时把本清单的任务 id 登记进专用 outbox 的范围
+   * 文件，合并那一步按它硬核对。所以这一族钉的是「那句话确实发出去了」和「一个认
+   * 不出来的 id 不会静默变成全量扫描」。
    */
   describe('带 listId', () => {
     const post = (body: unknown) => ({
@@ -1899,7 +1899,7 @@ describe('自动拆解调度跟路由的接线', () => {
     return e;
   };
   // watchData 在这些测试里没有真的跑起来（DATA_DIR 是临时目录，没有接文件监听器），
-  // 所以「inbox.json 变了」这件事要手动 emit 一次 data-changed 模拟——跟
+  // 所以「inbox 目录变了」这件事要手动 emit 一次 data-changed 模拟——跟
   // events.test.ts 里验证 SSE 转发时的手法一样。
   const inboxChanged = (bus: Bus) => bus.emit('data-changed', { file: 'inbox' });
 

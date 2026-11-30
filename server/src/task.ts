@@ -6,14 +6,15 @@ import { HABIT_EVERY, REPEAT_KINDS } from './model.js';
 import { isDateString } from './dateOnly.js';
 
 /**
- * 合法的 status 取值。**服务端内部只此一份**——直接 import 它的是 `import.ts`、
- * `list.ts`、`migrate.ts`；`app.ts` 的 HTTP 路由和 `outbox.ts` 的合并逻辑不直接
+ * 合法的 status 取值。**服务端内部只此一份**——直接 import 它的是 `boardReport.ts`、
+ * `import.ts`、`list.ts`、`migrate.ts`；`app.ts` 的 HTTP 路由和 `outbox.ts` 的合并逻辑不直接
  * 碰这个数组，走的是同文件的 `checkTaskPatch()`（校验在它内部拿 `STATUSES` 判）。
  * 不许各自再抄一份。
  *
  * `web/src/lib/taskView.ts` 里还有一份看起来一样的数组：那是没法消灭的重复，
- * server 和 web 是两个独立的包，web 引不到这边的代码，只能靠
- * `web/src/lib/types.sync.test.ts` 盯着两边不飘。这里说的「只此一份」指的是
+ * server 和 web 是两个独立的包，web 引不到这边的代码；
+ * `web/src/lib/types.sync.test.ts` 只盯着 `Status` 这个类型两边一致，**这排取值
+ * 本身没有守卫**，加状态时两份数组都得手改。这里说的「只此一份」指的是
  * server 这一侧。
  */
 export const STATUSES: Status[] = ['todo', 'doing', 'done', 'later', 'abandoned'];
@@ -52,7 +53,7 @@ const CONTEXT_OK: Record<TaskContext, true> = {
   computer: true, out: true, home: true, contact: true, easy: true,
 };
 
-/** 同一份，摊成数组给别处用（`migrate.ts`）。**从 `CONTEXT_OK` 推，不另手抄**：
+/** 同一份，摊成数组给别处用（`migrate.ts`、`list.ts`）。**从 `CONTEXT_OK` 推，不另手抄**：
  *  两份名单迟早分叉，而分叉的表现是「校验器认、迁移器不认」这种最难查的不一致。 */
 export const CONTEXTS = Object.keys(CONTEXT_OK) as TaskContext[];
 
@@ -307,13 +308,13 @@ export function sanitizeTaskPatch(body: unknown): TaskPatch | null {
  * 这两种都用同一个 `null` 表达是这个函数原来的形状陷阱——`repeat: null` 是一个
  * 合法值，不能跟校验失败共用一个返回值，所以这里不再用裸 `null`/`undefined` 分流。
  *
- * `interval`/`weekdays`/`until` 三个键缺了就落默认值（`1`/`[]`/`null`），
- * 不当成校验失败——`model.ts` 里 `Repeat` 类型定义的形状是给「落盘之后的完整
- * 对象」用的，不代表 AI 写 outbox 时这三个键必须一个不少。`weekdays` 对
+ * `interval`/`weekdays`/`until` 连同后加的 `from`/`count`/`step`/`monthDay` 缺了就落
+ * 默认值（`1`/`[]`/`null`/`due`/`null`/`0`/`null`），不当成校验失败——`model.ts` 里
+ * `Repeat` 类型定义的形状是给「落盘之后的完整对象」用的，不代表 AI 写 outbox 时这
+ * 七个键必须一个不少。`weekdays` 对
  * 「每天/每月/每年」这几种重复语义上本来就是空的，AI 没有理由给它们填值；
- * 少写任何一个就让整个 outbox 文件被拒收，逼 AI 在 `Task` 的整张字段表里瞎猜，跟
- * `AGENTS.md` 从没列过 `Repeat` 字段形状这件事合在一起，等于一个 AI 实际上
- * 写不出来的「新能力」。给出的键该是什么类型还是什么类型，不放松。
+ * 少写任何一个就让整个 outbox 文件被拒收，逼 AI 在 `Task` 的整张字段表里瞎猜——
+ * `AGENTS.md` 里 `repeat` 的字段表本来就写着那几个键可以不写。给出的键该是什么类型还是什么类型，不放松。
  */
 function checkRepeat(v: unknown): SanitizeResult<Repeat | null> {
   // 档位名单拼进错误文案，不手抄第二份——手抄的那份加档时不会跟上，
@@ -395,7 +396,7 @@ export const PROPOSABLE = [
 
 /**
  * 带原因的版本，跟 `checkListPatch`/`checkTaskPatch` 同一个套路——`outbox.ts`
- * 拼横幅要用。旧版只调 `sanitizeTaskPatch` 拿布尔值，五种完全不同的失败
+ * 拼横幅要用。旧版只调 `sanitizeTaskPatch` 拿布尔值，几种完全不同的失败
  * （非对象 / 空 patch / 白名单外的键 / 字段形状不对）共用外面同一句模板，
  * 而「字段在白名单里、形状不对」这种（比如 `due` 写成「下周三」）落进那句
  * 模板会变成假话：它说的原因（不在白名单/patch 是空对象）两条都不成立，

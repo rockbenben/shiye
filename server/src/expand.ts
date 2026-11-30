@@ -35,9 +35,9 @@ export interface AgentStatus {
   /** 只有 state === 'scheduled' 时才有意义。 */
   at?: string;
   /**
-   * 这条状态是四件事里的哪一件跑出来的。前端按它选横幅标题——「拆解完成」
-   * 「回顾完成」「总览」「拆细完成」是四个不同的结果，标题写死成「拆解完成」会让回顾、
-   * 总览和拆细顶着错名字；前端还靠它决定提示怎么收：总览的 ok 不自动消失
+   * 这条状态是这几件事里的哪一件跑出来的。前端按它选横幅标题——拆解、回顾、总览、
+   * 拆细、想法回顾、重新拆解各有各的叫法（正本在 `web/src/lib/agentWord.ts`），
+   * 标题写死成「拆解完成」会让别的几件顶着错名字；前端还靠它决定提示怎么收：总览的 ok 不自动消失
    * （汇报文本本身就是产物），拆解的 ok 因为多了一颗「查看任务」留 10 秒。
    * 其余成功/告知类仍按 6 秒收走。
    *
@@ -53,14 +53,15 @@ export function emitAgentStatus(bus: Bus | undefined, status: AgentStatus): void
 }
 
 /**
- * 这个 runner 能叫起 AI 干的四件事：拆收件箱、回顾已有任务、汇总看板、拆细一条。
+ * 这个 runner 能叫起 AI 干的这几件事（`AgentKind`）：拆收件箱、回顾已有任务、
+ * 汇总看板、拆细一条，另外还有走 JSON 交付那条路的想法回顾和重新拆解。
  *
- * **四件事共用下面那把单飞锁，不是各锁各的**：它们读的是同一份 `data/`、写的是
+ * **它们共用下面那把单飞锁，不是各锁各的**：读的是同一份 `data/`，前四件还写
  * 同一批 `outbox-*.json`，同时起两个 `claude` 对着同一个目录写，等于赌两次
  * `mergeOutbox` 不撞车。慢一件事，不赌。
  *
- * `breakdown`（「让 AI 拆细这条」）是四件里唯一**必须带范围**的——它的范围就是
- * 它要处理的全部内容，没有范围就无从谈起。别的三件不带范围时都是「全量」。
+ * `breakdown`（「让 AI 拆细这条」）是这几件里唯一**必须带范围**的——它的范围就是
+ * 它要处理的全部内容，没有范围就无从谈起。拆解、回顾、总览不带范围时都是「全量」。
  */
 export type AgentKind = 'expand' | 'review' | 'board' | 'breakdown' | 'ideas' | 'redo';
 
@@ -354,8 +355,8 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
    */
   function startApi(kind: Exclude<AgentKind, 'ideas' | 'redo'>, scope?: AgentScope, inboxIds?: ReadonlySet<string>): { ok: true } | { ok: false; error: string } {
     const s = readSettings();
-    // 当前选中那条记录解析成三样（地址、它的密钥、它的模型名）。没选中就是全空，
-    // 下面 `configProblem` 会如实说「接口地址还没填」。
+    // 当前选中那条记录解析成一次调用要的那几项（地址、密钥、模型名，以及记录里
+    // 设了的思考强度）。没选中就是全空，下面 `configProblem` 会如实说「接口地址还没填」。
     const cfg = activeAi(s);
 
     // 配置有毛病就明确说是哪一格、毛病在哪。不这样的话请求会带着空 model
@@ -428,18 +429,21 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
     // 那条横幅也得带对 kind（「回顾失败」不是「拆解失败」）。
     activeKind = kind;
 
-    // **排在下面 aiSeesSameData 那道守卫之前，是有意的。** 那道守卫防的是
-    // 「服务读 A 目录、spawn 出去的 AI 却对着 B 目录跑」——只有 CLI 那条路
-    // 存在这个岔口（AI 是另一个进程，有自己的 cwd）。调接口这条路上模型
-    // 没有文件系统，读盘写盘从头到尾都是这个服务自己干的，压根不存在
-    // 「两边看的不是同一份数据」这回事，拿那道守卫拦它是拦错了对象。
+    // **排在下面 aiSeesSameData 那道守卫之前，是有意的。** 那道守卫是起 CLI
+    // 进程之前的一致性门（文档从 agentCwd() 读、数据快照从 dataDir() 读）——
+    // 只有 CLI 那条路存在这个岔口（AI 是另一个进程，AGENTS.md 和 workflows/
+    // 不在服务的 data/ 里）。调接口这条路上没有第二个目录：模型没有文件系统，
+    // 读盘写盘从头到尾都是这个服务自己干的，压根不存在「规则和数据来自两处」
+    // 这回事，拿那道守卫拦它是拦错了对象。
     if (readSettings().aiMode === 'api') return startApi(kind, scope, inboxIds);
 
-    // spawnFn 还是默认那个真 `spawn` 的时候，接下来会真的起一个 claude 进程，
-    // 而它读的是 agentCwd() 下的 `data/`（AGENTS.md 里全是相对路径）。这时候
-    // 服务自己如果指向别处，两边看的不是同一份数据——**宁可大声拒绝，也不能
-    // 让它对着另一个目录跑一遍**，见 store.ts 的 aiSeesSameData 注释里那次
-    // 真实事故。
+    // spawnFn 还是默认那个真 `spawn` 的时候，接下来会真的起一个 claude 进程。
+    // 它已经不直接读 `agentCwd()` 下的 `data/` 了：那一轮的 `AGENTS.md`、本轮
+    // `workflows/<kind>.md` 和数据快照都在起进程之前拷进了临时工作目录（见下面
+    // tables 那段）。所以这道闸是一道**起进程之前的一致性门**——文档从
+    // `agentCwd()` 读、数据快照从 `dataDir()` 读，两个目录指到不同地方时，这一轮
+    // 拿到的是「A 的规则 + B 的数据」，**宁可大声拒绝，也不要交出一份混搭的结果**，
+    // 见 store.ts 的 aiSeesSameData 注释里那次真实事故。
     // 测试注入的假 spawner 不受影响：它压根不读磁盘，而所有服务端测试都会把
     // DATA_DIR 指到临时目录，一刀切会把它们全拦下来。
     if (spawnFn === crossSpawn && !aiSeesSameData()) {

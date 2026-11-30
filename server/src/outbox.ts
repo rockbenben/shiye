@@ -130,7 +130,7 @@ function checkTask(raw: unknown): SanitizeResult<Task> {
   // 走。选「拒绝」不选「悄悄改」，是因为这条检查以前只在 entityStore.writeOne
   // 里做：那时候同一份 outbox 里排在前面的好任务已经被 `syncAll` 逐条写过盘了，
   // 排在后面的坏 id 才让 `writeTasks()` 整体抛出异常——好任务落了地，横幅却报
-  // 「tasks.json 没有改动」，这句话是假的；而且这份 outbox 文件不会被删，
+  // 「没有改动」，这句话是假的；而且这份 outbox 文件不会被删，
   // `checkTask` 之外没有别的地方会把它标记成「处理过」，下次触发原样重来一遍，
   // 同一个错永远重复，人不手动介入出不去。挪到这里、在 `mergeOneFile` 处理完
   // `entries` 数组、真正调用 `writeTasks()` 之前拦下：写盘那一步压根碰不到，
@@ -197,8 +197,9 @@ function isInsightEntry(entry: unknown): entry is OutboxInsightEntry {
     && Array.isArray((entry as Record<string, unknown>).insights);
 }
 
-/** 合法的 insight kind 取值。标了类型（跟 task.ts 的 STATUSES 同一个写法）：
- * model.ts 那个字面量联合类型以后加值时，这里漏加会被编译器拦下来。 */
+/** 合法的 insight kind 取值。标了类型（跟 task.ts 的 STATUSES 同一个写法）：写错
+ * 一个值编译器会拦；**但 model.ts 那个联合类型以后加值时，这里漏加不会报错**
+ * ——数组是联合的子集也合法，得手改。 */
 const INSIGHT_KINDS: Insight['kind'][] = ['pattern', 'duplicate', 'stuck', 'note'];
 
 /**
@@ -226,7 +227,7 @@ function toInsight(raw: unknown): Omit<Insight, 'id' | 'createdAt' | 'dismissedA
  * 需要这个是因为 `updates` 没有 `tasks` 那道防线。任务写盘时带着投递回执
  * （`outboxReceipt`），重扫时按回执认出「这条上次已经落过盘」、只补收件箱那半边；
  * 而提议的 id 是服务端在这里现生成的——
- * 写完 proposals.json、还没删掉 outbox 文件就崩了的话，下次重扫会生成一批
+ * 写完 data/proposals/、还没删掉 outbox 文件就崩了的话，下次重扫会生成一批
  * 新 id、内容一模一样的提议，那道防线认不出来。
  *
  * 顺带挡住另一件事：定期分析每一轮都会看到同一条过期任务，不去重的话每跑
@@ -346,7 +347,7 @@ function mergeOneFile(file: string): FileResult {
   try {
     inbox = readInbox();
   } catch (e) {
-    return { newTaskCount: 0, proposalCount: 0, skippedCount: 0, duplicateCount: 0, droppedCount: 0, entryCount: 0, failure: `${base}：读取 inbox.json 失败：${(e as Error).message}` };
+    return { newTaskCount: 0, proposalCount: 0, skippedCount: 0, duplicateCount: 0, droppedCount: 0, entryCount: 0, failure: `${base}：读取 data/inbox/ 失败：${(e as Error).message}` };
   }
   const processedIds = new Set(inbox.filter((x) => x.processed).map((x) => x.id));
 
@@ -354,9 +355,9 @@ function mergeOneFile(file: string): FileResult {
   try {
     existingTasks = readTasks();
   } catch (e) {
-    return { newTaskCount: 0, proposalCount: 0, skippedCount: 0, duplicateCount: 0, droppedCount: 0, entryCount: 0, failure: `${base}：读取 tasks.json 失败：${(e as Error).message}` };
+    return { newTaskCount: 0, proposalCount: 0, skippedCount: 0, duplicateCount: 0, droppedCount: 0, entryCount: 0, failure: `${base}：读取 data/tasks/ 失败：${(e as Error).message}` };
   }
-  // 中断重试的关键防线：写完 tasks.json、还没来得及写 inbox.json 就崩了或者
+  // 中断重试的关键防线：写完 data/tasks/、还没来得及写 data/inbox/ 就崩了或者
   // 磁盘满了，outbox 文件还在，下次触发会重新读到同一份。落盘的任务带着一条
   // `outboxReceipt`（文件名 + 收件箱 id + 条目下标 + 任务序号 + 原文算出来的
   // 摘要），下次重扫按它认出「这条上次已经落过盘」、只补收件箱那半边。没有回执
@@ -377,7 +378,7 @@ function mergeOneFile(file: string): FileResult {
   try {
     existingProposals = readProposals();
   } catch (e) {
-    return { newTaskCount: 0, proposalCount: 0, skippedCount: 0, duplicateCount: 0, droppedCount: 0, entryCount: 0, failure: `${base}：读取 proposals.json 失败：${(e as Error).message}` };
+    return { newTaskCount: 0, proposalCount: 0, skippedCount: 0, duplicateCount: 0, droppedCount: 0, entryCount: 0, failure: `${base}：读取 data/proposals/ 失败：${(e as Error).message}` };
   }
   const proposalKeys = new Set<string>();
   const dismissedProposalKeys = new Set<string>();
@@ -442,7 +443,7 @@ function mergeOneFile(file: string): FileResult {
         failure: `${base} 第 ${ei + 1} 项不属于本次单条拆细，原文件保留待核对。拆细只接收 updates 建议` };
     }
 
-    // 第二种条目：AI 对已有任务的修改建议。不写 tasks.json，写 proposals.json——
+    // 第二种条目：AI 对已有任务的修改建议。不写 data/tasks/，写 data/proposals/——
     // AI 不直接改任务，见 model.ts 里 Proposal 的注释。
     if (isUpdateEntry(entry)) {
       for (let ui = 0; ui < entry.updates.length; ui++) {
@@ -468,7 +469,7 @@ function mergeOneFile(file: string): FileResult {
         }
         // 白名单之外的字段（status/order/source/aiComment……）整个
         // 文件拒收，不是悄悄过滤——跟 status:'later' 同一条道理，见 task.ts 的
-        // checkProposalPatch。带原因的版本：五种完全不同的失败（非对象/空
+        // checkProposalPatch。带原因的版本：几种完全不同的失败（非对象/空
         // patch/白名单外的键/字段形状不对）现在各自一句话，不再共用一句
         // 「只能改…，而且不能是空对象」——那句话在「字段在白名单里、形状
         // 不对」（比如 due 写成「下周三」）这种最常见的失败上是假话。
@@ -502,7 +503,7 @@ function mergeOneFile(file: string): FileResult {
     }
 
     // 第三种条目：AI 的跨任务观察。不挂在任何一条任务或收件箱记录上，
-    // 直接写 insights.json，见 model.ts 里 Insight 的注释。
+    // 直接写 data/insights/，见 model.ts 里 Insight 的注释。
     if (isInsightEntry(entry)) {
       for (let ii = 0; ii < entry.insights.length; ii++) {
         const raw = entry.insights[ii];
@@ -644,7 +645,7 @@ function mergeOneFile(file: string): FileResult {
       : { newTaskCount: 0, proposalCount: 0, skippedCount: skippedIds.length, duplicateCount: duplicateIds.length, droppedCount: droppedProposals.length, entryCount: entries.length, notTaskCount };
   }
 
-  // 只在真有新任务时才写 tasks.json——不然是把读回来的同一份内容原样写一遍：
+  // 只在真有新任务时才写 data/tasks/——不然是把读回来的同一份内容原样写一遍：
   // 白白触发一轮 watcher、还占掉本来就只留一份的 .bak 名额。
   //
   // `tasksAttempted` 和 `tasksWritten` 分开记：`writeTasks()` 底下是
@@ -680,9 +681,9 @@ function mergeOneFile(file: string): FileResult {
     }
 
     // 只在真有收件箱条目要标记时才写——`idsByInbox` 空的时候（纯 updates 的
-    // 回顾产出）这一行会把内容一字不差地重写一遍，代价是：唯一那份
-    // inbox.json.bak 被当前内容盖掉，用户的回滚点没了；外加给所有开着的网页
-    // 推一次什么都没变的刷新。跟 DELETE /api/tasks/:id 里那个 `changed` 标志
+    // 回顾产出）这一行会把内容一字不差地重写一遍，代价是：白白让整张收件箱表
+    // 重新落一遍盘（每写一次都会触发一轮目录监听）、给所有开着的网页推一次什么
+    // 都没变的刷新。跟 DELETE /api/tasks/:id 里那个 `changed` 标志
     // 同一条道理（那里的注释原话：「只在真有东西要清的时候才写文件」）。
     if (idsByInbox.size > 0) {
       const nextInbox = inbox.map((x) => {
@@ -699,21 +700,21 @@ function mergeOneFile(file: string): FileResult {
       return { newTaskCount: newTasks.length, proposalCount: newProposals.length, insightCount: newInsights.length, skippedCount: skippedIds.length, duplicateCount: duplicateIds.length, droppedCount: droppedProposals.length, entryCount: entries.length, notTaskCount, actionCount, failure: delErr, writeFailure: true };
     }
   } catch (e) {
-    // 校验全部通过之后、落盘这一步才炸的（ENOSPC、.bak 被备份软件锁住之类，
+    // 校验全部通过之后、落盘这一步才炸的（ENOSPC、文件被别的程序锁住之类，
     // 或者 `syncAll` 逐条写到一半才失败——`checkTask` 已经把「id 不安全」这种
     // 能提前查出来的挡在校验阶段了，走到这里的都是校验时看不出来的意外）。
-    // 跟上面那些「校验没过」的 failure 不是一回事：这里 tasks.json 有可能已经
+    // 跟上面那些「校验没过」的 failure 不是一回事：这里 data/tasks/ 有可能已经
     // 真的被改了，报「没通过校验」是骗人的，还会让人去修一个根本没问题的字段。
     const detail = (e as Error).message;
     const message = tasksWritten
-      ? `${base}：任务已经写进 tasks.json（新增 ${newTasks.length} 个），但后续步骤失败（inbox.json 没能标记来源条目，需要人工确认后重试）：${detail}`
+      ? `${base}：任务已经写进 data/tasks/（新增 ${newTasks.length} 个），但后续步骤失败（data/inbox/ 没能标记来源条目，需要人工确认后重试）：${detail}`
       : tasksAttempted
         // `writeTasks()` 这次调用本身没跑完，但里面可能已经有几条真的落盘了
         // （syncAll 没有事务，逐条写，前面写成的不会因为后面这条失败而回滚）——
         // 不能声称「没有改动」，也数不出精确数字，只能如实说「不确定，去 tasks/
         // 目录核对」，比一句听着安心、实际可能是假的断言更不会误导人。
-        ? `${base}：合并落盘时失败，tasks.json 可能已经被部分改动（最多 ${newTasks.length} 个新任务，具体写进去几个需要去 tasks/ 目录核对）：${detail}`
-        : `${base}：合并落盘失败，tasks.json 没有改动：${detail}`;
+        ? `${base}：合并落盘时失败，data/tasks/ 可能已经被部分改动（最多 ${newTasks.length} 个新任务，具体写进去几个需要去 data/tasks/ 目录核对）：${detail}`
+        : `${base}：合并落盘失败，data/tasks/ 没有改动：${detail}`;
     console.warn('[outbox]', message);
     return {
       newTaskCount: tasksWritten ? newTasks.length : 0,
@@ -900,7 +901,7 @@ export function mergeOutbox(bus: Bus): void {
     : '';
 
   if (validationFailures.length > 0 || writeFailures.length > 0) {
-    // 两种失败分开说：「校验没过」意味着 tasks.json 没被动过，改好那个字段重来
+    // 两种失败分开说：「校验没过」意味着 data/tasks/ 没被动过，改好那个字段重来
     // 就行；「写入失败」意味着校验其实都通过了，落盘或清理那一步才出的意外，
     // 数据可能已经部分改动——这种时候告诉人家「没通过校验」是骗人的，还会把
     // 人往错的方向指（去改一个根本没问题的字段）。

@@ -15,9 +15,8 @@ public class MainActivity extends BridgeActivity {
      *
      * **必须排在 super.onCreate() 之前**：registerPlugin() 往
      * BridgeActivity 的 bridgeBuilder 里加（那是个 inline 初始化的 final
-     * 字段，BridgeActivity.java:19，onCreate 之前就有了），而 bridge 是在
-     * super.onCreate() 里 build 出来的（BridgeActivity.java:42 → load() 的
-     * :48）——晚一步这个插件就不在里面了。
+     * 字段，onCreate 之前就有了），而 bridge 是在 super.onCreate() → load()
+     * 里 build 出来的——晚一步这个插件就不在里面了。
      */
     @Override
     public void onCreate(Bundle savedInstanceState) {

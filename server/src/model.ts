@@ -564,6 +564,9 @@ export interface InboxItem {
   actions?: RecordAction[];
 }
 
+/** 调接口时的思考强度档位。 */
+export type AiThinkingLevel = 'off' | 'low' | 'medium' | 'high';
+
 /**
  * 一条「接口配置」：地址 + **配给这个地址的**密钥 + 这家默认用哪个模型名。
  *
@@ -579,9 +582,6 @@ export interface InboxItem {
  * 对待、只按它合并，不解释也不改写它——目录住在 `web/src/vendor/`，服务端够不着，
  * 硬要服务端也算一遍 id 就是让两个包各写一份归一化规则，迟早飘。
  */
-/** 调接口时的思考强度档位。 */
-export type AiThinkingLevel = 'off' | 'low' | 'medium' | 'high';
-
 export interface AiEndpoint {
   /**
    * 打到哪儿。填完整地址（`…/v1/chat/completions`）、base（`…/v1`）、或者光一个
@@ -632,7 +632,7 @@ export interface Settings {
   /** 「新任务」表单打开时预填哪个清单，仿滴答清单的「任务默认值」。`null` =
    *  不预填。**只影响手工建的那条路**：AI 拆出来的任务归哪个清单是它读
    *  `data/lists/` 之后自己判断的（AGENTS.md），不该被这台机器上的一个偏好
-   *  盖掉。指向一个已经删掉的清单时当成没设，见 web 那边 defaultDraft。 */
+   *  盖掉。指向一个已经删掉的清单时当成没设，见 web/src/components/TaskComposer.tsx 里那段。 */
   defaultListId: string | null;
   /**
    * 每天几点推一条「今天有什么」。`'HH:MM'`，
@@ -752,8 +752,9 @@ export interface Settings {
 
   /**
    * 用哪条路叫 AI。**`'cli'` 是默认，也是这个应用一直以来的行为**：起一个
-   * `claude` 子进程，它自己读 `AGENTS.md`、自己读写 `data/`，本事最大——
-   * 能反复读几十个文件、自己纠正自己，代价是这台机器上得装 Claude Code。
+   * 命令行 AI 子进程，服务把 `AGENTS.md`、本轮 `workflows/<kind>.md` 和一份数据
+   * 快照拷进临时工作目录交给它，它在那份快照上反复读、自己纠正自己，产物由服务
+   * 校验合并——本事最大，代价是这台机器上得装 Claude Code 这类工具。
    *
    * `'api'` 是给「没装 Claude Code、但手上有个 API key」的人准备的：服务替它
    * 读盘写盘，模型只负责中间想的那一步。任何 OpenAI 兼容的对话接口都能接，
@@ -776,6 +777,9 @@ export interface Settings {
    * CLI 的可执行文件路径或命令名。留空时根据 `aiCli` 退回默认策略：
    * - `'claude'`: 环境变量 `CLAUDE_CLI` 优先，否则为 `'claude'`
    * - `'agy'`: 环境变量 `AGY_CLI` 优先，否则为 `'agy'`
+   * - `'codex'`: 环境变量 `CODEX_CLI` 优先，否则为 `'codex'`
+   * - `'gemini'`: 环境变量 `GEMINI_CLI` 优先，否则为 `'gemini'`
+   * - `'aider'`: 环境变量 `AIDER_CLI` 优先，否则为 `'aider'`
    * - `'custom'`: 留空退回 `'claude'`
    */
   aiCliPath: string;

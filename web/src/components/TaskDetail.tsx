@@ -17,8 +17,8 @@ import { listLabel } from '../lib/listIcon.js';
  * 挪到固定的一栏里，列表一个像素都不动，而且点第二条、第三条时详情在同一个
  * 地方换内容，眼睛不用重新找。
  *
- * props 直接是 `TaskCard` 的那一份（`ComponentProps`）再加一个 `onClose`，
- * 不手抄一遍：`TaskCard` 以后加 prop，这里不用改一个字。
+ * props 直接是 `TaskCard` 的那一份（`ComponentProps`）再加 `onClose`/
+ * `onOpenRecord` 两个，不手抄一遍：`TaskCard` 以后加 prop，这里不用改一个字。
  *
  * **形状是滴答清单那一张**（`detail` 那个 prop）：顶上勾选圈 + 日期，下面
  * 大标题，再下面一整块正文，最底下一条「归在哪个清单」。上面那句话仍然成立

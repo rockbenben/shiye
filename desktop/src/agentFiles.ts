@@ -18,7 +18,8 @@ export interface AgentFilesResult {
 const ITEMS = ['AGENTS.md', 'workflows'] as const;
 
 /**
- * 把 AI 要读的那两样东西铺到它的工作目录（agentCwd）里。**两个都每次覆盖**：
+ * 把 AI 要读的那两样东西铺到 agentCwd 里（AI 每轮跑之前，服务从这儿把它们拷进那次
+ * 运行的临时工作目录）。**两个都每次覆盖**：
  * `workflows/` 是应用逻辑，升级就该跟着变；`AGENTS.md` 看着像是「拥有者可能
  * 调过」，但它恰恰是跟服务端 outbox 校验耦合最紧的契约——只在不存在时才拷，
  * 会让升级后本地那份还是旧契约，AI 照旧契约写、被整批拒收，用户看到红横幅

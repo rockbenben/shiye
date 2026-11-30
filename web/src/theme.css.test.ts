@@ -37,8 +37,8 @@ import { readFileSync } from 'node:fs';
 // 33/33 全绿）。**`bare`（剥掉全部注释的 css）因此提到这里、模块顶层只声明
 // 一次，全文所有 `.match` 一律对着它匹配，不再对着 `css` 匹配**——以前每个
 // describe 块各自声明一份局部 `const bare`（一度重复了 6 处），拆开维护、
-// 漏掉一处就是一个没剥注释的漏网之鱼，这正是 `.ink-nav` 那条断言（这个文件
-// 曾经的 109 行）踩过的坑：单独留在 `css.match`、没跟着搬进 `bare`。
+// 漏掉一处就是一个没剥注释的漏网之鱼，这正是 `.ink-nav` 那条断言踩过的坑：
+// 单独留在 `css.match`、没跟着搬进 `bare`。
 const css = readFileSync('web/src/theme.css', 'utf8');
 const bare = css.replace(/\/\*[\s\S]*?\*\//g, '');
 
@@ -466,7 +466,7 @@ describe('界面元件（路牌/统计/回顾的按钮）不用群青——群�
   // 那一整段：`[\s\S]*?` 连规则之间的内容也会纳入断言范围，将来谁在两条中间插
   // 一条带群青的新规则，红的位置会是这条无关的旧断言，不是新规则本身。
   // `.toUpperCase()` 不能少——CSS 里小写 16 进制是完全合法的写法，
-  // `.ink-nav` 那条同类断言（这个文件 111 行）已经这么写了，这是第三条
+  // `.ink-nav` 那条同类断言已经这么写了，这是第三条
   // 该照抄的约定，不是这条测试自己发明的。
   //
   // `[^{]*` 而不是字面的一个空格：`.ink-review-link`/`.ink-review-dismiss`
@@ -504,7 +504,7 @@ describe('界面元件（路牌/统计/回顾的按钮）不用群青——群�
     // 同样一个群青都不该有。
     'ink-review-todo', 'ink-review-todo-list', 'ink-review-todo-flat',
     // .ink-cells 是 .ink-cells-2x2 的前缀——前缀兄弟选择器这个仓库栽过一次
-    // （.ink-repeat-day vs .ink-repeat-days，见这条循环上面 178 行那段注释），
+    // （.ink-repeat-day vs .ink-repeat-days，见下面那段 `(?![\w-])` 换掉的锚点说明），
     // `\s*(?=[,{])` 这条锚点已经是专门挡这个的写法，两个类名一起塞进同一条
     // for 循环复用它，不新写一份规则。
     // .ink-grid-section-over：拖拽悬停的格子高亮，是这一批唯一容易被顺手
@@ -610,7 +610,7 @@ describe('优先级：填色区分档位，不跟清单调色盘/群青撞', () 
   // 同时把真的 --pri-3 改成 LIST_COLORS 里的色号，不剥注释的写法 18 条全绿。
   //
   // 三个 token 各自独立匹配（不是一次性抠出「从 --pri-3 到 --pri-1」的整段），
-  // 原因跟这个文件 161 行那个 for 循环同款：一次性抠一整段的话，将来谁在
+  // 原因跟上面「界面元件」那组 for 循环同款：一次性抠一整段的话，将来谁在
   // 三个 token 中间插一条注释或者一个 --pri-0，红的位置会是这条无关的旧断言，
   // 不是新插入内容本身；独立匹配各管各的一行，谁坏了谁红。
 
@@ -634,11 +634,11 @@ describe('优先级：填色区分档位，不跟清单调色盘/群青撞', () 
     // 不能用 toContain('--ink-you') 判定「文字是石墨黑」——border 那行
     // （color-mix(in srgb, var(--ink-you) 15%, transparent)）本身就含
     // --ink-you，这条正向断言恒真，删掉 color 那行整条测试照样绿。
-    // 照 .ink-nav-dot（这个文件 90 行）的写法：`(^|[^-])color:` 只认
+    // 照 .ink-nav-dot 那条的写法：`(^|[^-])color:` 只认
     // 「color:」本身，排除 border-color / background-color。
     expect(m![0]).toMatch(/(^|[^-])color:\s*var\(--ink-you\)/m);
     expect(m![0]).not.toContain('--pri-');
-    // 12px 字号点击目标够不到 24px 下限——跟 .ink-nav-tag（99 行）同一条教训，
+    // 12px 字号点击目标够不到 24px 下限——跟 .ink-nav-tag 同一条教训，
     // 高度正好卡在边界，没有富余，之前没有断言锁住。
     expect(m![0]).toMatch(/min-height:\s*24px/);
   });
@@ -790,7 +790,7 @@ describe('日历：固定 7 列网格，格子有最小高度 + 裁切，三种�
   // final-review.md I4：以前这里是手抄的 8 个类名，漏掉了 7 条规则块（包括
   // `.ink-cal-daynum` 日期数字、`.ink-cal-weekday` 星期几表头——后者是
   // `.ink-repeat-day` 那起事故的字面孪生，七颗星期几按钮全染群青、31/31
-  // 全绿）。照 `.ink-pri-flag`（这个文件 264 行）的写法改成前缀扫描 + 条数
+  // 全绿）。照 `.ink-pri-flag` 那组的写法改成前缀扫描 + 条数
   // 断言，不再手抄清单：以后新增一条 `.ink-cal-*` 忘了守，条数会跟着变，
   // 直接红。`[\w-]*` 贪心吃掉整个连字符类名，这里扫的是「所有以 .ink-cal-
   // 开头的规则」，不用像 `.ink-repeat-day` 那条一样另加 `(?![\w-])` 负向
@@ -842,7 +842,7 @@ describe('日历：固定 7 列网格，格子有最小高度 + 裁切，三种�
   // 不放宽的话这次改动会让它红（它也确实红了，这里是照着它的指认改的，不是
   // 绕开它）。放宽只放行「缩进 + 顶格类名」，祖先选择器打头的照旧抓不到、
   // 照旧被那条交叉核对兜住。
-  it('剩下的 41 条 .ink-cal-* 规则块一个群青都不许有', () => {
+  it('剩下的 .ink-cal-* 规则块一个群青都不许有', () => {
     const rules = bare.match(/\n[ \t]*\.ink-cal-[\w-]*[^{}]*\{[^}]*\}/g);
     expect(rules, '.ink-cal-* 规则块一条都没扫到').not.toBeNull();
     expect(rules!.length, '应该有 47 条：.ink-cal-compose / :hover / .ink-cal-shell / .ink-cal-main / .ink-cal-sched / .ink-cal-prefs / .ink-cal-pref / .ink-cal-nav / .ink-cal-nav button / .ink-cal-nav button[aria-pressed] / .ink-cal-tools / .ink-cal-mode / .ink-cal-modesel / .ink-cal-pager / .ink-cal-pager button + button / .ink-cal-pager button / .ink-cal-heading / .ink-cal-wk / .ink-cal-weekdays / .ink-cal-weekday / .ink-cal-day-selected / .ink-cal-daynum / .ink-cal-daynum-today / .ink-cal-timegrid / .ink-cal-monthgrid / .ink-cal-chip / .ink-cal-chiptime / .ink-cal-sub / .ink-cal-lunar / .ink-cal-mark / .ink-cal-mark-off / .ink-cal-mark-on / .ink-cal-sched-drop / .ink-cal-sched-over / .ink-cal-dropnote / .ink-cal-chip-narrow / .ink-cal-chiptime-narrow / .ink-cal-chipdot / @container 里的 .ink-cal-timegrid / .ink-cal-monthgrid / .ink-cal-sched / 窄屏那排横滚的三条：.ink-cal-prefs、它的 ::-webkit-scrollbar、.ink-cal-pref / 「格子够宽时农历回到日号那一行」那批：@container (min-width: 620px) 里的 .ink-cal-wk 和 .ink-cal-sub').toBe(46);
@@ -854,7 +854,7 @@ describe('日历：固定 7 列网格，格子有最小高度 + 裁切，三种�
     // 「顶格、紧跟在换行后面」的选择器，一条祖先选择器打头的规则（比如
     // `.ink-view-panel-calendar .ink-cal-nav button[aria-pressed='true']`）
     // 整条从前缀扫描里隐形，条数断言照样能全绿、群青照样能塞进去。全文件里
-    // `.ink-cal-` 出现的次数，必须等于前缀扫描抓到的这 11 条规则块里
+    // `.ink-cal-` 出现的次数，必须等于前缀扫描抓到的这些规则块里
     // `.ink-cal-` 出现的次数——两个数不相等就说明有 `.ink-cal-` 出现在了
     // 前缀扫描够不到的地方。
     expect(
@@ -1291,8 +1291,8 @@ describe('通知权限记号：石墨色，不借群青、不借报警橙', () =
 });
 
 // 命令面板（Ctrl/Cmd+K）：面板的行、按键徽章、高亮态全都不该有群青——命令本身
-// 是界面元件，不是 AI 写的话。照 .ink-pri-flag（这个文件 264 行）/.ink-cal-*
-// （398 行）的写法用前缀扫描 + 条数断言，不手写一份类名清单——上一批（日历）
+// 是界面元件，不是 AI 写的话。照 .ink-pri-flag/.ink-cal-* 那两处的写法用前缀
+// 扫描 + 条数断言，不手写一份类名清单——上一批（日历）
 // 手写清单漏了 7 条规则块，其中 .ink-cal-weekday 是 .ink-repeat-day 那起事故
 // （七颗按钮全染群青、31/31 全绿）的字面孪生。
 //

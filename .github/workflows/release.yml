@@ -2,8 +2,8 @@
 #
 # 重要约定（改之前先读）：
 # - tag 提供版本，测试和构建前注入 npm 清单与锁文件。
-# - **每个平台一个 job，同一 OS 的全部架构在同一 job 里打**；mac 配置里已经是
-#   arm64 + x64 两份，分别出 dmg 和 zip。
+# - **Windows/macOS 各一个 job、两个架构一起打；Linux 的 x64 与 arm64 各占一个
+#   job**；mac 配置里已经是 arm64 + x64 两份，分别出 dmg 和 zip。
 # - **build 只上传 Actions Artifacts，不直接发 Release**；publish 是唯一写 Release
 #   的 job。这样任何一个平台失败都不会留下一个缺 Windows latest.yml 的半成品发布。
 # - **publish 需要在仓库 Settings → Environments 里建一个 `release` 环境并加
@@ -150,7 +150,7 @@ jobs:
       # 跟根 package.json 的 dist:desktop 同一串步骤：web+server 构建 → desktop tsc
       # → electron-builder。分三步写而不是调 dist:desktop，是为了让「打包」和
       # `--publish never` 在 workflow 里直接看得见（审计与人工核对都靠这一眼；
-      # dist:desktop 仍留给本机用，两边的 --publish never 由 identity-literals
+      # dist:desktop 仍留给本机用，它那句 --publish never 由 identity-literals
       # 守卫钉着）。
       - name: Test on the native Linux ARM64 runner
         if: matrix.os == 'ubuntu-22.04-arm'

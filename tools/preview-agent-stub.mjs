@@ -12,9 +12,9 @@
 // 由 `preview-fixture.mjs --agent-stub` 写进设备配置（`aiCli: 'custom'` +
 // 这份脚本当命令行工具），不带这个开关跑夹具服务时它压根不会被叫起来。
 //
-// **只写自己 cwd 里的东西**：服务把子进程的 cwd 设成 `AGENT_CWD`，那份 `data/`
-// 必须跟服务读的是同一个目录（`aiSeesSameData` 那道守卫在起进程之前就拦，
-// 两边不是同一处时压根轮不到这份脚本跑）。
+// **只写自己 cwd 里的东西**：服务把子进程的 cwd 设成每轮现开的临时工作目录，里面是
+// 一份本轮数据的快照（`data/`、`AGENTS.md`、`workflows/<kind>.md`）——跑完服务从那个
+// 目录里把产物取走，所以这里读写的都是快照，碰不到真实的 `data/`。
 import { readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';

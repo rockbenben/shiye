@@ -52,7 +52,8 @@ export const darkInk: InkPalette = {
 /**
  * antd 6 的 ThemeConfig。视觉全部走 token——不在组件上写行内样式覆盖。
  *
- * 组件级 override 只列了 Button 和 Tag，不是漏了别的：Card / Alert / Input /
+ * 组件级 override 只列了 Button 和 Tag 两处颜色压制（Switch 只改尺寸、Modal 只改
+ * 圆角，见各自那几行），不是漏了别的：Card / Alert / Input /
  * DatePicker / Drawer / List / Collapse / Empty 的背景、边框、圆角、字体全部
  * 从下面这几个全局 token 派生（colorBgContainer / colorBorder / borderRadius /
  * fontFamily），组件默认值本身就是引用它们，照抄一份内容相同的 override 只是
@@ -224,9 +225,9 @@ export const theme = createTheme(ink, false);
 export const darkTheme = createTheme(darkInk, true);
 
 /**
- * SettingsModal 的两个 Switch、TaskBoard 的子任务 Checkbox 和编辑态的
- * DatePicker 都套一层局部 `<ConfigProvider theme={boardLocalTheme}>`——两个
- * 文件用同一份具名导出，不是各自 inline 一份、改一处漏一处。
+ * SettingsModal 的 Switch、TaskBoard 的子任务 Checkbox 和编辑态的 DatePicker
+ * 都套一层局部的 `BoardConfigProvider`（ThemeProvider.tsx 里那层，读的就是
+ * 这里这份具名导出）——各处用的是同一份，不是各自 inline 一份、改一处漏一处。
  *
  * 只压 `colorPrimary` 是不够的：`colorPrimary` 是 antd 派生一整套 alias token
  * 的种子，`controlItemBgActive`（默认等于 `colorPrimaryBg`，即种子色的浅色调）

@@ -47,11 +47,6 @@ const FIELD_LABEL: Record<string, string> = {
 };
 
 /**
- * 一个字段值渲染成一行字。时间走 `formatWhen`（跟卡片上同一个格式），
- * 子任务只报条数——把五条子任务的全文塞进提议块里，人看的是「改了什么」，
- * 不是在这儿逐条读新内容。
- */
-/**
  * 一段文字在等宽字体里占多宽，单位是「一个西文字符」。汉字（含全角标点）
  * 算 2，其余算 1——按 `length` 算的话，两个 16 字符的时间戳（32）会跟一段
  * 16 个汉字的备注（也是 32，实际占 64）判成一样长，时间戳会被莫名其妙地
@@ -105,7 +100,7 @@ function show(field: string, v: unknown, lists: List[], clip = false): string {
  * **不能只报条数。** 原来这里是 `${v.length} 条`，于是「AI 把三步重新拆成
  * 另外三步」渲染出来是 `子任务 3 条 → 3 条`——看上去什么都没变，而点下「接受」
  * 会把整个数组换掉：你已经勾掉的那两步连同它们的文字一起消失，没有撤销
- * （提议行被删了，tasks.json.bak 是唯一的副本）。AGENTS.md 让 AI 写
+ * （提议行被删了，没有副本能找回原来那两步）。AGENTS.md 让 AI 写
  * `done: false`，所以「勾选状态被清空」是这条路径上的常态，不是边缘情况。
  * 一条建议必须让人看清自己批准的是什么。
  */
@@ -147,7 +142,7 @@ export function ProposalNote({ p, task, lists, onAccept, onDismiss }: {
     } catch (e) {
       void message.error((e as Error).message);
     } finally {
-      // 成功之后也要复位。正常情况下这条提议会因为 proposals.json 变化
+      // 成功之后也要复位。正常情况下这条提议会因为 data/proposals/ 变化
       // → watcher → SSE → refetch 从列表里消失、组件跟着卸载，复位与否看不出
       // 区别；但 events.ts 明说监听器可能中断（「数据目录监听中断，网页不会再
       // 自动刷新」）而服务照常提供服务。那种状态下不复位的话，两颗按钮会永远

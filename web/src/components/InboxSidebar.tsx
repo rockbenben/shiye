@@ -119,7 +119,7 @@ interface RowProps {
  * 于是「不满意」这件事在这个应用里没有出口，只能自己回去改原文。写一句
  * 「拆得太粗，按周分开」再拆，才是真的能收敛到想要的结果——不满意就再来一轮。
  *
- * 那句话由服务端追加到收件箱原文后面（`appendExpandNote`），所以**他自己也
+ * 那句话由服务端记进这条记录的「整理补充」（`analysisNotes`），所以**他自己也
  * 看得见提过什么要求**，这一行下面就列着。
  *
  * ## 为什么用 `Popover` 而不是 `Popconfirm`
@@ -372,8 +372,8 @@ function InboxRow({ x, now, taskTitle, onOpenTask, onSplit, onDelete, onRedo, on
                   <Button key="e" size="small" type="text" icon={<EditOutlined />} onClick={startEdit}>编辑</Button>,
                 ]),
               // 跟任务卡上的删除同一条道理，而且更重：任务删了还能重建、AI 还能
-              // 重拆，收件箱里这段**你手打的原话**没有第二个来源，`.bak` 只留最近
-              // 一次写入、下一次任何改动就冲掉。之前只给任务卡加了确认，这半边漏了。
+              // 重拆，收件箱里这段**你手打的原话**没有第二个来源。之前只给任务卡
+              // 加了确认，这半边漏了。
               <Popconfirm
                 key="d"
                 title="删了就找不回来了"

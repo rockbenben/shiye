@@ -51,20 +51,6 @@ describe('TaskFields：字段顺序', () => {
     expect(order).toEqual(['.ant-picker', '.ink-repeat-row', '.ink-pri-btn', '.ink-list-select', '.ink-tag-row']);
   });
 
-  /**
-   * **那一行 `<summary>` 要跟折叠区里装的东西对得上。**
-   *
-   * 它写的是「收起来的时候你看不见的是哪几样」。列漏了的那几个字段等于在说
-   * 「这儿没有」——人会去别处找，或者以为这个应用没有这个功能。
-   *
-   * 已经漏过三个：`waitingFor`、`estimateMinutes` 是当初加字段时没跟上，
-   * `context`（情境）是后来加的、同样没跟上。三个都是「加了字段、忘了这行」。
-   *
-   * 这条拿**里面真的渲染出来的控件**去比，不是对着一份手抄的名单——加字段的人
-   * 只要给它一个 `aria-label`（这个表单里每个控件都有），这条就会红。
-   */
-
-
   it('「＋ 加一项」的菜单要跟能对上的属性一致——加了字段忘了进菜单会红', () => {
     const { container } = render(
       <NoMotion><AntApp>
@@ -104,13 +90,13 @@ describe('TaskFields：字段顺序', () => {
 /**
  * 2026-08-17-debt-sweep #6：偶尔用一次的表单摊开 12 个控件（选了「每周」之后
  * 21 个）读起来吵——measure-ui.mjs 量出来的数字。重复/优先级/清单/标签四组
- * 收进一个 <details>，默认收起。
+ * 收进折叠行（`FieldRow`），默认收起。
  *
- * jsdom 不实现「关闭的 <details> 隐藏非 summary 子节点」这条 UA 默认样式
- * （见 node_modules/jsdom 的 default-stylesheet.css，没有那条规则），所以
- * 上面「优先级」「标签」「清单」几组直接用 getByRole/getByLabelText 找控件的
- * 测试，不管 <details> 开没开都照样能找到、点得到——那些测试测不出「默认收起」
- * 这件事本身有没有做对，得单独断言 `open` 这个 DOM 属性。
+ * jsdom 不跑样式表，所以「收起」只能凭 class 判断：折叠行一直挂着，收起来时
+ * 多一个 `.ink-frow-editor-closed`（`theme.css` 里 `display: none`）。上面
+ * 「优先级」「标签」「清单」几组直接用 getByRole/getByLabelText 找控件的测试，
+ * 不管收没收都照样能找到、点得到——那些测试测不出「默认收起」这件事本身有没有
+ * 做对，得单独数那个 class（见下面数 `.ink-frow-editor-closed` 的用例）。
  */
 
 

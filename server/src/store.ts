@@ -27,12 +27,15 @@ const here = dirname(fileURLToPath(import.meta.url));
 export const dataDir = (): string => process.env.DATA_DIR ?? join(here, '..', '..', 'data');
 
 /**
- * AI 那边的工作目录：默认是仓库根，Electron 打包后由 `AGENT_CWD` 显式指过来。
+ * AI 那边的目录：默认是仓库根，Electron 打包后由 `AGENT_CWD` 显式指过来。
  *
- * 两条路都用它：CLI 那条拿它当子进程的 cwd（`AGENTS.md` 里全是
- * `data/inbox/<id>.json` 这样的相对路径），API 那条拿它去读 `AGENTS.md` 和
- * `workflows/*.md` 的原文当提示词。**曾经 expand.ts 里另有一份一模一样的
- * 定义**，收在这儿一份——两份的话，哪天打包路径变了只会有一边跟上。
+ * **它现在是「文档源目录」**：每一轮起 CLI 之前，服务把 `AGENTS.md`、本轮
+ * `workflows/<kind>.md` 和一份数据快照拷进临时工作目录，子进程在临时目录里跑
+ * （`expand.ts` 的 `spawnStaged`）——所以它不再直接当子进程的 cwd，也不再
+ * 直接读写真实 `data/`。另外两处还用它：相对写的 CLI 路径按它解析
+ * （`spawnStaged`），以及下面 `aiSeesSameData()` 那道一致性检查。
+ * **曾经 expand.ts 里另有一份一模一样的定义**，收在这儿一份——两份的话，
+ * 哪天打包路径变了只会有一边跟上。
  */
 export const agentCwd = (): string => process.env.AGENT_CWD ?? join(here, '..', '..');
 
@@ -41,6 +44,11 @@ export const agentDataDir = (): string => join(agentCwd(), 'data');
 
 /**
  * 服务和它 spawn 出来的 AI，看的是不是同一个目录。
+ *
+ * `AGENT_CWD` 拼出来的位置跟 `DATA_DIR` 对不上就拒绝。**CLI 那条路现在每轮
+ * 把数据快照拷进临时工作目录再起子进程**（`expand.ts` 的 `spawnStaged`），
+ * 子进程本身并不直接读 `agentDataDir()`——这道判断是**起进程之前**的一道一致性
+ * 门，`AGENTS.md` / `workflows/` 也仍然从 `agentCwd()` 读，所以它不能乱指。
  *
  * **判据从「是不是仓库自带的那个 data/」换成了「两边相不相等」。** 换的原因是
  * 打包和同步：Electron 打包之后数据目录必然在 userData 或同步盘里，接上 WebDAV
@@ -238,7 +246,7 @@ export const writeTrash = (v: TrashItem[]): void => syncAll(paths().trash, v);
  * ⚠️ 这里原先写着「Electron 那边会用 `app.getPath('userData')` 显式传进来」，
  * **是假的**：`desktop/src/serverChild.ts` 给子进程的 env 是 `...process.env` 再
  * 补上 `PORT` / `DATA_DIR` / `AGENT_CWD` / `NO_OPEN` / `ELECTRON_RUN_AS_NODE`，
- * `DEVICE_CONFIG` 全仓除了这里和测试之外没有第二处写入。所以桌面版和 `启动.cmd`
+ * `DEVICE_CONFIG` 除了这里、测试和 `expand.ts` 给 AI 子进程指到临时目录的那一处之外没有别的写入。所以桌面版和 `启动.cmd`
  * 那条路**共用同一份设置**——这是对的（设置是「这台机器的」，不该按启动方式
  * 分家），只是跟原来那句话说的不是一回事。任务数据倒确实是分开的两份
  * （README「桌面版」一节）。

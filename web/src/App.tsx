@@ -108,8 +108,9 @@ import type { StatusFilter } from './lib/taskView.js';
 // 不在这张表里、也走不到 `!findSpec` 分支的视图，都是有意排除的——但排除
 // 的理由不都是「密度概念对它不适用」，有几处是「不给挑，固定成某一档」：
 // - 看板/四象限/日历当天列表：task-3-brief 固定成 `density="row"`（下面
-//   `kanban`/`quadrant` 两个 render 函数、`CalendarView.tsx` 里的 `TaskGrid`
-//   各自写死了这个 prop，不读这里的 `density` state）。这三处不给开关的
+//   `withFilterBar` 里的看板分支、`quadrant` 那个 render 函数、
+//   `CalendarView.tsx` 里的 `TaskGrid` 各自写死了这个 prop，不读这里的
+//   `density` state）。这三处不给开关的
 //   理由是「没必要切」，不是「TaskRow 接不住」——task-2 时 `TaskRow` 确实
 //   还没有拖拽抓手，那一版把这三处固定成了卡片；这一批给 `TaskRow` 接上了
 //   跨列拖拽（`TaskGrid.tsx` 的 `dragWiring`，行/卡两个分支共用同一份），
@@ -923,10 +924,10 @@ export function App() {
   // ② 而这一层**判不出这一格**：`subscribeShare` 只在有文字时才回调
   //    （`shareNative.ts` 的 `onShared`）。要判就得拿 `nativeSharePort.onShared` 再订
   //    一次，而**第二个监听者恰恰拿不到冷启动那条分享**：Plugin.java 的
-  //    `sendRetainedArgumentsForEvent` 只在**第一个**监听者注册时才调
-  //    （`:629` 的 `listeners == null || listeners.isEmpty()` 那一支进去，
-  //    `:636` 调用；javadoc `:709` 也写着 only when the first listener is added），
-  //    而且 `:719` 补发前先 `remove` ⇒ 只消费一次。也就是说，为这一格加的那道
+  //    `addEventListener` 只在**第一个**监听者注册时调
+  //    `sendRetainedArgumentsForEvent` 补发（`listeners == null || listeners.isEmpty()`
+  //    那一支进去；javadoc 也写着 only when the first listener is added），
+  //    而且补发前先 `retainedEventArguments.remove` ⇒ 只消费一次。也就是说，为这一格加的那道
   //    提示，在最需要它的冷启动分享上正好不会响——那不是一道守卫，是一句谎。
   // 换个活法就得改 Task 3 那个已经定稿、有测试的签名。**一句罕见提示不值这两样
   // 里的任何一样**；这一格在测试里清点了（「什么都没发生」也要有断言），
@@ -1028,9 +1029,8 @@ export function App() {
   // id（见 main.ts openTask()）。这里接住它，决定「定位到那条任务」具体是
   // 什么意思：切到装得下这条任务的去处——跟 `registry.review` 的 `onOpen`
   // 同一个判据（done 状态落「已完成」，其余落「全部」，是唯一保证不管
-  // due/清单/标签是什么、都装得下任意一条未完成任务的去处）——再用已有的
-  // editRequest/autoEdit 机制（'E' 键同一条路，见上面 editRequest 定义处的
-  // 注释）把它的编辑表单打开，等于把这张卡指出来，不是只把窗口带到前台。
+  // due/清单/标签是什么、都装得下任意一条未完成任务的去处）——再把它的详情
+  // 面板摊开、列表里那一行标出来，不是只把窗口带到前台。
   //
   // tasksRef：这个监听器只在挂载时订阅一次（依赖数组只有 [message]），
   // 事件真正触发时要读的是当下最新的任务列表，不能读订阅那一刻的旧闭包——
@@ -1128,8 +1128,9 @@ export function App() {
     // onChange 都传一个新对象），不会让这个 effect 每次渲染都重跑。
   }, [view, query, filter, boardFilter]);
 
-  // 「新任务」按钮开的是 TaskComposer 表单；N（以及命令面板里那条「随手记」
-  // 命令，见下面 commands）对应的是产品说明里「随手记」那个更轻的入口
+  // 「新任务」开的是 TaskComposer 表单（入口是加任务行右端那颗 ⌄，见下面
+  // openCompose）；N（以及命令面板里那条「随手记」命令，见下面 commands）
+  // 对应的是产品说明里「随手记」那个更轻的入口
   // （Sidebar 底部 .ink-nav-composer 里的 InboxComposer），两个不是同一个
   // 东西，见 task-2-brief。textarea 不用 ref 往上暴露——它经 Sidebar 的
   // composer prop 传进来，是 App 拼好的一段 ReactNode，转发 ref 得给
@@ -1146,9 +1147,9 @@ export function App() {
   };
 
   /**
-   * 展开「新任务」表单。**三个入口共用**：顶上那颗按钮、`C` 键、命令面板里
-   * 那条命令——各写一遍的话，「顺带清掉上一次从日历带过来的那一天」这种事
-   * 早晚会漏在某一处。
+   * 展开「新任务」表单。**三个入口共用**：加任务行右端那颗 ⌄、`C` 键、
+   * 命令面板里那条命令——各写一遍的话，「顺带清掉上一次从日历带过来的那一天」
+   * 这种事早晚会漏在某一处。
    *
    * 跟 `focusQuickCapture` 是一对，而它们通向的是**两条不同的路**：随手记
    * 是「想到什么先记下来、还没想清楚是几件事」（丢进收件箱等 AI 拆，默认
@@ -1999,9 +2000,9 @@ export function App() {
   // 手动排序：TodayView 传来的 pairs 已经是「整份可见列表 + 新 order」
   // （见 taskView.ts 的 applyMove，下标本身就是 order），这里原样转成
   // ids 数组发给批量端点 PATCH /api/tasks/reorder——一次请求、服务端一次
-  // 读一次写，不是给每张可见的卡各发一条 patchTask：那样 N 条并发 PATCH
-  // 会把只有一份的 tasks.json.bak 冲成重排到一半的中间态，也会把没挪动的
-  // 邻居一起刷新 updatedAt，见 server/src/app.ts 这条路由顶部的注释。
+  // 读一次写，不是给每张可见的卡各发一条 patchTask：那样 N 条并发 PATCH 各自
+  // 都是「一次移动 = 一次读-改-写」，连只是排在被移动那张卡旁边、位置其实没变
+  // 的邻居也会被一起刷新 updatedAt，见 server/src/app.ts 这条路由顶部的注释。
   // 不经 guard()——跟 onEditTask 同一个考量：调用方（TodayView）要自己
   // await 到结果，失败了得把这件事播报给键盘用户听/看到，不能被 guard
   // 吞掉只弹一条消失得很快的提示。
@@ -2010,7 +2011,7 @@ export function App() {
 
   // 接受/忽略都不经 guard()——ProposalNote 要自己 await 到结果：失败时得把
   // 按钮的 loading 收回来、把错误说出来，被 guard 吞掉的话按钮会一直转。
-  // 成功之后不动本地状态：proposals.json 变化 → watcher → SSE → refetch，
+  // 成功之后不动本地状态：data/proposals/ 变化 → watcher → SSE → refetch，
   // 那条提议自然从列表里消失。一条更新路径。
   // 接受之后必须说一声。典型的建议就是改期，而改期会把这张卡从「今天」的
   // 成员资格里踢出去——SSE 一刷新，卡片和提议一起消失，什么提示都没有：
@@ -2594,7 +2595,7 @@ export function App() {
     // {...gridWiring} 带上 now/onPatch/onEditTask/onDelete/proposals/lists——
     // 拖拽改期也走这同一个 onPatch，CalendarView 内部只是把拖拽发来的
     // (任务 id, 目标日期) 换算成 due 之后照样调这一个 prop，不是另开一条
-    // 写路径。跟 upcoming/kanban/quadrant/all/done 同一个写法。
+    // 写路径。跟 upcoming/quadrant/all/done 同一个写法。
     //
     // selection/onSelectionChange/editRequestId/onEditRequestHandled 这四个
     // 批量操作相关的字段现在也接上了——CalendarView 的 `Props` 声明了它们，
@@ -3179,7 +3180,7 @@ export function App() {
     // 字面量，`#/context:toString` 取到的是原型链上那个函数，`??` 根本不触发，
     // 返回值是个 function。以前它只让 React 报个警告；加了 `setBaseTitle` 之后
     // 那个 function 会被送进 `viewLabel.trim()`——一个副作用里抛 TypeError，
-    // 而 `<App/>` 上面没有错误边界（`BoardErrorBoundary` 只包看板正文），
+    // 而 `<App/>` 上面没有错误边界（`BoardErrorBoundary` 只包各视图的正文），
     // 整棵树卸载，**白屏**。实测 `#/context:toString`：`.ink-page` 都不在了。
     // constructor / valueOf / hasOwnProperty 同理。
     if (view.startsWith('context:')) {
@@ -3509,7 +3510,7 @@ export function App() {
       run: () => navigate(`tag:${t}`),
     })),
     // 跟 N 同一个动作（brief 原话：「一条『新任务』（跑跟 N 同一个动作）」）——
-    // 不是打开 TaskComposer 那个「新任务」按钮，两者的区别见 focusQuickCapture
+    // 不是打开 TaskComposer 那个「新任务」表单，两者的区别见 focusQuickCapture
     // 定义处的注释。
     { key: 'new', label: '随手记', hint: 'N', group: 'action', run: focusQuickCapture },
     // 快捷键一览也进命令面板：`?` 本身要先知道才按得出来，而这个应用的
@@ -4007,7 +4008,7 @@ export function App() {
               closable
               closeText={BANNER_CLOSE}
               // 标题按这次跑的是哪件事走——以前写死「拆解」，回顾跑完也顶着
-              // 「AI 拆解完成」，总览更是名实不符。**四件事各自的叫法在
+              // 「AI 拆解完成」，总览更是名实不符。**几件事各自的叫法在
               // lib/agentWord.ts**，不在这儿写三元表达式：加「拆细」那一次
               // 就是靠那个映射，不然这处嵌套得同时改三个分支、而漏一个只是
               // 屏幕上出现一个错名字。kind 缺省（启动时补合并的历史状态、
@@ -4072,7 +4073,7 @@ export function App() {
           {/* 手机宽度下这一行必须堆叠，而不是被两栏网格的内容最小宽度撑破——
               见计划文档「实施后的修正」表里 Row/Col 那一行。用 antd 的响应式 Row/Col
               代替裸 CSS grid：md 以下堆叠成一列，md 以上恢复成侧栏+看板两栏。
-              侧栏用 flex（不是 span）钉死在 280px——span=7 会随窗口变宽跟着变宽，
+              侧栏用 flex（不是 span）给定自己的宽度（默认 280px，可拖，见 NavShell）——span=7 会随窗口变宽跟着变宽，
               跟原设计 minmax(220px,280px) 的「侧栏封顶、看板吃掉剩下空间」不是一回事。
               看板列 flex: '1 1 0%' 吃满剩余宽度，两栏之间不会露出空隙——这个值
               不是 'auto'，见下面 Col 上的注释：TaskBoard 按来源分组重做之后卡片
@@ -4112,7 +4113,7 @@ export function App() {
                 搬去 CSS 是因为宽屏下要的不是 0 而是**各自的下限**（200 / 380 / 300），
                 而内联样式压过样式表、写不出两档。 */}
             {/* 清单侧栏。**切到「习惯」这类模块时整条不渲染**——判据在
-                lib/views.tsx 的 NO_SIDEBAR_GROUP，理由也在那儿。 */}
+                lib/views.tsx 的 showsSidebar，理由也在那儿。 */}
             {inTaskModule && (
             <NavShell
               narrow={isNarrow}

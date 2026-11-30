@@ -2250,11 +2250,10 @@ describe('App：日历接进导航', () => {
     }
   });
 
-  // task-3：三档切换（月/周/日）——CalendarGrid.tsx 那个三档切换以前只硬编码两颗
-  // 按钮，`mode` 是 'day' 时两颗的 aria-pressed 都是 false、也没有第三颗按钮。
-  // 照抄 CalendarGrid 那对「周/月」按钮的写法（这个文件上面「切到周视图……」
-  // 那条），三个方向都断言，不是只测点下去的那颗。
-  it('三档切换按钮：月/周/日，aria-pressed 三个方向都要断言', async () => {
+  // task-3：档位切换（月/周/日）——CalendarGrid.tsx 的档位后来从一排按钮换成
+  // 了一个下拉（见上面「档位从三颗按钮换成了一个下拉」那段），所以这里是改
+  // select 的 value 来切，三个方向都断言，不是只测切下去的那一个。
+  it('档位切换：月/周/日三个方向都要断言', async () => {
     const { container } = render(<NoMotion><AntApp><App /></AntApp></NoMotion>);
     fireEvent.click(navButton(/日历/));
     await screen.findByRole('heading', { level: 1, name: '日历' });
@@ -2271,15 +2270,13 @@ describe('App：日历接进导航', () => {
     pick('day');
     expect(sel().value).toBe('day');
 
-    // 修复轮 1 · C-2：三颗按钮 × 两条接线（aria-pressed + onClick）= 6 个
-    // 接线点，上面三段只点过「周」「日」，从没点过「月」本身——`grep "name:
-    // '月'"` 全仓只有读 aria-pressed 那两处，onClick 那半从未被点过、也就
-    // 从未被验证过：`onModeChange('month')` 手滑写成 `onModeChange('week')`
-    // 之类的错误不会被任何测试挡住。这里从「日」点回「月」，同时守住
-    // aria-pressed 三个方向和真实的格子形态（`.fc-daygrid-day` 重新出现、
-    // `.ink-calh-col` 消失）——只查 aria-pressed 不够：把 `onModeChange`
-    // 整个替换成空函数，aria-pressed 三个断言全红是不错，但那测的是「点了
-    // 没反应」，这里还要证明「点了之后真的回到了月视图这个具体状态」。
+    // 修复轮 1 · C-2：上面三段只切过「周」「日」，从没切回「月」本身——
+    // `onModeChange('month')` 手滑写成 `onModeChange('week')` 之类的错误不会
+    // 被任何测试挡住。这里从「日」切回「月」，同时守住真实的格子形态
+    // （`.fc-daygrid-day` 重新出现、`.fc-timegrid-col` 消失）——只查 select
+    // 的 value 不够：把 onModeChange 整个替换成空函数，上面三段会红是不错，
+    // 但那测的是「切了没反应」，这里还要证明「切了之后真的回到了月视图这个
+    // 具体状态」。
     pick('month');
     expect(sel().value).toBe('month');
     expect(panel.querySelectorAll('.fc-daygrid-day')).toHaveLength(42);
@@ -3906,8 +3903,8 @@ describe('App：密度开关（task-2-brief）——只在「可切」的几个�
    * 修复轮 1 · I2：开关自己「选中了哪一档」以前没有任何测试——把两颗按钮的
    * `ink-density-btn-active` 三元都改成永远不加 class，原有 4 条测试原样
    * 全绿、退出码 0（两颗按钮长一样、都不高亮，用户看不出自己在哪一档）。
-   * 照抄 App.test.tsx 日历「周/月」那对按钮的写法：两个方向都断言
-   * `aria-pressed`，这里再加上高亮 class。
+   * 两个方向都断言 `aria-pressed`，这里再加上高亮 class——照本文件里那几处
+   * aria-pressed 断言的写法。
    */
   it('「行」/「卡」两颗按钮的按下态和高亮 class 都要两个方向各断言一次', async () => {
     currentTasks = [task({ id: 'a', title: '甲任务' })];
@@ -7091,7 +7088,8 @@ describe('App：分享进来的文字，走随手记同一条路进收件箱', (
     // **这一格屏幕上不说话是算过账的、不是漏了**：manifest 只声明 text/plain，
     // 分享图片时「办事师爷」压根不在系统分享菜单里；而剩下这一格要在 App.tsx 判出来
     // 就得再订一次 `onShared`，那个第二监听者恰恰拿不到冷启动那条分享
-    // （Plugin.java:629/636 只在第一个监听者注册时补发，:719 补发前先 remove）
+    // （`Plugin.java` 的 `addEventListener` 只在第一个监听者注册时调
+    // `sendRetainedArgumentsForEvent` 补发，而且补发前先 `retainedEventArguments.remove`）
     // ——一道在最需要它时不会响的提示，不是守卫。
     act(() => { emitShared!({ action: ACTION_SEND, type: 'text/plain', text: '　 \n\t' }); });
     act(() => { emitShared!({ action: ACTION_SEND, text: '买酱油' }); });

@@ -101,7 +101,7 @@ describe('调色板：theme.ts 和 theme.css 是同一批值', () => {
  * **antd 派生出来的「次要文字」也得过 AA。**
  *
  * 这个仓库对次要文字有一份量过的颜色（ink.dim），但那条规矩只管手写 CSS——
- * antd 的 `Typography type="secondary"` 读的是它自己派生的 colorTextSecondary，
+ * antd 的 `Typography type="secondary"` 读的是它自己派生的 colorTextDescription，
  * 默认是 45% 的 colorTextBase，完全绕开 ink.dim。实测：设置弹层里那几行分节
  * 标题（12px）只有 2.77:1。
  *
@@ -228,10 +228,11 @@ describe('#6：--dim / --overdue 必须是规格里改过的那两个值，不�
 
 describe('#3：局部 ConfigProvider 压 colorPrimary 不能连带把 DatePicker 选中格的背景压成中灰', () => {
   it('TaskBoard/SettingsModal 实际用的局部主题覆盖，算出来的 controlItemBgActive 跟 colorText 对比度过 AA 的 4.5', () => {
-    // TaskBoard.tsx 和 SettingsModal.tsx 里 `<ConfigProvider theme={boardLocalTheme}>`
-    // 用的是同一份具名导出（不是两个文件各自 inline 一份、改一处漏一处）——
-    // 这里直接引它，走一遍 antd 真实的 getDesignToken 派生，测的是产品代码
-    // 实际会用来渲染的那条链路，不是另起一套自己猜的颜色比对。
+    // TaskBoard.tsx、SettingsModal.tsx 等处渲染的那层 `BoardConfigProvider`
+    // （ThemeProvider.tsx 里读的就是 `boardLocalTheme`）用的是同一份具名导出
+    // （不是各处 inline 一份、改一处漏一处）——这里直接引它，走一遍 antd
+    // 真实的 getDesignToken 派生，测的是产品代码实际会用来渲染的那条链路，
+    // 不是另起一套自己猜的颜色比对。
     const merged = getDesignToken({ token: { ...theme.token, ...boardLocalTheme.token } });
     const ratio = contrastRatio(merged.colorText, merged.controlItemBgActive);
     expect(ratio).toBeGreaterThanOrEqual(4.5);

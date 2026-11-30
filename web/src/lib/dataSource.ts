@@ -244,9 +244,9 @@ export class OfflineUnsupportedError extends Error {}
  * `breakdown`/`redoInbox`——叫 AI 这件事整个发生在服务端，手机上既没有 `claude`
  * 子进程、也没有那份存着接口地址和密钥的设置，见 已归档的
  * docs/superpowers/plans/2026-08-21-offline-core.md 开工前①。**`redoInbox` 尤其
- * 不能有本地实现**：它一趟要做四件事（旧任务进垃圾箱、要求追加进原文、条目翻回
- * 未处理、再拆一次），最后那件离线根本做不到，前三件做了等于把数据改成一个
- * 「等着被拆、却永远不会被拆」的中间态）、依赖 AI 产出的（`acceptProposal`/
+ * 不能有本地实现**：它要叫 AI 先出一份逐项确认的预览（「AI 正在准备预览」→ 他
+ * 一项项点「建为任务/应用修改/忽略」），用户确认之后才真的落数据——离线时连
+ * 预览都产不出来）、依赖 AI 产出的（`acceptProposal`/
  * `dismissProposal`/`dismissInsight`——提议和观察本身就是要连上服务端才会有的
  * 东西）、次要管理操作（清单/文件夹/倒数纪念日的增删改，外加 `purgeTrash`/
  * `purgeAllTrash`——回到局域网再改就是了）、整机范围的（`saveSettings`/

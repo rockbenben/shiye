@@ -38,7 +38,7 @@ export function BriefingsPanel({ records, tasks, openRecord, openTask, selectedI
       {error && <Alert type="error" title={error} />}
       {offline && <p className="ink-hint">连接服务后可刷新简报。</p>}
       {!reports && !offline && !error && <p className="ink-hint">正在读取简报。</p>}
-      {reports?.length === 0 && !offline && <p className="ink-hint">在「设置 → 通知」填写每日概览或每周简报的时刻，生成后可在这里回查。</p>}
+      {reports?.length === 0 && !offline && <p className="ink-hint">在「设置 → 提醒与通知」填写每日概览或每周简报的时刻，生成后可在这里回查。</p>}
       {selected && (
         <>
           <div className="ink-briefing-bar">

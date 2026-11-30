@@ -25,14 +25,15 @@ import { fetchSummary, progressFraction } from './progress.js';
 
 // 跟 server/src/index.ts 里 `port` 的默认值对齐——子进程用这个端口起服务，这里才
 // 知道往哪个地址 loadURL、探活、订阅 SSE。不读 process.env.PORT：Electron 主
-// 进程不 load 仓库根的 .env（见 desktop/冒烟清单.md 和报告里记的那条已知缺口），
-// 这里加一层假的可配置性只会制造「设了却没用」的错觉。
+// 进程不 load 仓库根的 .env（README「同步到手机」一节写过这件事：桌面版只读操作
+// 系统的环境变量，不读仓库根的 .env；报告里也记过这条已知缺口），这里加一层假的
+// 可配置性只会制造「设了却没用」的错觉。
 const PORT = 30035;
 const URL = `http://localhost:${PORT}`;
 
-// desktop/dist/main.js 往上两级是 desktop/ 本身（跟 server/src/index.ts 顶上那段
-// 同一个先例：dist -> 包目录 -> 仓库根，这里少一层是因为 desktop/ 直接就是
-// 仓库的子目录，不需要再往上到 repoRoot 才能拿到 desktop 自己）。
+// desktop/dist/main.js 往上两级就是仓库根（dist → desktop → 仓库根）。开发模式下
+// resolvePaths 和 ensureAgentFiles 都从这里取源（打包后各自换成 app.isPackaged
+// 那一支：process.resourcesPath）。
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(here, '..', '..');
 
@@ -136,7 +137,7 @@ app.setPath('userData', USER_DATA_DIR);
 //    一整段注释写着这条教训（真栽过：`data/` 在 D:、`%APPDATA%` 在 C:，跨卷抛
 //    EXDEV），那边刻意改成了 copyFileSync + unlinkSync。Windows 上还有第二种失败：
 //    目录里有文件被占用、或者它是某个进程的 cwd 时 rename 抛 EPERM/EBUSY——而
-//    `server/src/expand.ts` 正是拿 `<agent>` 当 cwd spawn `claude` 的。
+//    `server/src/expand.ts` 当时正是拿 `<agent>` 当 cwd spawn `claude` 的。
 // 4) **失败之后没有「下次再试」。** `bootstrap()` 会调 `ensureAgentFiles()`，
 //    那里是 `cpSync(..., { recursive: true })`（agentFiles.ts），会把目标的父目录
 //    一并造出来——所以第一次搬家失败被吞掉之后，几秒内目标目录就存在了，此后每次
@@ -208,8 +209,8 @@ function openWindow(): void {
 
 // 点通知本体（不是点「完成/推迟」按钮）：打开窗口，再往页面派发一个自定义
 // DOM 事件带上任务 id——web/src/App.tsx 接住 'desktop-open-task'，切到装得下
-// 这条任务的去处，用已有的 editRequest/autoEdit 机制（'E' 键同一条路）把
-// 它的编辑表单打开，等于「定位到那条任务」，不是笼统地打开窗口就完事。
+// 这条任务的去处、打开它的详情面板并把列表里那一行标出来，等于「定位到那条
+// 任务」，不是笼统地打开窗口就完事。
 // 不用 loadURL 换页：mainWindow 一直加载着同一份页面（哪怕隐藏在托盘里），
 // executeJavaScript 直接在已经跑着的那棵 React 树上派发事件，不重新加载、
 // 不丢已有状态（编辑到一半的草稿之类）。
@@ -576,8 +577,9 @@ async function bootstrap(): Promise<void> {
   // promise——表现出来就是「窗口一闪都没有，直接没反应」，跟 8 条里明确
   // 要避免的「窗口一闪就没了」是同一类事故，只是发生在更早的阶段。兜一层。
   try {
-    // AI 拆解要读的 AGENTS.md/workflows 得先铺到它的工作目录（agentCwd），
-    // 所以在 startServer 之前调——Task 2 的报告里明确交代了这条接线顺序。
+    // AI 拆解要读的 AGENTS.md/workflows 得先铺到 agentCwd（服务每轮从这儿把它们拷进
+    // 那次运行的临时工作目录），所以在 startServer 之前调——Task 2 的报告里明确交代了
+    // 这条接线顺序。
     ensureAgentFiles({ from: app.isPackaged ? process.resourcesPath : repoRoot, to: paths.agentCwd });
 
     child = await startServer({ paths, port: PORT });

@@ -318,9 +318,9 @@ const attrValue = (
  * 只剩一条（原来名字缩进 26px、输入框缩进 0，看着像两栏没对齐）。
  * 剩下「＋ 加一项」那一行，那个 ＋ 是**动作**不是记号，跟着名字走（写在名字里）。
  *
- * **编辑器内容用 `hidden` 收，不是不渲染。** 跟这个文件里那个 `<details>` 一样：
- * jsdom 不实现「关闭的 details 隐藏子节点」，所以按 label 查控件的测试不管开没开
- * 都找得到（见 TaskFields.test.tsx 里那段说明）。这里跟着同一条约定，不另造一套
+ * **编辑器内容一直挂着，收起来靠 class（`.ink-frow-editor-closed`），不是不渲染。**
+ * 跟这个文件里原来那个 `<details>` 是同一条用意：jsdom 不跑样式表，按 label 查
+ * 控件的测试不管收没收都找得到（见 TaskFields.test.tsx 里那段说明）。不另造一套
  * 「测试要先点开才能查」的仪式。
  */
 const RowChevron = ({ open }: { open: boolean }) => (
@@ -372,7 +372,7 @@ function FieldRow({ name, value, smart, open, onToggle, children }: {
         <RowChevron open={open} />
       </button>
       {/* 收起来靠 class，不用 `hidden` 属性：jsdom 不跑样式表但认 `hidden`，
-          用了它 `getByRole` 会把整块编辑器当不可达跳过——跟这个文件里那个
+          用了它 `getByRole` 会把整块编辑器当不可达跳过——跟这个文件里原来那个
           `<details>` 是同一条约定（关闭的 details 在 jsdom 里照样查得到）。 */}
       <div className={`ink-frow-editor${open ? '' : ' ink-frow-editor-closed'}`}>{children}</div>
     </div>

@@ -475,7 +475,7 @@ describe('TodayView：拖放排序', () => {
    * 再按一次 Space 放下——`over` 就是它自己，`moveTo()`（taskView.ts）里
    * `from === to` 那道判断会返回 null，`handleDragEnd` 因此不调用 commit。
    */
-  it('守卫②：拖回原地（Space 立刻再 Space）不发起写——一次没有变化的重排会白占掉 tasks.json 唯一那份 .bak', async () => {
+  it('守卫②：拖回原地（Space 立刻再 Space）不发起写——一次没有变化的重排会白白重写一遍并触发一轮刷新', async () => {
     const restore = mockDndRects('.ink-today-row', { vertical: true, gap: 50 });
     try {
       const onReorder = vi.fn().mockResolvedValue(undefined);

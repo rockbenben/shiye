@@ -120,14 +120,14 @@ it('payload 的键名和取值两侧一致——键名对上 TS 那份 SharePayl
 });
 
 it('留存事件那一位是 true——冷启动时网页层还没监听，false 会让那一次分享凭空消失', () => {
-  // 核过（读的是 node_modules/@capacitor/android 的源码，行号是当场数的）：
-  // Plugin.java:661-683 的 notifyListeners(String, JSObject, boolean)，在
-  // listeners 为 null 或空时（:664）只有 retainUntilConsumed 为 true 才把 data
-  // 追加进 retainedEventArguments（:666-675），否则直接 return（:676）——事件就没了。
-  // 补发在 sendRetainedArgumentsForEvent（:712-724）：先 retainedEventArguments
-  // .remove(eventName)（:719）**再**遍历补发（:721-723），所以**只消费一次**；
-  // 它唯一的调用点是 addEventListener（:627-640）里 listeners 为 null/空的那一支
-  // （:636），也就是**第一个**监听者注册的那一刻。
+  // 核过（读的是 node_modules/@capacitor/android 8.6.3 的源码；这里写符号名不写
+  // 行号——升一次依赖就会全部挤走，而符号被改名时 grep 得到）：
+  // Plugin.java 的 notifyListeners(String, JSObject, boolean)，在
+  // listeners 为 null 或空时只有 retainUntilConsumed 为 true 才把 data
+  // 追加进 retainedEventArguments，否则直接 return——事件就没了。
+  // 补发在 sendRetainedArgumentsForEvent：先 retainedEventArguments.remove(eventName)
+  // **再**遍历补发，所以**只消费一次**；它唯一的调用点是 addEventListener 里
+  // listeners 为 null/空的那一支，也就是**第一个**监听者注册的那一刻。
   // 写成 false 的话冷启动分享静默丢，而所有单元测试照样全绿——这就是这一行要有守卫的理由。
   expect(plugin).toMatch(/notifyListeners\([^)]*,\s*true\s*\)/);
 });

@@ -47,7 +47,7 @@ const statusEvents = (bus: Bus) => {
 };
 
 describe('mergeOutbox：成功合并', () => {
-  it('把 tasks 追加进 tasks.json，把对应 inbox 条目标成 processed 并回填 taskIds', () => {
+  it('把 tasks 追加进 data/tasks/，把对应 inbox 条目标成 processed 并回填 taskIds', () => {
     writeInbox([inboxItem()]);
     writeTasks([newTask({ title: '已经有的任务' })]);
     writeOutbox([{ inboxId: 'inbox-1', inboxVersion: fixtureVersion, tasks: [rawTask({ id: 'new-1' }), rawTask({ id: 'new-2', title: '第二条' })] }]);
@@ -146,7 +146,7 @@ describe('mergeOutbox：校验不过', () => {
     expect(readFileSync(outboxPath())).toEqual(original);
   });
 
-  it('某个任务标题为空 —— 整批不合并，文件原样留着，tasks.json 一个字节不动', () => {
+  it('某个任务标题为空 —— 整批不合并，文件原样留着，data/tasks/ 一个字节不动', () => {
     writeInbox([inboxItem()]);
     writeTasks([newTask({ title: '已经有的任务' })]);
     writeOutbox([{ inboxId: 'inbox-1', inboxVersion: fixtureVersion, tasks: [rawTask(), rawTask({ id: 'bad', title: '' })] }]);
@@ -308,7 +308,7 @@ describe('mergeOutbox：inboxId 已经 processed —— 幂等', () => {
   it('跟「inboxId 找不到」是两种不同情况：processed:true 跳过，来源已删除整份退回待核对', () => {
     writeInbox([
       { ...inboxItem({ id: 'processed-1' }), processed: true, taskIds: [] },
-      // inboxId 'deleted-1' 压根不在 inbox.json 里——用户在 AI 跑的时候把它删了。
+      // inboxId 'deleted-1' 压根不在 data/inbox/ 里——用户在 AI 跑的时候把它删了。
       // 来源已经没法核对原文版本，这一条会把**整份文件**留在原地等核对，
       // 跟上面 processed:true 那条「处理过了，跳过」不是一回事。
     ]);
@@ -340,7 +340,7 @@ describe('mergeOutbox：inboxId 已经 processed —— 幂等', () => {
 });
 
 describe('mergeOutbox：多个文件', () => {
-  it('按文件名排序依次合并，都写进同一份 tasks.json', () => {
+  it('按文件名排序依次合并，都写进 data/tasks/', () => {
     writeInbox([inboxItem({ id: 'inbox-1' }), inboxItem({ id: 'inbox-2', text: '第二条' })]);
     writeOutbox([{ inboxId: 'inbox-2', inboxVersion: secondVersion, tasks: [rawTask({ id: 'b-task', title: 'B 文件的任务' })] }], 'b-later');
     writeOutbox([{ inboxId: 'inbox-1', inboxVersion: fixtureVersion, tasks: [rawTask({ id: 'a-task', title: 'A 文件的任务' })] }], 'a-earlier');
@@ -470,7 +470,7 @@ describe('mergeOutbox：AI 判断都不是任务（C：produced-nothing 的另�
 });
 
 describe('mergeOutbox：A——同 id 撞车（中断重试 / AI 复用了旧 id）', () => {
-  it('模拟中断在两次写之间：tasks.json 已经有这个任务、inbox 还没标 processed、outbox 文件还在。' +
+  it('模拟中断在两次写之间：data/tasks/ 已经有这个任务、data/inbox/ 还没标 processed、outbox 文件还在。' +
      '重跑合并之后应该恰好一个任务、inbox 那条被标完成，而不是两个任务或者永远卡着。', () => {
     writeInbox([inboxItem()]);
     writeOutbox([{ inboxId: 'inbox-1', inboxVersion: fixtureVersion, tasks: [{ title: '已经落地的任务' }] }]);
@@ -554,7 +554,7 @@ describe('mergeOutbox：order/later 是人的字段，AI 写的不算数', () =>
     expect(readTasks()[0].order).toBeNull();
   });
 
-  it("AI 写 status:'later'——整个文件拒收，不是静默改成别的状态，tasks.json 一个字节不动", () => {
+  it("AI 写 status:'later'——整个文件拒收，不是静默改成别的状态，data/tasks/ 一个字节不动", () => {
     writeInbox([inboxItem()]);
     writeTasks([newTask({ title: '已经有的任务' })]);
     writeOutbox([{ inboxId: 'inbox-1', inboxVersion: fixtureVersion, tasks: [rawTask({ status: 'later' })] }]);
@@ -605,7 +605,7 @@ describe('mergeOutbox：order/later 是人的字段，AI 写的不算数', () =>
 });
 
 describe('mergeOutbox：D——写入失败要跟校验失败分开说，且报真实落盘数量', () => {
-  it('tasks.json 写成功、inbox.json 写失败：报「写入失败」不是「没通过校验」，newTaskCount 算真实写入的那份', () => {
+  it('data/tasks/ 写成功、data/inbox/ 写失败：报「写入失败」不是「没通过校验」，newTaskCount 算真实写入的那份', () => {
     writeInbox([inboxItem()]);
     writeOutbox([{ inboxId: 'inbox-1', inboxVersion: fixtureVersion, tasks: [rawTask({ id: 'landed-task', title: '应该落地的任务' })] }]);
 
@@ -622,7 +622,7 @@ describe('mergeOutbox：D——写入失败要跟校验失败分开说，且报�
     mergeOutbox(bus);
     warn.mockRestore();
 
-    // 任务已经落地——tasks.json 那一步先于 inbox.json，先成功了。
+    // 任务已经落地——data/tasks/ 那一步先于 data/inbox/，先成功了。
     expect(readTasks().map((t) => t.title)).toEqual(['应该落地的任务']);
     // inbox 那条还是没标上——写入真的失败了，不是假装成功。
     expect(readInbox()[0].processed).toBe(false);
@@ -763,7 +763,7 @@ describe('AI 写不了的字段一律强制归零', () => {
 });
 
 describe('I-1：AI 写的任务 id 试图路径穿越——拒收，不写到 data/ 之外，不假装成功', () => {
-  it('id 带 ../.. ——任务没有落进 tasks.json，来源那条收件箱记录不会被误标成 processed，横幅老实说出问题', () => {
+  it('id 带 ../.. ——任务没有落进 data/tasks/，来源那条收件箱记录不会被误标成 processed，横幅老实说出问题', () => {
     writeInbox([inboxItem()]);
     writeOutbox([{ inboxId: 'inbox-1', inboxVersion: fixtureVersion, tasks: [rawTask({ id: '../../逃出去的任务' })] }]);
 
@@ -771,7 +771,7 @@ describe('I-1：AI 写的任务 id 试图路径穿越——拒收，不写到 da
     const seen = statusEvents(bus);
     expect(() => mergeOutbox(bus)).not.toThrow();
 
-    // 没有幽灵任务：tasks.json（entityStore 视角）里什么都没有。
+    // 没有幽灵任务：data/tasks/（entityStore 视角）里什么都没有。
     expect(readTasks()).toEqual([]);
     // 收件箱那条不能被标成「已处理」——标了的话这条记录再也不会被重新拆解，
     // 而对应的任务其实压根没有落地，taskIds 会指向一个不存在的任务。
@@ -785,7 +785,7 @@ describe('I-1b：坏 id 混在好任务旁边——好任务不能被静默落�
   // Task 1 的探针实测出的现场：checkTask 以前不校验 id 是否安全，一份 entry
   // 里 [好任务, 坏 id 任务] 走到写盘那一步，syncAll 逐条 writeOne 没有事务——
   // 好任务先被写进磁盘，坏 id 那条才让 writeTasks() 整体抛出异常。异常发生在
-  // `tasksWritten = true` 赋值之前，catch 块因此报「tasks.json 没有改动」，
+  // `tasksWritten = true` 赋值之前，catch 块因此报「data/tasks/ 没有改动」，
   // 而磁盘上 good-1.json 已经真的落地了——这句话是假的。而且这份 outbox 文件
   // 不会被删（校验失败/写入失败都不会走到 safeDelete），下次任何触发都会重新
   // 扫到它、重新踩一遍同一个坏 id，同一个错永远重复。
@@ -836,7 +836,7 @@ describe('I-1b：坏 id 混在好任务旁边——好任务不能被静默落�
   });
 });
 
-describe('outbox 写入过程中途失败——横幅不能撒谎说『tasks.json 没有改动』', () => {
+describe('outbox 写入过程中途失败——横幅不能撒谎说『data/tasks/ 没有改动』', () => {
   // 跟上面 I-1b 不同：这里两个 id 都是安全的（不会被 checkTask 挡住），模拟的
   // 是校验全部通过、真正调用 writeTasks() 之后才出的意外（entityStore.syncAll
   // 逐条 writeOne，没有事务）。这条路径不是这次修的那个具体触发点（id 不安全），

@@ -114,12 +114,12 @@ export const api = {
   tasks: async (): Promise<Task[]> => asArray<Task>(await route(
     () => req<Task[]>('/api/tasks'), () => localApi.tasks(), backfillTasks,
   )).map((t) => normalizeTaskArrays(t)),
-  // TaskComposer 传的是 TaskDraft 挑出来的那几个字段（标题/备注/截止/提醒/
-  // 优先级/标签/清单/重复规则）——`Partial<Task>` 类型上能传任何字段，但真正
-  // 调这个函数的只有 App.tsx 里那一处手挑字段的 onCreate，界面没有入口能填
-  // id/status:'todo'/source:'user'/order:null 这些不该由界面决定的字段，服务端 `newTask()`
-  // 负责补上。**加新字段时留意 App.tsx 那处 onCreate 是手挑的，不会自动带上
-  // TaskDraft 新增的字段**——这正是 tags/priority 曾经被静默丢在这一层的原因。
+  // `TaskDraft` 上的字段——`Partial<Task>` 类型上能传任何字段，但真正调这个函数
+  // 的只有 App.tsx 的 `createTask()`：它经 `taskPatchFromDraft()` 手挑一份字段
+  // 白名单（界面没有入口能填 id/source/order 这些不该由界面决定的字段，服务端
+  // `newTask()` 负责补上）。**加 `TaskDraft` 字段时那份白名单不会自动跟上**——
+  // tags/priority 曾经就被静默丢在这一层；现在 App.test.tsx 里有一条结构性守卫
+  // 拿 `emptyDraft()` 的键逐个对请求体，漏了会红并点名是哪个字段。
   addTask: (patch: Partial<Task>) => route(
     () => req<Task>('/api/tasks', { method: 'POST', body: body(patch) }),
     () => localApi.addTask(patch),
@@ -443,7 +443,10 @@ export interface AgentStatus {
   kind?: 'expand' | 'review' | 'board' | 'breakdown' | 'ideas' | 'redo';
 }
 
-/** 服务端 data-changed 事件里的 file。跟 server/src/events.ts 的 WATCHED 对齐。 */
+/** 服务端 data-changed 事件里的 file。名单跟 server/src/events.ts 的 WATCHED 对齐；
+ *  **`settings` 是例外**：它已经搬到设备本地的 device.json，那个目录监听器看不见它，
+ *  这条事件由 `PUT /api/settings` 自己 emit（见 events.ts 里「settings.json 不在
+ *  WATCHED 里」那段注释）。 */
 export type DataFile = 'inbox' | 'tasks' | 'settings' | 'proposals' | 'lists' | 'folders' | 'insights' | 'countdowns' | 'trash';
 
 /**

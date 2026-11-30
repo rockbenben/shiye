@@ -19,9 +19,9 @@ import { readdirSync, readFileSync } from 'node:fs';
  * （`selection`/`onSelectionChange`/`editRequestId`/`onEditRequestHandled` 四个，
  * 然后是 `focusMinutes`）。第三批是 `onSkip`/`onPromoteSubtask`/`breakMinutes`：
  *
- * - `onSkip` 没转发时 TaskCard 的「跳过」退回发一条普通 patch，服务端字段级的
- *   推迟计数把它记成一次拖延——而「跳过不是拖延」正是那条专用路由的全部理由。
- *   攒够几次，卡片上挂出「推迟过 N 次」。
+ * - `onSkip` 没转发时 TaskCard 的「跳过」这一项压根不出现（`canSkip`）——功能
+ *   静默少一个，而「跳过不是拖延」正是那条专用路由的全部理由。攒够几次，
+ *   卡片上挂出「推迟过 N 次」。
  * - `breakMinutes` 没转发时番茄钟走 TaskCard 的默认值 0 = 不休息，他在设置里
  *   定的休息时长在所有格子视图里静默失效。
  * - `onPromoteSubtask` 没转发时「转子任务」那颗按钮整个不出现。

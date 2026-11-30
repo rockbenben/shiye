@@ -121,7 +121,7 @@ const app = createApp(bus, undefined, undefined, {
  * （electron-builder 的 extraResources），等于每个装好的应用都带着这套稿子、
  * `/design-preview/batch1.html` 对最终用户敞开。搬进 `tools/` 之后下面这块是唯一
  * 还认它的地方，而要它生效得显式带 `DESIGN_PREVIEW=1`（跑法见 CONTRIBUTING
- * 「加了界面就拍一眼」）。
+ * 「桌面界面预览与验收」）。
  *
  * 顺序是承重的：这两条必须注册在下面 `/*` 那条 webDist 静态**之前**。反过来
  * 的话 `web/dist` 里只要还留着上一版构建的旧稿子，旧的那一份就会赢——而它坏的
@@ -161,7 +161,7 @@ if (process.env.DESIGN_PREVIEW && existsSync(designPreviewRoot)) {
  */
 app.get(
   '/design-preview/*',
-  (c) => c.text('打磨稿没有端出来：这一层只由带 DESIGN_PREVIEW=1 的夹具服务挂（跑法见 CONTRIBUTING「加了界面就拍一眼」）。', 404),
+  (c) => c.text('打磨稿没有端出来：这一层只由带 DESIGN_PREVIEW=1 的夹具服务挂（跑法见 CONTRIBUTING「桌面界面预览与验收」）。', 404),
 );
 
 if (existsSync(webDist)) {

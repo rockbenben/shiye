@@ -86,11 +86,11 @@ export function withLegacyAi(settings: Settings, raw: unknown): Settings {
 }
 
 /**
- * 当前选中的那条记录解析成一次调用要的三样。没选中、或者 id 对不上表里任何一条
+ * 当前选中的那条记录解析成一次调用要的那几项。没选中、或者 id 对不上表里任何一条
  * （记录被删了、文件被手改过）都回全空——交给 `configProblem()` 说「接口地址还没填」，
  * 而不是拿一条空配置去撞一个注定失败的请求。
  *
- * 这一条是「一家一把钥匙」的落点：三格从**同一条记录**里出来，代码上没有任何路径
+ * 这一条是「一家一把钥匙」的落点：这几格从**同一条记录**里出来，代码上没有任何路径
  * 能把 A 记录的 `key` 和 B 记录的 `baseUrl` 拼在一起。
  */
 export function activeAi(settings: Settings): AiConfig {

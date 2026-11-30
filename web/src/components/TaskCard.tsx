@@ -9,9 +9,6 @@ import { canBeHabit } from '../lib/habit.js';
 import { formatMinutes, taskFocusMinutes } from '../lib/focusStats.js';
 import { formKey, isInteractiveTarget } from '../lib/keymap.js';
 import { clearDraft, stashDraft, takeDraft } from '../lib/draftStash.js';
-// 从 server 这一侧引「下一次落在哪」——不在 web 抄一份。跳过和完成算的是同一
-// 件事，两份实现会在 `from: 'done'`、拖过好几个周期、提醒对齐 due 这几条上
-// 悄悄漂开。同一条先例见 lib/repeatProjection.ts。
 import { blockingAncestor, childProgress, parentOf, parentOptionsFor, promoteSubtask } from '../lib/hierarchy.js';
 import { sectionNames } from '../lib/grouping.js';
 import { POSTPONE_MIN } from '../lib/suggest.js';
@@ -26,11 +23,6 @@ import { ProposalNote, type ProposalWiring } from './ProposalNote.js';
 import { Markdown } from './Markdown.js';
 import { FocusTimer } from './FocusTimer.js';
 import { Attachments, useFileDrop } from './Attachments.js';
-
-/** 「改期」子菜单里那几项的顺序。`RESCHEDULE_LABEL` 是名字的单一出处，
- *  顺序在这里——两份东西分开放是因为顺序是这个菜单自己的事，别的调用方
- *  （以后的批量改期、命令面板）不一定按同一个顺序摆。 */
-
 
 /**
  * 番茄钟被卸载掉时那句提示的后半截（前面拼任务标题）。
@@ -199,17 +191,17 @@ interface CardProps {
    * 同一个分工。**不给就不显示这颗按钮**——一个点了没反应的入口比没有更糟。
    */
   onPromoteSubtask?: (t: Task, index: number) => void;
-  /** 跳过重复任务的这一次。**不给就退回发 patch 那条老路**——十几个调用点
-   *  漏接一个不该让那张卡的「跳过本次」点了没反应；退回去的代价只是那一次
-   *  会被记成一次拖延，比整个动作失灵轻。 */
+  /** 跳过重复任务的这一次。**不给就不摆这一项**（`canSkip`）——原来那条
+   *  「退回发 patch」的老路会把这一次记成一次拖延，已经撤掉了：宁可少一个
+   *  入口，也不替它记一笔假账。 */
   onSkip?: (id: string) => void;
   /**
    * 「让 AI 拆细」——叫一次 AI，一两分钟后这条卡上会多一条待决建议（改
    * `subtasks`），等他点接受。**不给就不出这一项**（`canBreakdown`），跟
    * `onSkip`/`onDuplicate` 同一个口径：摆一项点不动的菜单比不摆糟。
    *
-   * 跟 `onSkip` 的差别是它**没有退路**——`skip` 还有一条「退回发 patch」的
-   * 老路可退，这个动作压根不存在本地版本，没接线就是没接线。
+   * 跟 `onSkip` 的差别是它**没有退路**——那条「退回发 patch」的老路已经撤了，
+   * 这个动作更是压根不存在本地版本，没接线就是没接线。
    */
   onBreakdown?: (id: string) => void;
   /** 编辑态保存专用，不走 guard()——guard 会把失败吞掉只弹一条提示，

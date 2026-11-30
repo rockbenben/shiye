@@ -183,7 +183,7 @@ const WATCHED = ['inbox', 'tasks', 'proposals', 'lists', 'folders', 'insights', 
  * 工具对这么小的文件（几 KB 的任务数组）是一次系统调用写完、写完就关文件，不是
  * 边写边可见的流式写法；即便某次写触发了不止一个 fs 事件，去抖也会等到最后一个
  * 事件之后再等满 `debounceMs` 的静默期才真的去读——读的时候那次写早就落盘完毕了。
- * 跟 tasks.json/inbox.json 这些本来就假设「一次写完整文件」的路径是同一个前提，
+ * 跟各张实体表（`data/tasks/`、`data/inbox/` 下那些单文件）的原子写是同一个前提，
  * 不是给 outbox 单独加的特例。真出现读到坏 JSON 的极端情况，`mergeOutbox` 也不会
  * 崩——校验失败就留着文件、报错，不会误判成合法内容合并进去。
  *
@@ -278,7 +278,7 @@ export function watchData(bus: Bus, dir: string, debounceMs = 200, pollOutbox = 
 
     // 顶层的 outbox-*.json 没有分隔符，这一条判断照旧。
     if (OUTBOX_RE.test(raw) || /^\.outbox-[^/\\]+\.json\.(scope|proposal-basis)$/.test(raw)) {
-      // 合并本身会去写 tasks.json / inbox.json，那两个写入会各自再触发一轮这个
+      // 合并本身会去写 data/tasks/ / data/inbox/，那些写入会各自再触发一轮这个
       // 监听器，data-changed 是在那一轮里发出去的——前端因此照样会刷新，
       // 不需要在这里另外处理。
       if (!pollOutbox || raw.startsWith('.')) schedule('outbox', () => mergeOutbox(bus));

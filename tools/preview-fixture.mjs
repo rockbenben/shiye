@@ -56,8 +56,8 @@ const NO_TRASH = process.argv.includes('--no-trash');
  * 这个应用自己的行为的——所以换进程，不换判据。
  *
  * 这一条要求夹具服务带着 `AGENT_CWD=<.preview-data 那一级>` 起来：`aiSeesSameData`
- * 那道守卫在服务读盘和 AI 读盘不是同一处时**在起进程之前**就拒绝（「拆解完成」
- * 那格第一次跑就是被它 409 下来的）。
+ * 那道守卫要求 `AGENT_CWD` 下的 `data/` 跟 `DATA_DIR` 是同一处，对不上就**在起进程
+ * 之前**拒绝（「拆解完成」那格第一次跑就是被它 409 下来的）。
  */
 const AGENT_STUB = process.argv.includes('--agent-stub');
 /** 「下次自动拆解」那条倒计时横幅那一面：见下面写 device.json 那一段的 `--scheduled`。 */

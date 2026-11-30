@@ -25,9 +25,10 @@ async function targets() {
 
 async function waitReady(tries = 40) {
   for (let i = 0; i < tries; i++) {
-    // 判据是「/json/list 答得出话」，**不是「里面已经有 target」**。这两个夹具都自己
-    // 开 tab，跑完又把自己那个关掉——「浏览器活着、但一个 tab 都不剩」是每次跑完的
-    // 常态。以前这儿要求 t.length 非零，于是下一次跑进来直接抛「CDP 在 9333 上没起来」，
+    // 判据是「/json/list 答得出话」，**不是「里面已经有 target」**。measure-ui.mjs
+    // 每次都自己开一个 tab、跑完关掉（这个脚本只在没有现成 tab 时才开一个）——「浏览器
+    // 活着、但一个 tab 都不剩」是常有的状态。以前这儿要求 t.length 非零，于是下一次
+    // 跑进来直接抛「CDP 在 9333 上没起来」，
     // 指着一个好好活着、端口也正常答话的浏览器。那句话把人引去重启浏览器，而浏览器
     // 没毛病；实测被它坑掉过一整轮量测。
     try { return await targets(); } catch { /* 还没起来 */ }

@@ -10,7 +10,7 @@ import { Bus } from './events.js';
 import { createAgentRunner, type Spawner } from './expand.js';
 import { DEFAULT_SETTINGS, deviceConfigPath, ensureDataFiles, paths, readInbox, writeInbox, writeSettings, type InboxItem } from './store.js';
 
-/** 假子进程：只实现测试用得到的三样——'exit' 事件、kill()，跟 expand.test.ts 同款。 */
+/** 假子进程：只实现测试用得到的 'exit' 事件和 kill()，跟 expand.test.ts 同款。 */
 function fakeProc(): ChildProcess & { emitExit: (code: number) => void } {
   const e = new EventEmitter() as unknown as ChildProcess & { emitExit: (code: number) => void };
   e.kill = vi.fn() as unknown as ChildProcess['kill'];

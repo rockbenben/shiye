@@ -426,9 +426,9 @@ describe('main.ts 真行为：应用已经在跑时收到的 second-instance', (
   it('reminder 事件 → toastXml 通知（带图标、不带 actions 字段），点击 → 打开窗口并安全转义 id 派发事件', () => {
     expect(state.sseCallback, '没找到 subscribeSse 的回调').toBeTypeOf('function');
     state.notifications.length = 0;
-    // id 里带一个单引号——main.ts 拼的模板字符串外层是 `detail: '${id}'`
-    // 这种裸插值遇到单引号会被直接拆断（双引号在这个位置反而不算危险，
-    // 单引号字符串里的字面双引号不需要转义，写夹具时踩过这个坑）。
+    // id 里带一个单引号——万一哪天退回 `detail: '${id}'` 这种裸插值，单引号会
+    // 把字符串边界直接拆断（双引号在这个位置反而不算危险，单引号字符串里
+    // 的字面双引号不需要转义，写夹具时踩过这个坑）。
     sendReminderOn('win32', `t'1`);
 
     expect(state.notifications).toHaveLength(1);

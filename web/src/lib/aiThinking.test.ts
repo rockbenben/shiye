@@ -21,11 +21,11 @@ describe('aiThinking：按厂商目录解析思考强度与载荷', () => {
 
   it('Google AI Studio (OpenAI 兼容面) 默认打开 medium 并输出 reasoning_effort', () => {
     const url = 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions';
-    const spec = resolveThinkingSpec(url, 'gemini-3.8-flash');
+    const spec = resolveThinkingSpec(url, 'gemini-4-hydrogen');
     expect(spec.supported).toBe(true);
     expect(spec.canDisable).toBe(false);
     expect(spec.levels).toEqual(['low', 'medium', 'high']);
-    expect(reconcileThinking(url, 'gemini-3.8-flash', undefined, true)).toEqual({
+    expect(reconcileThinking(url, 'gemini-4-hydrogen', undefined, true)).toEqual({
       thinking: 'medium',
       thinkingParams: { reasoning_effort: 'medium' },
     });

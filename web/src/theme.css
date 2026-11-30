@@ -42,7 +42,7 @@
      而 --dim 是 #6D655A，三通道各差 37/43/51，明度差约 17%。合并等于把导航和
      回顾里那几处次要文字**整体压暗一档**，是改设计，不是消除重复。
      真正的次要文字色现在有两类：不透明的 --dim（十几处在用），和半透明的
-     color-mix 三档——45%（.ink-nav-add 那几处、.ink-review-kind）、
+     color-mix 三档——45%（.ink-review-kind/.ink-subtask-del 这类文字，也有几处描边）、
      55%（.ink-review-dismiss）、70%（.ink-trash-title）。后者没有 token、
      各处自己挑百分比，那才是仅有的那点漂移——但三处三个值，提成 token 也
      省不掉什么，留着。
@@ -732,7 +732,7 @@ body {
      `DETAIL_MIN`。不钉这两条的话，把一栏拉满会把另一栏挤到它自己写着的下限以下
      ——实测侧栏拉满、详情留默认，1000px 上详情只剩 258。
    - 任务列表 380：内容的固有最小宽度实测是 211px，但这一列还装着四象限，
-     2×2 那个网格每格要 ~170px 才画得出标题（见这个文件里 `.ink-quad-grid` 那段
+     2×2 那个网格每格要 ~170px 才画得出标题（见这个文件里 `.ink-cells-2x2` 那段
      实测），380 - 12 内边距 - 22 间隙再对半分正好 173。取内容下限（211）的话
      四象限每格只剩 143，比那段注释里记着的「实测标题宽度是 0」还窄。 */
 @media (min-width: 1000px) {
@@ -1441,7 +1441,7 @@ body {
   line-height: 1;
   color: var(--dim);
   /* 13px 字号 + line-height: 1 + 2px 横内边距算下来只有十几像素高，够不到
-     全站 24px 点击目标下限（量测夹具会逮到，跟 .ink-nav-tag、.ink-alert-close、
+     全站 24px 点击目标下限（量测夹具会逮到，跟 .ink-nav-tag、.ink-page .ant-alert-close-icon、
      .ink-move-btn 是同一条教训）。min-height/min-width 把可点区域撑到下限，
      不改视觉密度——字号、内边距、`.ink-nav-group` 那行的高度都没动，「＋」
      看起来还是那么小，只是点击判定区域变大了。 */
@@ -3747,8 +3747,8 @@ body {
   /* 计数是次要信息，跟 .ink-nav-count / .ink-source-meta 同一个套路用 --dim——
      不是群青（那是配额制的，只标 AI 产出）。brief 原稿写的是
      color-mix(in srgb, var(--ink-you) 45%, transparent)：这个仓库现在确实
-     用上了 color-mix 了（.ink-nav-add/.ink-nav-addinput
-     的边框和文字色、.ink-review-kind/.ink-review-dismiss 的文字色，一共六处），
+     用上了 color-mix 了（.ink-review-kind/.ink-subtask-del 的文字色、
+     选中态那几颗按钮的描边、几条 .fc-* 事件的左边线都用着它），
      但那些都是各自元素单独取的一档透明度，不是「次要文字」这个角色在这份
      样式表里的通用表达——.ink-nav-count/.ink-source-meta 这类到处出现的
      次要文字，用的一直是 --dim。这里延续那个更常见的写法，不为这一处单独
@@ -5588,7 +5588,7 @@ textarea.ink-field-notes {
    任务填上分段）实测：填之前看不出问题，填完立刻发现分段和情境**紧挨着、
    同一种视觉**，读出来是「师爷 调研 整理 健康」这样一串裸字——哪个是分段、
    哪个是情境分不出来。`§` 是「节」的国际通用符号，跟情境那颗 `@` 一眼分得开，
-   又只有一个字符、不跟这一排记号抢地方。
+   又只有一个字符、不跟这一排记号抢地方。 */
 .ink-section-mark {
   font-family: var(--font-mono);
   font-size: 11px;
@@ -5664,10 +5664,11 @@ textarea.ink-field-notes {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  /* 六颗控件（上一页/下一页/今天/月/周/日）+ 一个 min-width: 6em 的标题，390px
-     的手机上一行摆不下：不许换行的话 flex 会把按钮压到 min-content 以下，中文
-     按钮名当场竖着劈成两三行。允许换行之后是整颗按钮整体换到下一行，读起来还是
-     一颗一颗的按钮。「今天」那颗是把这一行从「刚好够」推过界的那一颗。 */
+  /* 这几颗控件（档位下拉 + 上一页/今天/下一页，日历还可能再挂一颗「安排任务」）
+     + 一个 min-width: 6em 的标题，390px 的手机上一行摆不下：不许换行的话 flex
+     会把按钮压到 min-content 以下，中文按钮名当场竖着劈成两三行。允许换行之后
+     是整颗按钮整体换到下一行，读起来还是一颗一颗的按钮。「今天」那颗是把这一行
+     从「刚好够」推过界的那一颗。 */
   flex-wrap: wrap;
   margin-bottom: 10px;
 }
@@ -5683,7 +5684,7 @@ textarea.ink-field-notes {
   padding: 3px 10px;
   transition: background-color 0.14s ease, border-color 0.14s ease;
 }
-/* 「月/周/日」三颗切换按钮的按下态——跟 .ink-repeat-day[aria-pressed='true']
+/* 「安排任务」那颗开关的按下态——跟 .ink-repeat-day[aria-pressed='true']
    同一档视觉（边框加深 + 淡底），不新起一套记号。 */
 .ink-cal-nav button[aria-pressed='true'] {
   border-color: color-mix(in srgb, var(--ink-you) 45%, transparent);
@@ -5855,7 +5856,7 @@ textarea.ink-field-notes {
    配置（headerToolbar:false 没有按钮、moreLinkClick 接管没有 popover、
    月视图没有当前时刻线）。 */
 :root {
-  /* 格子边框：FullCalendar 默认 #ddd（跟 --rule #C7CAD0 已经很接近，但要
+  /* 格子边框：FullCalendar 默认 #ddd（跟 --rule #D4CEC3 已经很接近，但要
      显式钉住，不能靠「default 恰好差不多」）。 */
   --fc-border-color: var(--rule);
   /* 贴顶/弹层的底色（这一批配置下几乎不会画出来，映射是防御性的，不是

@@ -97,10 +97,10 @@ export interface GridWiring {
    * 是那份文档「架构」一节明确定的（跨视图切换要能清空，TaskGrid 实例一多，
    * state 分散在每个实例里没法统一清）。
    *
-   * **两个都不给（今天所有调用方的默认状态）时，这整套选中 UI 完全不接线**：
-   * 没有勾选框，点击卡片什么都不做——今天的行为一个字不变。给就两个一起给，
-   * 只给一个没有意义（有 `selection` 没有 `onSelectionChange` 的话，点了也
-   * 没地方写新状态；反过来同理）。
+   * **两个都不给时，这整套选中 UI 完全不接线**：没有勾选框，点击卡片什么都
+   * 不做——没接线的调用点行为一个字不变。给就两个一起给，只给一个没有意义
+   * （有 `selection` 没有 `onSelectionChange` 的话，点了也没地方写新状态；
+   * 反过来同理）。
    *
    * **渲染顺序从这里算，不在外面另算一遍**：Shift 连选要的是屏幕上看到的
    * 顺序，卡片是分组渲染的（`sections`——看板四列、四象限四格、接下来六段），
@@ -165,10 +165,10 @@ export interface GridWiring {
   breakMinutes?: number;
   /**
    * 跳过这一次。**必须转发，不能让它掉在这一层**：TaskCard 的 ⋯ 菜单里
-   * 「跳过」没接到这个回调时会退回发一条普通 patch，而服务端字段级的推迟
-   * 计数会把那条 patch 记成一次拖延——「跳过不是拖延」正是
-   * `POST /api/tasks/:id/skip` 这条路由存在的全部理由。攒够几次，卡片上
-   * 就挂出「推迟过 N 次」（TaskCard 的 `POSTPONE_MIN`），建议面板也跟着标。
+   * 「跳过」只在接到这个回调时才摆出来（`canSkip`）——没接线，那张卡上就
+   * 静默少一个功能，而「跳过不是拖延」正是 `POST /api/tasks/:id/skip`
+   * 这条路由存在的全部理由。攒够几次，卡片上就挂出「推迟过 N 次」
+   * （TaskCard 的 `POSTPONE_MIN`），建议面板也跟着标。
    */
   onSkip?: (id: string) => void;
   /** 「让 AI 拆细」——叫一次 AI（`POST /api/breakdown`），一两分钟后这条卡上
@@ -497,7 +497,7 @@ export function TaskGrid({
    * 折起来的组。**存的是「他点过什么」，不是「现在是折是展」**——后者每次
    * 渲染都要拿 `startFolded` 重算一遍，而 `sections()` 每次渲染都产出新对象，
    * 一算就会把他刚展开的那一组又折回去。这里只记显式点过的那几个 key，没点过
-   * 的按 `startFolded` 走，跟 `TaskFields` 那个 `<details>` 只在挂载时算一次
+   * 的按 `startFolded` 走，跟 `TaskFields` 那些折叠行只在挂载时算一次
    * 是同一条教训。
    */
   const [foldChoice, setFoldChoice] = useState<Record<string, boolean>>({});
@@ -536,7 +536,7 @@ export function TaskGrid({
   const home = useRef(new Map<string, string>());
   // **刚勾完的那几条也要留住。** `linger` 跟 `editingIds` 并进同一个集合交给
   // `sections()`——对这个组件来说两者是同一件事：「这一屏的谓词已经不认它了，
-  // 但现在还不能让它从眼前消失」。判据和时长在 App.tsx 的 `lingerDone`。
+  // 但现在还不能让它从眼前消失」。判据和时长在 App.tsx 的 `startLinger`。
   const raw = sections(linger.size === 0 ? editingIds : new Set([...editingIds, ...linger]));
   const bins = new Map(raw.map((s) => [s.key, [] as Task[]]));
   for (const s of raw) {
@@ -577,8 +577,8 @@ export function TaskGrid({
   // 拖进格子改字段（看板/四象限用，onDropTo 没给时这套完全不接线）。
   const renderTaskBody = (t: Task, drag: DragHandleProps | undefined, briefTime?: boolean): ReactNode => {
     // 选中态：只有 selection/onSelectionChange 两个都给了才接线——见
-    // Props.selection 的注释，今天所有调用方都没给，这里是 undefined，
-    // 两个分支的行为都一个字不变。**在两个分支之外算一次、两个分支
+    // Props.selection 的注释；没接线的调用点这里是 undefined，两个分支的
+    // 行为都一个字不变。**在两个分支之外算一次、两个分支
     // 共用同一个表达式**（不是各自各写一份 `select={...}` 三元）——
     // 这就是「TaskRow 复用的是已经流到 TaskGrid 里的那套
     // selection/onSelectionChange，不是另起一套语义」在代码层面的

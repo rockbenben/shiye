@@ -113,7 +113,7 @@ npm 的字段，作用是挡住 `npm publish`。这是个应用不是库，永�
 | `server/src/model.ts` + `web/src/types.ts` 两份一模一样（连注释） | `types.sync.test.ts` |
 | `DEFAULT_SETTINGS` 补上默认值 | typecheck（`Settings` 是完整类型） |
 | `server/src/settings.ts` 的 `sanitizeSettings` 里那个 `next: Settings = { … }` 少一个键 | typecheck，同上（`PUT /api/settings` 现在只调它，那条路由里没有这份字面量了） |
-| 各处 `Settings` 夹具（`App.test.tsx`、`SettingsModal.test.tsx`、`CalendarView.test.tsx`） | typecheck |
+| 各处 `Settings` 夹具（`App.test.tsx`、`SettingsModal.test.tsx`、`AiSettingsSection.test.tsx`） | typecheck |
 
 **不会红的**：
 
@@ -168,7 +168,7 @@ npm 的字段，作用是挡住 `npm publish`。这是个应用不是库，永�
 `batch1.html`（现状审计）、`batch2.html`（同一条改动的改前/改后对照）、
 `floors.html`（24px 下限咬不咬人）加共用的 `drive.js` 与跑在每格自己 realm 里的
 `probe.js`。**每一格是同源的真 app iframe，不是截图**，所以量到的就是屏幕上的数。
-起法和各张表的判据都写在 `batch1.html` 头部那一段注释里。
+起法写在 `batch1.html` 头部那一段注释里，各张表的判据在各自的头部。
 
 **这套东西住在 `tools/`，不在 `web/public/`——这条是刻意的。** `web/public/` 是
 Vite 的 publicDir，里面的东西原样进 `web/dist`，而 `web/dist` 整个进安装包

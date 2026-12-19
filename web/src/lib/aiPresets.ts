@@ -1,4 +1,4 @@
-import { PROVIDER_CATALOG, findProvider } from '../vendor/providerCatalog.generated.js';
+import { PROVIDER_CATALOG, findCatalogEndpointMatch, findProvider } from '../vendor/providerCatalog.generated.js';
 import type { CatalogEndpoint, CatalogProvider } from '../vendor/providerCatalog.generated.js';
 import type { AiEndpoint, Settings } from '../types.js';
 
@@ -89,37 +89,26 @@ const toPreset = (label: string, endpoint: CatalogEndpoint, provider: CatalogPro
   ...(provider.hidden ? { hidden: true as const } : {}),
 });
 
-/**
- * Google 在预置行打头（最低门槛的免费入口），其后一律按目录顺序 —— 顺序也交给
- * 上游决定，目录里调整顺序不会跟这里打架。
- *
- * 用的是 `gemini-openai`（OpenAI 兼容面）不是 `gemini`（原生 `:generateContent`）。
- * 这一行在同步时缺失或变了协议 = 上游同步出问题，模块加载时直接喊出来，别让预置行
- * 静悄悄地少掉第一项。
- */
 const GOOGLE_KEY = 'gemini-openai';
 
-const googleProvider = findProvider(GOOGLE_KEY);
-if (!googleProvider || googleProvider.protocol !== 'openai' || googleProvider.endpoints.length === 0) {
-  throw new Error(`providerCatalog 里没有可用的 ${GOOGLE_KEY} 行——上游同步出问题了？`);
+/** 优先放 Google 的 OpenAI 兼容入口；缺失或不可用时只跳过它。 */
+export function buildAiPresets(catalog: readonly CatalogProvider[]): readonly AiPreset[] {
+  const google = catalog.find(p => p.key === GOOGLE_KEY);
+  const others = catalog.filter(p => p.key !== GOOGLE_KEY);
+  return (google ? [google, ...others] : others).flatMap(p => {
+    // 师爷只会调用 Chat Completions；原生协议不生成任何按钮。
+    const first = p.endpoints[0];
+    if (p.protocol !== 'openai' || !first) return [];
+    if (p.key === GOOGLE_KEY) return [toPreset(p.label, first, p, p.key)];
+    // 有独立文档的端点是不同产品，按地址立身份；地区/计费别名只留默认。
+    if (p.endpoints.length > 1 && p.endpoints.every(e => e.docs)) {
+      return p.endpoints.map(e => toPreset(e.label, e, p, customEndpointId(e.url)));
+    }
+    return [toPreset(DISPLAY_NAME[p.key] ?? p.label, first, p, p.key)];
+  });
 }
-const googlePreset = toPreset(googleProvider.label, googleProvider.endpoints[0]!, googleProvider, GOOGLE_KEY);
 
-const catalogPresets: AiPreset[] = PROVIDER_CATALOG.flatMap((p) => {
-  if (p.key === GOOGLE_KEY) return []; // 已经提到行首
-  // endpoints 为空的不派（目录里 azure-openai 只有模型清单、没有端点；它本身也是
-  // 原生协议，已经先被 protocol 那条过滤掉了）。
-  if (p.protocol !== 'openai' || p.endpoints.length === 0) return [];
-  // 独立产品各自成一家；同一家的变体只留第一个。
-  if (p.endpoints.length > 1 && p.endpoints.every((e) => e.docs)) {
-    // 拆开的每一行是一条自己的记录：按地址立身份（见 `customEndpointId`）。
-    return p.endpoints.map((e) => toPreset(e.label, e, p, customEndpointId(e.url)));
-  }
-  // 一家一行 → 用目录的 provider key：一个账号一把钥匙，几个地域端点共用一条记录。
-  return [toPreset(DISPLAY_NAME[p.key] ?? p.label, p.endpoints[0]!, p, p.key)];
-});
-
-export const AI_PRESETS: readonly AiPreset[] = [googlePreset, ...catalogPresets];
+export const AI_PRESETS = buildAiPresets(PROVIDER_CATALOG);
 
 /**
  * 预置行实际可见的条目：hidden 的默认藏掉，开关打开后全放；当前地址正好等于
@@ -212,7 +201,7 @@ const MODEL_SUGGESTIONS: Map<string, readonly AiModelOption[]> = (() => {
     }
   };
   for (const p of PROVIDER_CATALOG) {
-    for (const e of p.endpoints) register([e.url, e.baseUrl], p);
+    for (const e of [...p.endpoints, ...(p.compatibilityEndpoints ?? [])]) register([e.url, e.baseUrl], p);
   }
   return map;
 })();
@@ -234,14 +223,14 @@ const sameEndpoint = (a: string, b: string): boolean => {
 /** 显示当前兼容端点的文档和密钥入口，也认手填的区域端点。 */
 export function endpointResourcesFor(url: string): { docs?: string; apiKeyUrl?: string; hasModels: boolean } | undefined {
   if (!url.trim()) return undefined;
-  for (const provider of PROVIDER_CATALOG) {
-    if (provider.protocol !== 'openai') continue;
-    const endpoint = provider.endpoints.find((entry) => sameEndpoint(url, entry.url) || sameEndpoint(url, entry.baseUrl));
-    if (endpoint) {
-      return { docs: endpoint.docs ?? provider.docs, apiKeyUrl: provider.apiKeyUrl, hasModels: provider.models.length > 0 };
-    }
+  const match = findCatalogEndpointMatch(url, 'openai');
+  if (match) {
+    const { provider, endpoint } = match;
+    return { docs: endpoint?.docs ?? provider.docs, apiKeyUrl: provider.apiKeyUrl, hasModels: provider.models.length > 0 };
   }
-  return undefined;
+  // 自建网关不继承厂商策略；目录中的本机快捷项仍保留各自文档。
+  const local = findProvider('llm')?.endpoints.find(entry => sameEndpoint(url, entry.url) || sameEndpoint(url, entry.baseUrl));
+  return local ? { docs: local.docs, hasModels: false } : undefined;
 }
 
 /**
@@ -262,6 +251,17 @@ export function findEndpointByBase(
   for (const [id, rec] of Object.entries(endpoints)) {
     if (sameEndpoint(rec.baseUrl, target.url)) return { id, rec };
     if (target.base && sameEndpoint(rec.baseUrl, target.base)) return { id, rec };
+  }
+  return undefined;
+}
+
+/** 预设改默认后仍可选回旧记录；不会把旧地址或密钥搬到新的端点。 */
+export function findSavedPresetEndpoint(endpoints: Record<string, AiEndpoint>, preset: AiPreset): { id: string; rec: AiEndpoint } | undefined {
+  const current = findEndpointByBase(endpoints, preset);
+  if (current) return current;
+  for (const legacy of findProvider(preset.providerKey)?.compatibilityEndpoints ?? []) {
+    const old = findEndpointByBase(endpoints, { url: legacy.url, base: legacy.baseUrl });
+    if (old) return old;
   }
   return undefined;
 }

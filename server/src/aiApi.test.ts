@@ -1,13 +1,14 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { createApp } from './app.js';
 import { Bus } from './events.js';
 import { mergeOutbox } from './outbox.js';
 import { aiKeyFrom, buildMessages, chat, chatUrl, configProblem, extractJson, maskKey, runBoardViaApi, runViaApi, scopeLine, testAi, type AiConfig } from './aiApi.js';
-import { outboxFiles, readProposals, readTasks, writeInbox, writeInsights, writeLists, writeProposals, writeTasks } from './store.js';
-import type { Task } from './model.js';
+import { outboxFiles, readProposals, readSettings, readTasks, writeInbox, writeInsights, writeLists, writeProposals, writeTasks } from './store.js';
+import { activeAi } from './aiEndpoints.js';
+import { DEFAULT_SETTINGS, type Task } from './model.js';
 import { inboxVersion } from './inboxVersion.js';
 
 /** 可按各工作流所需字段覆盖的完整任务夹具。 */
@@ -100,6 +101,29 @@ describe('extractJson：模型不会老老实实只回 JSON', () => {
 
   it('剥离思考模型在正文前输出的 <think>...</think> 块（即便里面有方括号）', () => {
     expect(extractJson('<think>先检查 [a, b] 列表</think>\n[{"a":1}]')).toEqual([{ a: 1 }]);
+  });
+});
+
+describe('chat：Mistral 文本分块', () => {
+  const baseUrl = 'https://api.mistral.ai/v1';
+  const thinking = { type: 'thinking', thinking: [{ type: 'text', text: 'do not return' }] };
+  const response = (content: unknown) => ({ choices: [{ message: { content } }] });
+  const ask = (url: string, payload: unknown) => chat(
+    { ...cfg, baseUrl: url },
+    [{ role: 'user', content: 'hi' }],
+    async () => Response.json(response(payload)),
+    new AbortController().signal,
+  );
+
+  it('拼接 Mistral 正文、不返回思考内容，同时保留字符串响应', async () => {
+    await expect(ask(baseUrl, [thinking, { type: 'text', text: '第一' }, { type: 'text', text: '段' }])).resolves.toBe('第一段');
+    await expect(ask(baseUrl, '完整正文')).resolves.toBe('完整正文');
+  });
+
+  it('拒绝无正文、错误字段或非 Mistral 地址的分块', async () => {
+    await expect(ask(baseUrl, [thinking])).rejects.toThrow(/内容是空/);
+    await expect(ask(baseUrl, [thinking, { type: 'text', text: 1 }])).rejects.toThrow(/内容是空/);
+    await expect(ask('https://api.mistral.ai.example.org/v1', [{ type: 'text', text: '未验证供应商' }])).rejects.toThrow(/内容是空/);
   });
 });
 
@@ -947,6 +971,88 @@ describe('scopeLine：清单范围和单条任务范围各说各的', () => {
     for (const s of [scopeLine({ listId: 'l1', listName: 'x' }), scopeLine({ taskId: 't1', taskTitle: 'y' })]) {
       expect(s).toContain('别的');
       expect(s).toContain('一概不看');
+    }
+  });
+});
+
+describe('调用时兼容已保存的接口配置', () => {
+  it.each(['https://opencode.ai/zen/go/v1', 'https://opencode.ai/inference/go/openai/v1'])(
+    '原样读取已有端点与密钥，并为 %s 发送会话头', async (baseUrl) => {
+      const file = join(dir, 'device.json');
+      const saved = JSON.stringify({ aiBaseUrl: baseUrl, aiKey: 'fixture-key', aiModel: 'mimo-v2.6-flash' });
+      const old = process.env.DEVICE_CONFIG;
+      process.env.DEVICE_CONFIG = file;
+      writeFileSync(file, saved);
+      try {
+        const settings = readSettings();
+        expect(settings.aiEndpointId).toBe('custom:' + baseUrl);
+        const calls = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) =>
+          new Response(JSON.stringify({ choices: [{ message: { content: 'ok' } }] })));
+        await expect(chat(activeAi(settings), [{ role: 'user', content: 'hi' }], calls, AbortSignal.timeout(1000))).resolves.toBe('ok');
+        const [[sentUrl, init]] = calls.mock.calls;
+        expect(sentUrl).toBe(baseUrl + '/chat/completions');
+        expect(new Headers(init?.headers).get('authorization')).toBe('Bearer fixture-key');
+        expect(new Headers(init?.headers).get('x-opencode-session')).toBeTruthy();
+        expect(readFileSync(file, 'utf8')).toBe(saved);
+      } finally {
+        if (old === undefined) delete process.env.DEVICE_CONFIG;
+        else process.env.DEVICE_CONFIG = old;
+      }
+    },
+  );
+
+  it.each([
+    ['https://api.openai.com/v1', 'gpt-6.2-sol', 'off', { reasoning_effort: 'none' }, { reasoning_effort: 'low' }],
+    ['HTTPS://API.OPENAI.COM/', 'gpt-6.2-sol', 'off', { reasoning_effort: 'none' }, { reasoning_effort: 'low' }],
+    ['https://api.deepseek.com/chat/completions', 'deepseek-flash', 'medium', { reasoning_effort: 'high', thinking: { type: 'enabled' } }, { thinking: { type: 'enabled' }, reasoning_effort: 'high' }],
+    ['https://api.openai.com/v1', 'gpt-6.1-sol', 'high', { reasoning_effort: 'high' }, {}],
+    ['https://generativelanguage.googleapis.com/v1beta/openai', 'gemini-4-hydrogen', 'off', { reasoning_effort: 'low' }, {}],
+    ['https://dashscope-us.aliyuncs.com/compatible-mode/v1', 'qwen3.8-27b', 'off', { enable_thinking: false }, {}],
+    ['https://dashscope-intl.aliyuncs.com/compatible-mode/v1', 'qwen3.8-27b', 'off', { reasoning_effort: 'none' }, { enable_thinking: false }],
+    ['https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1', 'qwen3.8-flash', 'high', { reasoning_effort: 'high' }, { enable_thinking: true }],
+    ['https://custom.example/v1', 'unlisted', 'high', { reasoning_effort: 'high' }, { reasoning_effort: 'high' }],
+    ['https://api.together.ai/v1', 'unlisted', 'high', { reasoning_effort: 'high' }, { reasoning_effort: 'high' }],
+  ] as const)('按实际端点校验旧思考设置：%s %s', async (baseUrl, model, thinking, thinkingParams, expected) => {
+    const calls = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) =>
+      new Response(JSON.stringify({ choices: [{ message: { content: 'ok' } }] })));
+    const record = { baseUrl, key: 'fixture-key', model, thinking, thinkingParams };
+    await chat(activeAi({ ...DEFAULT_SETTINGS, aiEndpointId: 'saved', aiEndpoints: { saved: record } }),
+      [{ role: 'user', content: 'hi' }], calls, AbortSignal.timeout(1000));
+    const body = JSON.parse(String(calls.mock.calls[0][1]?.body)) as Record<string, unknown>;
+    const { model: sentModel, messages, stream, ...extra } = body;
+    expect(sentModel).toBe(model);
+    expect(messages).toHaveLength(1);
+    expect(stream).toBe(false);
+    expect(extra).toEqual(expected);
+    expect(record.thinkingParams).toBe(thinkingParams);
+  });
+});
+
+describe('OpenCode Go 实际请求的会话头', () => {
+  it('chat 与 testAi 面向 OpenCode Go 时带上非空且每次不同的 x-opencode-session 与 user-agent', async () => {
+    const f = replying('好');
+    const sig = () => new AbortController().signal;
+    const goCfg: AiConfig = { baseUrl: 'https://opencode.ai/zen/go/v1', apiKey: 'sk-go', model: 'mimo-v2.6-flash' };
+
+    await chat(goCfg, [{ role: 'user', content: 'hi' }], f, sig());
+    await testAi({ ...goCfg, baseUrl: 'https://opencode.ai/zen/go/v1/chat/completions' }, f, sig());
+    await chat({ ...goCfg, sessionId: 'sess-explicit-1' }, [{ role: 'user', content: 'hi' }], f, sig());
+    for (const baseUrl of ['https://opencode.ai/zen/v1', 'https://opencode.ai.example.test/zen/go/v1', 'https://opencode.ai/zen/go/v2']) {
+      await chat({ ...goCfg, baseUrl }, [{ role: 'user', content: 'hi' }], f, sig());
+    }
+
+    const headersAt = (i: number) =>
+      ((f as unknown as ReturnType<typeof vi.fn>).mock.calls[i] as [string, RequestInit])[1].headers as Record<string, string>;
+
+    expect(headersAt(0)['x-opencode-session']).toBeTruthy();
+    expect(headersAt(0)['user-agent']).toBe('shiye/1.0');
+    expect(headersAt(1)['x-opencode-session']).toBeTruthy();
+    expect(headersAt(1)['user-agent']).toBe('shiye/1.0');
+    expect(headersAt(0)['x-opencode-session']).not.toBe(headersAt(1)['x-opencode-session']);
+    expect(headersAt(2)['x-opencode-session']).toBe('sess-explicit-1');
+    for (const index of [3, 4, 5]) {
+      expect(headersAt(index)['x-opencode-session']).toBeUndefined();
+      expect(headersAt(index)['user-agent']).toBe('shiye/1.0');
     }
   });
 });

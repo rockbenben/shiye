@@ -49,6 +49,11 @@ npm 的字段，作用是挡住 `npm publish`。这是个应用不是库，永�
 一个恒绿的假测试——这就是为什么 `Reminder`、`FocusSession` 被提成了具名接口，
 没有直接内联写在 `Task` 里。
 
+**`providerCatalog.generated.ts` 在 `web/src/vendor/` 和 `server/src/vendor/` 各有一份，必须一字不差。**
+web 用它派生预置行和思考档位；server 按实际调用地址从同一目录读取会话头，并从逐型号规则派生思考参数白名单（`server/src/settings.ts` 的 `THINKING_PARAM_KEYS`）。目录事实与接口识别由上游生成，旧界面档位和设置迁移仍由本应用处理。
+`server/src/vendor/providerCatalog.version.test.ts` 检查两份生成物同版（忽略 CRLF）；改目录时走同步脚本重新生成，别手改，
+也别只改一边。
+
 
 ## 给 `Task` 加一个字段，要动哪些地方
 

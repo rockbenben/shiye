@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { catalogThinkingPayloadEquals, findCatalogEndpointMatch, findCatalogThinkingPolicy } from './vendor/providerCatalog.generated.js';
 import { apiPrompts } from './aiPrompts.js';
 import { boardFacts } from './boardReport.js';
 import type { AgentKind } from './expand.js';
@@ -97,10 +99,30 @@ export interface AiConfig {
   model: string;
   thinking?: AiThinkingLevel;
   thinkingParams?: Record<string, unknown>;
+  sessionId?: string;
 }
 
-/** 构造合并到对话请求体里的思考强度参数（核心字段仍在调用处兜底覆盖）。 */
-export function thinkingPayload(cfg: AiConfig): Record<string, unknown> {
+function resolveChatTarget(baseUrl: string) {
+  const endpoint = chatUrl(baseUrl);
+  return { endpoint, provider: findCatalogEndpointMatch(endpoint, 'openai')?.provider };
+}
+
+/** 只合并已核实的厂商思考参数；自定义网关保留用户显式配置。 */
+function thinkingPayload(cfg: AiConfig, { endpoint, provider }: ReturnType<typeof resolveChatTarget>): Record<string, unknown> {
+  if (provider && provider.key !== 'llm') {
+    if (!cfg.thinking) return {};
+    const wire = findCatalogThinkingPolicy(provider, cfg.model.trim(), endpoint)?.thinkingWire;
+    if (!wire) return {};
+    if (wire[cfg.thinking]) return wire[cfg.thinking]!;
+    if (cfg.thinking === 'off' && !provider.models.some(model => model.id === cfg.model.trim())) return {};
+    if (cfg.thinking !== 'off' && wire.on) return wire.on;
+    // A removed preference may still describe an exact current payload. Otherwise
+    // retain the recorded choice on disk but send the lowest confirmed tier.
+    const levels = ['low', 'medium', 'high'] as const;
+    const saved = cfg.thinkingParams && levels.find(l => wire[l] && catalogThinkingPayloadEquals(wire[l], cfg.thinkingParams));
+    if (cfg.thinking !== 'off' && saved) return wire[saved]!;
+    return levels.map(l => wire[l]).find(Boolean) ?? {};
+  }
   if (cfg.thinkingParams && Object.keys(cfg.thinkingParams).length > 0) {
     return cfg.thinkingParams;
   }
@@ -390,17 +412,39 @@ interface ChatResponse {
  */
 export class TransientAiError extends Error {}
 
+// Mistral's official Chat Completions route alternates between string answers and
+// typed chunks. Only top-level text chunks are answers; never use nested thinking.
+// https://docs.mistral.ai/inference/conversations/reasoning#handling-thinking-chunks
+function mistralAnswer(url: string, content: unknown): string | undefined {
+  if (!Array.isArray(content) || !URL.canParse(url)) return;
+  const endpoint = new URL(url);
+  if (endpoint.origin !== 'https://api.mistral.ai' || endpoint.pathname !== '/v1/chat/completions') return;
+  const parts: string[] = [];
+  for (const chunk of content as unknown[]) {
+    if (!chunk || typeof chunk !== 'object') return;
+    const { type, text } = chunk as { type?: unknown; text?: unknown };
+    if (type === 'thinking') continue;
+    if (type !== 'text' || typeof text !== 'string') return;
+    parts.push(text);
+  }
+  return parts.join('');
+}
+
 export async function chat(cfg: AiConfig, messages: ChatMessage[], fetchFn: Fetcher, signal: AbortSignal): Promise<string> {
-  const url = chatUrl(cfg.baseUrl);
+  const target = resolveChatTarget(cfg.baseUrl);
+  const url = target.endpoint;
+  const sessionHeader = target.provider?.sessionHeader;
   let res: Response;
   try {
     res = await fetchFn(url, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
+        'user-agent': 'shiye/1.0',
         ...(cfg.apiKey ? { authorization: `Bearer ${cfg.apiKey}` } : {}),
+        ...(sessionHeader ? { [sessionHeader]: cfg.sessionId?.trim() || randomUUID() } : {}),
       },
-      body: JSON.stringify({ ...thinkingPayload(cfg), model: cfg.model, messages, stream: false }),
+      body: JSON.stringify({ ...thinkingPayload(cfg, target), model: cfg.model, messages, stream: false }),
       signal,
     });
   } catch (e) {
@@ -437,8 +481,9 @@ export async function chat(cfg: AiConfig, messages: ChatMessage[], fetchFn: Fetc
   }
   if (typeof data.error?.message === 'string') throw new Error(`接口回了一个错误：${data.error.message}——多半是模型名或密钥的问题，先看设置里那两格`);
 
-  const content = data.choices?.[0]?.message?.content;
-  if (typeof content !== 'string' || !content.trim()) throw new Error('接口回的内容是空的——这个模型可能不接这套指令，换一个模型或换回默认的试试');
+  const rawContent = data.choices?.[0]?.message?.content;
+  const content = typeof rawContent === 'string' ? rawContent : mistralAnswer(url, rawContent);
+  if (!content?.trim()) throw new Error('接口回的内容是空的——这个模型可能不接这套指令，换一个模型或换回默认的试试');
   return content;
 }
 

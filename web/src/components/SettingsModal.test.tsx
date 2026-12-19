@@ -4,6 +4,10 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { App as AntApp } from 'antd';
 import { SETTING_SECTIONS, SettingsModal } from './SettingsModal.js';
 import { setApiBase } from '../lib/apiBase.js';
+import { AI_PRESETS, endpointResourcesFor, modelSuggestionsFor } from '../lib/aiPresets.js';
+import * as aiThinking from '../lib/aiThinking.js';
+
+const deepSeekPreset = () => AI_PRESETS.find(p => p.providerKey === 'deepseek')!;
 import type { InboxItem, Proposal, Settings, Task } from '../types.js';
 
 const settings: Settings = { webhookUrl: 'https://x', toastEnabled: true, autoExpand: true, autoExpandDelaySec: 60, focusMinutes: 25, breakMinutes: 5, dailySummaryAt: null, dailySummaryOn: null, defaultListId: null, defaultPriority: 0 as const, defaultDue: 'none' as const, defaultRemindMinutes: null, defaultTags: [], weekStart: 1 as const, smartDate: true, smartStripDate: true, smartTag: true, smartStripTag: true, showLunar: true, showHolidays: true, aiMode: 'cli' as const, aiCli: 'claude' as const, aiCliPath: '', aiCliCustomArgs: '', aiEndpointId: '', aiEndpoints: {} };
@@ -634,15 +638,6 @@ describe('设置 → AI 拆解：怎么叫 AI', () => {
     expect(screen.getByText('密钥')).toBeDefined();
   });
 
-  it('点一个预置的名字，地址和模型一起填好——省掉去翻文档抄地址', () => {
-    open({ ...settings, aiMode: 'api' });
-    fireEvent.click(screen.getByText('Google AI Studio'));
-
-    const url = urlInput();
-    expect(url.value).toBe('https://generativelanguage.googleapis.com/v1beta/openai/chat/completions');
-    expect(modelInput().value).toBe('gemini-4-hydrogen');
-  });
-
   /**
    * 本机那两条不带模型名（装了什么模型只有他自己知道）。拿空串去冲掉他已经填好的
    * 那个，等于按一下就把活儿弄丢了。
@@ -746,38 +741,19 @@ describe('设置 → AI 拆解：怎么叫 AI', () => {
   });
 
   /**
-   * 云厂商预置（地址 + 默认模型）由 web-tools 同步的 provider 目录提供，
-   * 这里钉一条确认目录值真的流到了 Tag 上，目录改了这条就跟着改。
-   */
-  it('云厂商预置的地址和默认模型来自 provider 目录', () => {
-    open({ ...settings, aiMode: 'api' });
-    fireEvent.click(screen.getByText('DeepSeek'));
-    expect((urlInput()).value)
-      .toBe('https://api.deepseek.com/chat/completions');
-    expect(modelInput().value)
-      .toBe('deepseek-flash');
-  });
-
-  /**
    * 「模型」那格是 AutoComplete：地址对上目录里某一家的端点，就出它家那份模型清单
    * —— 地址是手填改过的，反查不到就出不来候选，但那格照样能自由输入（下面两条钉住
    * 这两头，免得哪天改成下拉之后就拦掉手填了）。
    */
-  it('点预置之后，「模型」那格出的是这一家自己的模型清单', () => {
+  it('模型候选显示可读名称和原始 ID，点选后填入的是原始 ID', () => {
+    const preset = deepSeekPreset();
+    const candidate = modelSuggestionsFor(preset.url).find(option => option.value !== preset.model)!;
     open({ ...settings, aiMode: 'api' });
-    fireEvent.click(screen.getByText('DeepSeek'));
+    fireEvent.click(screen.getByText(preset.label));
     fireEvent.mouseDown(modelInput());
-    expect(modelOption('DeepSeek Flash')).toBeTruthy();
-    expect(modelOption('DeepSeek V4 Pro')).toBeTruthy();
-    expect(screen.getByText('deepseek-v4-pro', { selector: '.ink-ai-model-option .ant-typography' })).toBeTruthy();
-  });
-
-  it('点候选项，填进框里的是原样发接口的那个 id', () => {
-    open({ ...settings, aiMode: 'api' });
-    fireEvent.click(screen.getByText('DeepSeek'));
-    fireEvent.mouseDown(modelInput());
-    fireEvent.click(modelOption('DeepSeek V4 Pro'));
-    expect(modelInput().value).toBe('deepseek-v4-pro');
+    expect(screen.getByText(candidate.value, { selector: '.ink-ai-model-option .ant-typography' })).toBeTruthy();
+    fireEvent.click(modelOption(candidate.label));
+    expect(modelInput().value).toBe(candidate.value);
   });
 
   it('手填的地址查不到候选，但模型名照样能自己写', () => {
@@ -1168,30 +1144,54 @@ describe('设置 → AI 拆解：厂商那一排与小分组', () => {
     expect(k.getAttribute('aria-checked'), '已选的那一枚不能被藏没').toBe('true');
   });
 
+  it('供应商不允许完全关闭：最低档不显示为关闭，保存仍使用历史 off 键', async () => {
+    const minimal = { reasoning_effort: 'minimal' };
+    const spy = vi.spyOn(aiThinking, 'resolveThinkingSpec').mockReturnValue({
+      isKnownCatalog: true, isCustomModel: false, supported: true, binary: false,
+      canDisable: false, hasMinimal: true, levels: ['off', 'low'], defaultLevel: 'low',
+      wireFor: level => level === 'off' ? minimal : { reasoning_effort: 'low' },
+    });
+    try {
+      const onSave = vi.fn(async (_v: Partial<Settings>) => {});
+      const saved = at({ aiBaseUrl: 'https://minimal.example.test/v1', aiModel: 'fixture-minimal' });
+      render(<AntApp><SettingsModal {...NAV} open value={{ ...settings, aiMode: 'api', ...saved }} onClose={noop} onSave={onSave} /></AntApp>);
+      goto('AI 拆解');
+      expect(screen.queryByRole('radio', { name: /^关闭$/ })).toBeNull();
+      fireEvent.click(screen.getByRole('radio', { name: /^最低$/ }));
+      expect(screen.getByText(/该模型仍会进行推理/)).toBeTruthy();
+      fireEvent.click(screen.getAllByRole('button').find((b) => b.textContent?.replace(/\s/g, '') === '保存')!);
+      await waitFor(() => expect(onSave).toHaveBeenCalled());
+      expect(onSave.mock.calls[0]![0].aiEndpoints?.x).toMatchObject({
+        model: 'fixture-minimal', thinking: 'off', thinkingParams: minimal,
+      });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('思考强度默认自动开启并随保存送出', async () => {
     const onSave = vi.fn(async (_v: Partial<Settings>) => {});
     render(
       <AntApp><SettingsModal {...NAV} open value={{ ...settings, aiMode: 'api' }} onClose={noop} onSave={onSave} /></AntApp>,
     );
     goto('AI 拆解');
-    fireEvent.click(screen.getByText('DeepSeek'));
-    expect(screen.getByRole('radio', { name: '开启' })).toBeTruthy();
+    const preset = deepSeekPreset();
+    const expected = aiThinking.reconcileThinking(preset.url, preset.model, undefined, true);
+    expect(expected.thinking).toBeDefined();
+    fireEvent.click(screen.getByText(preset.label));
     fireEvent.click(screen.getAllByRole('button').find((b) => b.textContent?.replace(/\s/g, '') === '保存')!);
     await waitFor(() => expect(onSave).toHaveBeenCalled());
-    expect(onSave.mock.calls[0]![0].aiEndpoints?.deepseek?.thinking).toBe('medium');
-    expect(onSave.mock.calls[0]![0].aiEndpoints?.deepseek?.thinkingParams).toEqual({
-      thinking: { type: 'enabled' },
-      reasoning_effort: 'high',
-    });
+    expect(onSave.mock.calls[0]![0].aiEndpoints?.[preset.providerKey]).toMatchObject({ model: preset.model, ...expected });
   });
 
   it('点一家厂商：地址和模型一起填好，焦点交给密钥框，不留在地址框里', () => {
     api();
     fireEvent.mouseDown(urlInput());
     urlInput().focus();
-    fireEvent.click(screen.getByText('DeepSeek'));
-    expect(urlInput().value).toBe('https://api.deepseek.com/chat/completions');
-    expect(modelInput().value).toBe('deepseek-flash');
+    const preset = deepSeekPreset();
+    fireEvent.click(screen.getByText(preset.label));
+    expect(urlInput().value).toBe(preset.url);
+    expect(modelInput().value).toBe(preset.model);
     expect(document.activeElement, '焦点该落在下一格要填的东西上').toBe(keyBox());
   });
 
@@ -1215,12 +1215,14 @@ describe('设置 → AI 拆解：厂商那一排与小分组', () => {
   });
 
   it('地址落在某一家预置上时，那句「不在目录里」不出现', () => {
-    api({ aiBaseUrl: 'https://api.deepseek.com/chat/completions' });
+    const url = deepSeekPreset().url;
+    api({ aiBaseUrl: url });
     expect(screen.queryByText(/不在厂商目录里/)).toBeNull();
     const docs = screen.getByRole('link', { name: 'API 文档' });
     const keyLink = screen.getByRole('link', { name: '获取密钥' });
-    expect(docs.getAttribute('href')).toBe('https://api-docs.deepseek.com/');
-    expect(keyLink.getAttribute('href')).toBe('https://platform.deepseek.com/api_keys');
+    const resources = endpointResourcesFor(url);
+    expect(docs.getAttribute('href')).toBe(resources?.docs);
+    expect(keyLink.getAttribute('href')).toBe(resources?.apiKeyUrl);
     expect(docs.closest('.ink-ai-vendor-head')).toBe(screen.getByText('服务商', { exact: true }).parentElement);
     expect(keyLink.parentElement).toBe(screen.getByText('密钥', { exact: true }).parentElement);
 

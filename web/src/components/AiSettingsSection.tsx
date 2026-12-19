@@ -5,10 +5,10 @@ import {
 import { api } from '../api.js';
 import type { AiCliKind, AiEndpoint, AiThinkingLevel, Settings } from '../types.js';
 import {
-  AI_PRESET_GROUP_LABEL, activeEndpoint, commonAiPresets, customEndpointId, endpointResourcesFor, findEndpointByBase, modelSuggestionsFor,
+  AI_PRESET_GROUP_LABEL, activeEndpoint, commonAiPresets, customEndpointId, endpointResourcesFor, findEndpointByBase, findSavedPresetEndpoint, modelSuggestionsFor,
   visibleAiPresets, type AiPreset, type AiPresetGroup,
 } from '../lib/aiPresets.js';
-import { reconcileThinking, resolveThinkingSpec } from '../lib/aiThinking.js';
+import { reconcileThinking, reconcileThinkingSpec, resolveThinkingSpec } from '../lib/aiThinking.js';
 import { setShowCodingPlans } from '../lib/showCodingPlans.js';
 import { diagnoseApiError } from '../lib/aiApiDiagnostics.js';
 
@@ -156,14 +156,14 @@ export function AiSettingsSection({
     const next: AiEndpoint = { ...base };
     delete next.thinking;
     delete next.thinkingParams;
-    const synced = reconcileThinking(nextUrl, nextModel, base.thinking, initDefault);
+    const synced = reconcileThinking(nextUrl, nextModel, base.thinking, initDefault, nextModel === base.model && nextUrl === base.baseUrl ? base.thinkingParams : undefined);
     if (synced.thinking) next.thinking = synced.thinking;
     if (synced.thinkingParams) next.thinkingParams = synced.thinkingParams;
     return next;
   };
 
   /** 这一枚芯片代表的那条记录（按地址找，理由见 `findEndpointByBase`）。 */
-  const recordFor = (p: AiPreset) => findEndpointByBase(draft.aiEndpoints, p);
+  const recordFor = (p: AiPreset) => findSavedPresetEndpoint(draft.aiEndpoints, p);
 
   /** 芯片亮不亮 = 当前选中的那条记录是不是它。 */
   const picked = (p: AiPreset) => {
@@ -174,7 +174,7 @@ export function AiSettingsSection({
   const pickPreset = (p: AiPreset) => {
     (document.activeElement as HTMLElement | null)?.blur();
     const hit = recordFor(p);
-    const id = hit?.id ?? p.providerKey;
+    const id = hit?.id ?? (Object.hasOwn(draft.aiEndpoints, p.providerKey) ? customEndpointId(p.url) : p.providerKey);
     const next: AiEndpoint = hit?.rec ?? withReconciledThinking(
       { baseUrl: p.url, key: '', model: p.model },
       p.url,
@@ -245,6 +245,11 @@ export function AiSettingsSection({
   };
 
   const setModel = (v: string) => {
+    const nextSpec = resolveThinkingSpec(url, v);
+    if (thinkingSpec.isCustomModel !== nextSpec.isCustomModel) {
+      replaceRec(withReconciledThinking({ ...rec, model: v, thinking: undefined, thinkingParams: undefined }, url, v, !nextSpec.isCustomModel));
+      return;
+    }
     replaceRec(withReconciledThinking({ ...rec, model: v }, url, v, false));
   };
 
@@ -312,7 +317,7 @@ export function AiSettingsSection({
     selectorGroups.push({
       label: `已配置（${savedEntries.length}）`,
       options: savedEntries.map(([id, item]) => {
-        const matched = allPresets.find((p) => findEndpointByBase({ [id]: item }, p));
+        const matched = allPresets.find((p) => findSavedPresetEndpoint({ [id]: item }, p));
         const title = matched?.label ?? hostOf(item.baseUrl);
         return {
           value: `saved:${id}`,
@@ -341,16 +346,8 @@ export function AiSettingsSection({
     ? `saved:${draft.aiEndpointId}`
     : (activePreset ? `preset:${activePreset.providerKey}` : undefined);
 
-  const thinkingUiValue: '' | AiThinkingLevel = (() => {
-    if (!rec.thinking || !thinkingSpec.supported) return '';
-    if (thinkingSpec.binary && rec.thinking !== 'off') {
-      return thinkingSpec.levels.includes('medium')
-        ? 'medium'
-        : (thinkingSpec.levels.find((l) => l !== 'off') ?? '');
-    }
-    if (thinkingSpec.levels.includes(rec.thinking)) return rec.thinking;
-    return reconcileThinking(url, rec.model, rec.thinking, false).thinking ?? '';
-  })();
+  const thinkingUiValue = reconcileThinkingSpec(thinkingSpec, rec.thinking, false, rec.thinkingParams).thinking ?? '';
+  const lowestLevel = thinkingSpec.levels.find(level => level !== 'off');
 
   const thinkingOptions: Array<{ value: '' | AiThinkingLevel; label: string }> = [
     { value: '', label: '默认' },
@@ -364,17 +361,23 @@ export function AiSettingsSection({
             label: '开启',
           },
         ]
-      : thinkingSpec.levels.map((lvl) => ({ value: lvl, label: THINKING_LABEL[lvl] }))),
+      : thinkingSpec.levels.map((lvl) => ({ value: lvl, label: lvl === 'off' && thinkingSpec.hasMinimal ? '最低' : THINKING_LABEL[lvl] }))),
   ];
 
   const thinkingHelp = (() => {
     if (!draft.aiEndpointId) return '先在上面选一家服务商（或填写接口地址），再设定这一家的思考强度。';
-    if (!thinkingSpec.supported) return '目录标注该型号为非思考模型，调用时不附带思考参数。';
+    if (!thinkingSpec.supported) return '此接口与型号没有已核实的思考档位，调用时不附带思考参数。';
     if (!thinkingUiValue) return '当前为「默认」：不额外传思考参数，由接口服务端自己决定。';
-    if (thinkingUiValue === 'off') return '已关闭思考：跳过推理过程，响应更快、消耗更少。';
+    if (thinkingUiValue === 'off') {
+      return thinkingSpec.hasMinimal
+        ? '已设为最低思考强度；该模型仍会进行推理。'
+        : '已关闭思考：跳过推理过程，响应更快、消耗更少。';
+    }
     return thinkingSpec.canDisable
       ? '已开启思考，提升复杂随手记拆解与回顾的准确度。'
-      : '已开启思考（该模型不支持关闭思考，最低档为「低」）。';
+      : thinkingSpec.hasMinimal
+        ? '已开启思考（该模型不支持关闭思考，可选「最低」）。'
+        : `已开启思考（该模型不支持关闭思考${lowestLevel ? `，最低档为「${THINKING_LABEL[lowestLevel]}」` : ''}）。`;
   })();
 
   return (

@@ -1,5 +1,6 @@
 import { DEFAULT_SETTINGS, type AiEndpoint, type Settings } from './store.js';
 import type { AiThinkingLevel } from './model.js';
+import { PROVIDER_CATALOG } from './vendor/providerCatalog.generated.js';
 import { aiKeyFrom, maskKey } from './aiApi.js';
 import { originOf, withLegacyAi } from './aiEndpoints.js';
 import { parseHhmm } from './dailySummary.js';
@@ -68,7 +69,22 @@ function clampBreakMinutes(v: unknown): number {
  * 界面那边把代价说给他听（`AiSettingsSection` 里那句「换了地址，密钥要重填一次」）。
  */
 const THINKING_LEVELS: ReadonlySet<AiThinkingLevel> = new Set(['off', 'low', 'medium', 'high']);
-const THINKING_PARAM_KEYS = new Set(['reasoning_effort', 'thinking', 'enable_thinking', 'reasoning']);
+const THINKING_PARAM_KEYS: ReadonlySet<string> = (() => {
+  const keys = new Set<string>(['reasoning_effort']);
+  const collectWire = (wire: Record<string, Record<string, unknown>> | undefined) => {
+    if (!wire) return;
+    for (const slot of Object.values(wire)) {
+      if (!slot || typeof slot !== 'object') continue;
+      for (const k of Object.keys(slot)) keys.add(k);
+    }
+  };
+  for (const p of PROVIDER_CATALOG) {
+    if (p.protocol !== 'openai') continue;
+    for (const rule of p.thinkingWireIf ?? []) collectWire(rule.wire);
+    for (const m of p.models) collectWire(m.thinkingWire);
+  }
+  return keys;
+})();
 
 function sanitizeThinkingLevel(v: unknown): AiThinkingLevel | undefined {
   return typeof v === 'string' && THINKING_LEVELS.has(v as AiThinkingLevel)
@@ -78,19 +94,18 @@ function sanitizeThinkingLevel(v: unknown): AiThinkingLevel | undefined {
 
 /**
  * 校验并清洗随端点的思考请求参数。
- * 只放行目录中实际使用到的四个顶层键，防止请求体里的任意字段覆盖 `model` / `messages` / `stream`。
+ * 放行键集从同步的目录自动派生，防止请求体里的任意字段覆盖 `model` / `messages` / `stream`。
  */
 function sanitizeThinkingParams(v: unknown): Record<string, unknown> | undefined {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
   const out: Record<string, unknown> = {};
   for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
     if (!THINKING_PARAM_KEYS.has(k)) continue;
-    if (k === 'reasoning_effort') {
-      if (typeof val === 'string' && val.trim() && val.trim().length <= 32) {
-        out[k] = val.trim();
-      }
-    } else if (k === 'enable_thinking') {
-      if (typeof val === 'boolean') out[k] = val;
+    if (typeof val === 'string') {
+      const trimmed = val.trim();
+      if (trimmed && trimmed.length <= 32) out[k] = trimmed;
+    } else if (typeof val === 'boolean') {
+      out[k] = val;
     } else if (val && typeof val === 'object' && !Array.isArray(val)) {
       const nested: Record<string, string | number | boolean> = {};
       const entries = Object.entries(val as Record<string, unknown>);
@@ -187,10 +202,9 @@ function sanitizeAi(body: Record<string, unknown>, stored: Settings): Pick<Setti
 }
 
 /**
- * **这是 PUT，不是 PATCH：请求体就是完整的新设置，没给的字段一律回默认值。**
+ * 输入是完整的新设置。PUT 直接传请求体，PATCH 由路由先合入当前设置。
  *
- * 调用方有两个：`PUT /api/settings`（网页设置页保存，经 `api.saveSettings(s: Settings)`
- * 发设置页那份完整对象——`api.ts` 那段注释里说的也是「整份 PUT 回服务端」）和
+ * 设置保存路由和
  * `POST /api/import`（导入「导出数据」里的 settings 键）。所以「没给就回默认」
  * 不是漏合并，是这两个调用方共用的契约。
  *

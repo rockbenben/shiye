@@ -902,6 +902,90 @@ describe('App：勾完给一次撤销', () => {
   });
 });
 
+/**
+ * 「今天」里把时间挪走之后那句回执（ship-check product 菜单 S1）。
+ *
+ * 补的是「卡片当场消失、一个字都没有」：推迟 / 整条改期 / 去掉截止时间都会让
+ * `isInTodayView` 由真变假，而「今天」这一屏不会像看板/日历那样把卡片挪到
+ * 哪一列、哪一天给你看——跟「删掉了」「点了没反应」长得一样。判据和措辞在
+ * `lib/todayExit.ts`，这里只测接线：三档各弹一句、别的视图不弹。
+ */
+describe('App：在「今天」里把时间挪走之后说一句它去哪了', () => {
+  const todayPanel = () => document.querySelector('.ink-view-panel-today') as HTMLElement;
+  /** 范围限定在「今天」这棵子树里：全部视图是 keepMounted 的，同一条任务在
+   *  两棵树里各有一份，整份文档搜「⋯」会点到藏着的那一张。 */
+  const cardFor = (title: string) => within(todayPanel()).getByText(title).closest('.ink-swipe') as HTMLElement;
+
+  const renderToday = async (rows: Task[]) => {
+    currentTasks = rows;
+    render(<NoMotion><AntApp><App /></AntApp></NoMotion>);
+    await waitFor(() => expect(handlers.onChange).toBeDefined());
+    await screen.findByRole('heading', { level: 1, name: '今天' });
+  };
+
+  /** 「推迟 1 小时」不在 `pickCardMenu` 的受控联合里（那个联合只收固定项，
+   *  见 test-utils.tsx 那段说明），这里自己开一次菜单。 */
+  const pickPostpone = async (title: string) => {
+    const more = [...cardFor(title).querySelectorAll('button')].find((b) => b.textContent === '⋯');
+    if (!more) throw new Error('这张卡上没有 ⋯');
+    fireEvent.click(more);
+    const item = await waitFor(() => {
+      const hit = [...document.querySelectorAll('.ant-dropdown-menu-item')]
+        .find((e) => e.textContent?.replace(/\s/g, '') === '推迟1小时');
+      if (!hit) throw new Error('菜单里没有「推迟 1 小时」');
+      return hit as HTMLElement;
+    });
+    fireEvent.click(item);
+  };
+
+  it('推迟 / 整条改期 / 去掉截止时间：三档各说一句，时间说法跟行档到期 chip 同一套', async () => {
+    // 23:30 往后挪一小时落在明天——只有这一档会让「今天」留不住它（今天之内
+    // 怎么推迟都还在今天，卡片不动，也就没有这句话）。
+    const late = new Date();
+    late.setHours(23, 30, 0, 0);
+    const evening = new Date();
+    evening.setHours(18, 0, 0, 0);
+    await renderToday([
+      task({ id: 'p', title: '推迟的那条', due: late.toISOString(), reminders: [] }),
+      task({ id: 'r', title: '改期的那条', due: evening.toISOString(), reminders: [] }),
+      task({ id: 'c', title: '去掉截止的那条', due: evening.toISOString(), reminders: [] }),
+    ]);
+
+    await pickPostpone('推迟的那条');
+    // `whenText`（跟行档那颗到期 chip 同一套）：明天 + 钟点。
+    expect(await screen.findByText('已推迟到明天 00:30——这条不在「今天」里了')).toBeTruthy();
+
+    // 整条改期 → 明天：只报日子（`dayText`），不写成「明天 18:00」——改期换的
+    // 是一天，不是一天里的某一刻。
+    await pickCardMenu('明天', { scope: cardFor('改期的那条') });
+    expect(await screen.findByText('已改到明天——这条不在「今天」里了')).toBeTruthy();
+
+    await pickCardMenu('去掉截止时间', { scope: cardFor('去掉截止的那条') });
+    expect(await screen.findByText('已去掉截止时间——这条不在「今天」里了')).toBeTruthy();
+    // 是一句「它去哪了」，不是「你做完了」——用 info 这一档，不带成功色。
+    expect(document.querySelector('.ant-message-info')).toBeTruthy();
+  });
+
+  it('别的视图里不说——卡片当场换到另一列/另一天，看得见就不解释', async () => {
+    const late = new Date();
+    late.setHours(23, 30, 0, 0);
+    currentTasks = [task({ id: 'a', title: '改期的那条', due: late.toISOString(), reminders: [] })];
+    const patches = () => (api.patchTask as ReturnType<typeof vi.fn>).mock.calls.length;
+    const before = patches();
+    render(<NoMotion><AntApp><App /></AntApp></NoMotion>);
+    await waitFor(() => expect(navButton(/今天/)).toBeDefined());
+    fireEvent.click(navButton(/全部/));
+    await screen.findByRole('heading', { level: 1, name: '全部' });
+
+    const panel = document.querySelector('.ink-view-panel-all') as HTMLElement;
+    await pickCardMenu('明天', { scope: within(panel).getByText('改期的那条').closest('.ink-swipe') as HTMLElement });
+
+    // 先证明这一下真的发出去了——不然「没弹」也可能只是压根没点到。
+    await waitFor(() => expect(patches()).toBeGreaterThan(before));
+    expect(screen.queryByText(/这条不在「今天」里了/)).toBeNull();
+  });
+});
+
 describe('App：reload 认全服务端会发的几种 data-changed（文件监听器改成递归之后新增的那几种）', () => {
   it('收到 lists 的 data-changed 会重新拉清单——监听器已经会发这四种新的了', async () => {
     render(<NoMotion><AntApp><App /></AntApp></NoMotion>);
@@ -2356,7 +2440,7 @@ describe('App：日历接进导航', () => {
     vi.setSystemTime(new Date(2026, 7, 19, 9, 0, 0));
     try {
       const due = new Date(2026, 7, 19, 9, 15, 30, 500);
-      currentTasks = [task({ id: 'a', title: '看医生', due: due.toISOString() })];
+      currentTasks = [task({ id: 'a', title: '看医生', due: due.toISOString(), reminders: [{ at: new Date(due.getTime() - 1800_000).toISOString(), firedAt: null }] })];
       const { container } = render(<NoMotion><AntApp><App /></AntApp></NoMotion>);
       const restoreLayout = installFullCalendarFakeLayout();
       try {
@@ -2369,7 +2453,11 @@ describe('App：日历接进导航', () => {
         fcTimeGridDrag(eventEl, { colIdx: 0, hour: 9 }, { colIdx: 0, hour: 14 });
 
         const expected = new Date(2026, 7, 19, 14, 0, 0, 0);
-        await waitFor(() => expect(api.patchTask).toHaveBeenCalledWith('a', { due: expected.toISOString() }));
+        await waitFor(() => expect(api.patchTask).toHaveBeenCalledWith('a', {
+          due: expected.toISOString(),
+          reminderShiftMs: expected.getTime() - due.getTime(),
+          reminders: [{ at: new Date(expected.getTime() - 1800_000).toISOString(), firedAt: null }],
+        }));
       } finally {
         restoreLayout();
       }
@@ -2388,7 +2476,7 @@ describe('App：日历接进导航', () => {
     vi.setSystemTime(new Date(2026, 7, 19, 9, 0, 0));
     try {
       const due = new Date(2026, 7, 19, 9, 0, 0, 0);
-      currentTasks = [task({ id: 'a', title: '看医生', due: due.toISOString() })];
+      currentTasks = [task({ id: 'a', title: '看医生', due: due.toISOString(), reminders: [{ at: new Date(due.getTime() - 1800_000).toISOString(), firedAt: null }] })];
       const { container } = render(<NoMotion><AntApp><App /></AntApp></NoMotion>);
       const restoreLayout = installFullCalendarFakeLayout();
       try {
@@ -2415,7 +2503,11 @@ describe('App：日历接进导航', () => {
         fireEvent.mouseUp(document, { button: 0, clientX: dst.x, clientY: dst.y });
 
         const expected = new Date(2026, 7, 19, 0, 0, 0, 0);
-        await waitFor(() => expect(api.patchTask).toHaveBeenCalledWith('a', { due: expected.toISOString() }));
+        await waitFor(() => expect(api.patchTask).toHaveBeenCalledWith('a', {
+          due: expected.toISOString(),
+          reminderShiftMs: expected.getTime() - due.getTime(),
+          reminders: [{ at: new Date(expected.getTime() - 1800_000).toISOString(), firedAt: null }],
+        }));
       } finally {
         restoreLayout();
       }
@@ -2434,7 +2526,7 @@ describe('App：日历接进导航', () => {
     vi.setSystemTime(new Date(2026, 7, 19, 9, 0, 0));
     try {
       const due = new Date(2026, 7, 19, 9, 0, 0, 0);
-      currentTasks = [task({ id: 'a', title: '半夜出发', due: due.toISOString() })];
+      currentTasks = [task({ id: 'a', title: '半夜出发', due: due.toISOString(), reminders: [{ at: new Date(due.getTime() - 1800_000).toISOString(), firedAt: null }] })];
       const { container } = render(<NoMotion><AntApp><App /></AntApp></NoMotion>);
       const restoreLayout = installFullCalendarFakeLayout();
       try {
@@ -2454,7 +2546,11 @@ describe('App：日历接进导航', () => {
         // 跟「拖到全天带」那条算出来的是同一个值——这正是这条测试要钉住的
         // 「没法区分」。
         const midnight = new Date(2026, 7, 19, 0, 0, 0, 0);
-        await waitFor(() => expect(api.patchTask).toHaveBeenCalledWith('a', { due: midnight.toISOString() }));
+        await waitFor(() => expect(api.patchTask).toHaveBeenCalledWith('a', {
+          due: midnight.toISOString(),
+          reminderShiftMs: midnight.getTime() - due.getTime(),
+          reminders: [{ at: new Date(midnight.getTime() - 1800_000).toISOString(), firedAt: null }],
+        }));
 
         // 模拟这次 PATCH 真的落地：due 变成零点，SSE 通知刷新。
         currentTasks = [{ ...currentTasks[0], due: midnight.toISOString() }];
@@ -2582,11 +2678,17 @@ describe('App：日历接进导航', () => {
       fireEvent.change(within(panel).getByLabelText('看哪一档'), { target: { value: 'day' } });
       expect(panel.querySelector('.ink-cal-heading')!.textContent).toBe('8月19日 周三');
       expect(panel.querySelector('.ink-row-list')).not.toBeNull();
+      const row = panel.querySelector('[data-task-id="a"]')!;
+      fireEvent.keyDown(row, { key: 'x' });
+      expect(screen.getByRole('toolbar', { name: '批量操作' })).toBeTruthy();
+      expect(within(panel).getByRole('button', { name: '在这天新建' })).toBeTruthy();
 
       // 翻一页：anchor 变成 8/20，选中的 8/19 不在这页的 days 里了，列表必须
       // 消失，不能继续显示 8/19 的内容。
       fireEvent.click(within(panel).getByRole('button', { name: '下一页' }));
       expect(panel.querySelector('.ink-cal-heading')!.textContent).toBe('8月20日 周四');
+      expect(screen.queryByRole('toolbar', { name: '批量操作' })).toBeNull();
+      expect(within(panel).queryByRole('button', { name: '在这天新建' })).toBeNull();
       expect(panel.querySelector('.ink-row-list')).toBeNull();
     } finally {
       vi.useRealTimers();
@@ -4946,6 +5048,73 @@ describe('App：批量操作接线——E / Del / 切视图清空 / Esc 清空 /
     await screen.findByRole('heading', { level: 1, name: '全部' });
   }
 
+  it('批量状态菜单的方向键保留原来的选中对象', async () => {
+    await renderOnAll();
+    fireEvent.click(cardFor('任务甲'), { ctrlKey: true });
+    const button = within(batchBar()!).getByRole('button', { name: '改状态' });
+    fireEvent.click(button);
+    const parked = await screen.findByRole('menuitem', { name: '搁置' });
+    fireEvent.keyDown(button, { key: 'ArrowDown', keyCode: 40 });
+    fireEvent.keyDown(parked, { key: 'ArrowDown', keyCode: 40 });
+    fireEvent.click(parked);
+    await waitFor(() => expect(api.patchTasks).toHaveBeenCalledWith(['a'], { status: 'later' }));
+  });
+
+  it('弹窗里的 D 和 Delete 不会执行后台批量操作', async () => {
+    await renderOnAll();
+    fireEvent.click(cardFor('任务甲'), { ctrlKey: true });
+    fireEvent.click(document.querySelector('button[aria-label="设置"]')!);
+    const settings = await screen.findByRole('dialog', { name: '设置' });
+    const tab = within(settings).getByRole('tab', { name: '日期与时间' });
+    fireEvent.click(tab);
+
+    fireEvent.keyDown(tab, { key: 'd' });
+    fireEvent.keyDown(window, { key: 'Delete' });
+
+    expect(api.patchTasks).not.toHaveBeenCalled();
+    expect(screen.queryByText('删除选中的 1 条？')).toBeNull();
+    expect(panel().querySelector('[data-task-id="a"]')?.classList.contains('ink-task-card-selected')).toBe(true);
+  });
+
+  const otherSelectableViews = [
+    { label: '今天', key: 'today' },
+    { label: '按来源', key: 'source' },
+  ] as const;
+
+  it.each(otherSelectableViews)('$label 单选后可以按 E 打开任务编辑', async ({ label, key }) => {
+    await renderOnAll([task({ id: 'a', title: '今天的甲', due: new Date().toISOString() })]);
+    fireEvent.click(navButton(new RegExp(label)));
+    await screen.findByRole('heading', { level: 1, name: label });
+    const row = document.querySelector('.ink-view-panel-' + key + ' [data-task-id="a"]')!;
+    fireEvent.keyDown(row, { key: 'x' });
+    fireEvent.keyDown(row, { key: 'e' });
+    const detail = await screen.findByRole('complementary', { name: '任务详情' });
+    expect(within(detail).getByPlaceholderText('标题')).toHaveProperty('value', '今天的甲');
+
+    fireEvent.click(within(detail).getByRole('button', { name: /取\s*消/ }));
+    expect(within(detail).queryByPlaceholderText('标题')).toBeNull();
+    fireEvent.keyDown(row, { key: 'e' });
+    expect(await within(detail).findByPlaceholderText('标题')).toHaveProperty('value', '今天的甲');
+  });
+
+  it.each(otherSelectableViews)('$label 刷新后把已经消失的任务移出批量选择', async ({ label, key }) => {
+    await renderOnAll([task({ id: 'a', title: '今天的甲', due: new Date().toISOString() })]);
+    fireEvent.click(navButton(new RegExp(label)));
+    await screen.findByRole('heading', { level: 1, name: label });
+    const view = document.querySelector('.ink-view-panel-' + key) as HTMLElement;
+    if (key === 'source') fireEvent.click(within(view).getByRole('button', { name: /^待办/ }));
+    const row = view.querySelector('[data-task-id="a"]')!;
+    fireEvent.keyDown(row, { key: 'x' });
+    expect(batchBar()).not.toBeNull();
+
+    currentTasks = [{ ...currentTasks[0], status: 'abandoned' }];
+    act(() => { handlers.onChange!('tasks'); });
+    await waitFor(() => expect(view.querySelector('[data-task-id="a"]')).toBeNull());
+    expect(batchBar()).toBeNull();
+    fireEvent.keyDown(window, { key: 'Delete' });
+    expect(screen.queryByText('删除选中的 1 条？')).toBeNull();
+  });
+
   it('选中恰好一张按 E：进入它的编辑态', async () => {
     await renderOnAll();
     fireEvent.click(cardFor('任务甲'), { ctrlKey: true });
@@ -5052,6 +5221,23 @@ describe('App：批量操作接线——E / Del / 切视图清空 / Esc 清空 /
 
     expect(panel().querySelectorAll('.ink-task-card-selected')).toHaveLength(1);
   });
+  it('看板 Ctrl+A 优先选择实际聚焦的列', async () => {
+    await renderOnAll([
+      task({ id: 'a', title: '进行中的甲', status: 'doing' }),
+      task({ id: 'b', title: '待办的乙' }),
+      task({ id: 'c', title: '待办的丙' }),
+    ]);
+    fireEvent.click(screen.getByRole('button', { name: '看板' }));
+    fireEvent.change(screen.getByLabelText('看板按什么分列'), { target: { value: 'status' } });
+    const old = panel().querySelector('[data-task-id="a"]')!;
+    fireEvent.keyDown(old, { key: 'x' });
+    const next = panel().querySelector<HTMLButtonElement>('[data-task-id="b"] .ink-trow-open')!;
+    next.focus();
+    fireEvent.keyDown(next, { key: 'a', ctrlKey: true });
+    const selected = [...panel().querySelectorAll<HTMLElement>('.ink-trow-selected')].map((row) => row.dataset.taskId);
+    expect(selected.sort()).toEqual(['b', 'c']);
+  });
+
   it('Ctrl + A 选中这一屏的三条，批量条跟着出现', async () => {
     await renderOnAll();
     fireEvent.keyDown(window, { key: 'a', ctrlKey: true });
@@ -5246,6 +5432,8 @@ describe('App：批量操作接线——E / Del / 切视图清空 / Esc 清空 /
     // 数据丢失防线一个字不动。
     fireEvent.click(navButton(/按来源/));
     await screen.findByRole('heading', { level: 1, name: '按来源' });
+    fireEvent.keyDown(window, { key: 'Delete' });
+    expect(screen.queryByText('删除选中的 2 条？')).toBeNull();
     fireEvent.click(navButton(/全部/));
     await screen.findByRole('heading', { level: 1, name: '全部' });
 
@@ -5277,8 +5465,18 @@ describe('App：批量操作接线——E / Del / 切视图清空 / Esc 清空 /
 
     // 改查询词——两条都不再匹配，view 还是 'search'，没有切走。**再开一次弹层**
     // 改词：搜索框现在长在弹层里，回车之后弹层关掉了，那个框已经不在树上。
+    const draft = await openSearch();
+    fireEvent.change(draft, { target: { value: '丙' } });
+    expect(within(panel()).getByText('甲甲甲')).toBeTruthy();
+    fireEvent.keyDown(draft, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByLabelText('搜索任务与记录')).toBeNull());
+    expect(within(panel()).getByText('甲甲甲')).toBeTruthy();
+    expect(batchBar()).not.toBeNull();
+
     const box2 = await openSearch();
+    expect(box2).toHaveProperty('value', '甲');
     fireEvent.change(box2, { target: { value: '丙' } });
+    fireEvent.keyDown(box2, { key: 'Enter' });
     await waitFor(() => expect(within(panel()).queryByText('甲甲甲')).toBeNull());
 
     // 批量操作条不该还挂着「已选中 2 条」，卡片上也不该还有选中标记——
@@ -5548,7 +5746,7 @@ describe('App：批量操作接线——E / Del / 切视图清空 / Esc 清空 /
       fireEvent.click(cardFor('任务甲'), { ctrlKey: true });
       fireEvent.click(cardFor('任务乙'), { ctrlKey: true });
 
-      fireEvent.click(btnIn(document.body, '改期'));
+      fireEvent.click(btnIn(document.body, '整条改期'));
       const item = await waitFor(() => {
         const hit = [...document.querySelectorAll('.ant-dropdown-menu-item')]
           .find((e) => e.textContent?.replace(/\s/g, '') === '今天');
@@ -7251,8 +7449,7 @@ describe('分组排序跟着去处走', () => {
 });
 
 /**
- * 编辑智能清单的筛选条件（仿滴答清单）。侧栏那一项在 `Sidebar.test.tsx`；
- * 这里测弹窗这一端：预填的是那份存下来的筛选、只发 `filter`、空筛选存不得。
+ * 从智能清单页头打开编辑器，预填已保存的条件，只提交筛选字段。
  */
 describe('App：改一份智能清单的筛选条件', () => {
   const SMART: List = {
@@ -7267,15 +7464,10 @@ describe('App：改一份智能清单的筛选条件', () => {
     currentLists = [SMART];
     currentTasks = [task({ id: 'a', title: '写周报', priority: 3, due: null, reminders: [] })];
     render(<NoMotion><AntApp><App /></AntApp></NoMotion>);
-    await waitFor(() => expect(screen.getByLabelText('清单 本周要紧的 的更多操作')).toBeTruthy());
-    fireEvent.click(screen.getByLabelText('清单 本周要紧的 的更多操作'));
-    const hit = await waitFor(() => {
-      const found = [...document.querySelectorAll('.ant-dropdown-menu-item')]
-        .find((e) => e.textContent === '编辑筛选条件');
-      if (!found) throw new Error('菜单里没有「编辑筛选条件」');
-      return found;
-    });
-    fireEvent.click(hit);
+    expect(screen.queryByRole('button', { name: '编辑筛选条件' })).toBeNull();
+    await waitFor(() => expect(navButton(/本周要紧的/)).toBeTruthy());
+    fireEvent.click(navButton(/本周要紧的/));
+    fireEvent.click(await screen.findByRole('button', { name: '编辑筛选条件' }));
     await screen.findByText(/编辑「本周要紧的」的筛选条件/);
   };
 
@@ -7297,15 +7489,10 @@ describe('App：改一份智能清单的筛选条件', () => {
     currentLists = [{ ...SMART, filter: { noList: true } as unknown as SmartFilter }];
     currentTasks = [task({ id: 'a', title: '写周报', due: null, reminders: [] })];
     render(<NoMotion><AntApp><App /></AntApp></NoMotion>);
-    await waitFor(() => expect(screen.getByLabelText('清单 本周要紧的 的更多操作')).toBeTruthy());
-    fireEvent.click(screen.getByLabelText('清单 本周要紧的 的更多操作'));
-    const hit = await waitFor(() => {
-      const found = [...document.querySelectorAll('.ant-dropdown-menu-item')]
-        .find((e) => e.textContent === '编辑筛选条件');
-      if (!found) throw new Error('菜单里没有「编辑筛选条件」');
-      return found;
-    });
-    fireEvent.click(hit);
+    expect(screen.queryByRole('button', { name: '编辑筛选条件' })).toBeNull();
+    await waitFor(() => expect(navButton(/本周要紧的/)).toBeTruthy());
+    fireEvent.click(navButton(/本周要紧的/));
+    fireEvent.click(await screen.findByRole('button', { name: '编辑筛选条件' }));
     // 弹窗真的开出来了 = 没崩。
     await screen.findByText(/编辑「本周要紧的」的筛选条件/);
   });

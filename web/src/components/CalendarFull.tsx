@@ -147,7 +147,7 @@ function CellSub({ date, lunar, holiday }: { date: Date; lunar: boolean; holiday
 // 「排到那一刻」而不是「改到期日期和时间」：有时间段的那种拖的是那场会本身
 // （`startAt`/`endAt` 一起挪、时长不变），不是它的截止时间，见 CalendarView.tsx
 // 的 `onDropOnSlot`。
-const HOUR_DRAG_HINT = '拖动任务到某个时刻，就把它排到那一刻；提醒时间不会跟着挪，还在原来那一刻响。';
+const HOUR_DRAG_HINT = '拖动任务到某个时刻，就把它排到那一刻；时间段和提醒也会一起移动。';
 
 /** 进来滚动但那一天一条任务都没有时的兜底小时。 */
 const DEFAULT_SCROLL_HOUR = 8;
@@ -492,7 +492,7 @@ export function CalendarFull({ days, anchor, now, selectedKey, onSelectDay, onOp
               而且必须顶格扫得到。 */}
           <span
             className={`ink-cal-daynum${dayKey(arg.date) === dayKey(now) ? ' ink-cal-daynum-today' : ''}`}
-            title={onDropOnDay ? '拖动任务到别的日期，钟点不变；提醒时间不会跟着挪，还在原来那一刻响。' : undefined}
+            title={onDropOnDay ? '拖动任务到别的日期，钟点不变；时间段和提醒也会一起移动。' : undefined}
           >
             {arg.dayNumberText}
           </span>

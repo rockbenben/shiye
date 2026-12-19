@@ -44,6 +44,9 @@ export type TaskPatch = Partial<Pick<Task,
   | 'waitingFor' | 'context' | 'attachments' | 'focusSessions' | 'habit' | 'estimateMinutes'
   | 'pinned' | 'reviewedAt' | 'parentId'>>;
 
+// 用于单条和批量改期的请求信息，不写入任务。
+export type TaskMutationPatch = Partial<Task> & { reminderShiftMs?: number };
+
 /**
  * 情境的合法取值。写成 `Record<TaskContext, true>` 而不是一个数组：**加一档
  * 情境的时候，这里不跟上会编译不过**。一份手抄的数组不会——它会安静地把新那档
@@ -295,6 +298,18 @@ export function checkTaskPatch(body: unknown): SanitizeResult<TaskPatch> {
   }
 
   return { ok: true, value: out };
+}
+
+export function checkTaskMutationPatch(body: unknown): SanitizeResult<TaskMutationPatch> {
+  const result = checkTaskPatch(body);
+  if (!result.ok) return result;
+  const raw = body as Record<string, unknown>;
+  if (!('reminderShiftMs' in raw)) return result;
+  const shift = raw.reminderShiftMs;
+  if (typeof shift !== 'number' || !Number.isSafeInteger(shift) || shift === 0 || !result.value.reminders?.length) {
+    return bad('reminderShiftMs', '要是非零整数毫秒，并提供平移后的提醒');
+  }
+  return { ok: true, value: { ...result.value, reminderShiftMs: shift } };
 }
 
 /** 只要「合法与否」的调用方继续用这个。带原因的走 `checkTaskPatch`。 */

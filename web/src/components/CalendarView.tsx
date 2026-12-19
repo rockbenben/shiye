@@ -6,6 +6,7 @@ import { hasTimeBlock } from '../lib/taskView.js';
 import type { CalendarPrefs } from '../lib/calendarPrefs.js';
 import { insideEl, pointerXY } from '../lib/schedulePanel.js';
 import { reschedulePatch, shiftTimesPatch } from '../lib/reschedule.js';
+import { useVisibleSelection } from '../lib/useVisibleSelection.js';
 import { CalendarGrid } from './CalendarGrid.js';
 import { CalendarAgenda } from './CalendarAgenda.js';
 import { CalendarFull } from './CalendarFull.js';
@@ -133,8 +134,8 @@ export function CalendarView({ tasks, countdowns, prefs, onPrefs, onComposeOn, o
   // 补在调用方等于放着另外两条不管。
   const handleModeChange = (m: CalMode) => {
     setMode(m);
-    if (selectedKey && days.some((d) => d.key === selectedKey)) {
-      const [y, mo, d] = selectedKey.split('-').map(Number);
+    if (activeDay) {
+      const [y, mo, d] = activeDay.split('-').map(Number);
       setAnchor(new Date(y, mo - 1, d));
     }
   };
@@ -151,38 +152,11 @@ export function CalendarView({ tasks, countdowns, prefs, onPrefs, onComposeOn, o
     countdowns: prefs.showCountdowns ? countdowns : undefined,
   });
 
-  // 拖到某一天改期：CalendarGrid 只转发 (任务 id, 目标日期的 key)，`due`
-  // 怎么算是这一层的事——时刻原样保留，跟 `dayKey`/`agenda.ts` 的 `endOfDay`
-  // 同一套本地墙钟算术，不走 `toISOString().slice(0,10)` 那条会在东八区差
-  // 一天的路。CalendarGrid 落到这里之前已经确认过这个 id 在 `days` 里（见
-  // 它的 onDrop 守卫），而月格按 `calendarAnchor` 落格，所以正常情况下锚点
-  // 一定算得出来——下面那句 `if (!old) return` 只是防御一次并发竞态（拖到
-  // 一半这张卡被删了 / 时间被并发清空），不是要给「没有旧时刻」编一个默认
-  // 时刻：以前这里有个 DEFAULT_DROP_HOUR 常量兜底那种情况，final-review.md
-  // M2 指出那条分支在生产里走不到（落不进格子的任务根本不会到这儿，唯一能
-  // 走到它的路径是外来拖拽——I3 已经把那条路径堵在 CalendarGrid 那一层），删掉。
-  //
-  // **判据是锚点，改的是整条。** 这里原来写 `if (!t?.due) return`，配一句
-  // 「月格只按 `due` 落格」——时间段（`startAt`+`endAt`）加进来之后那句话就
-  // 不成立了。后果是一场只有时间段、没有截止时间的会**在月视图上拖不动，
-  // 而且是静默的**：卡片跟着手指走，松开弹回原处，没有任何一处说为什么。
-  // 现在按锚点算位移，`shiftTimesPatch` 把时间段和 `due` 一起挪、间隔不变
-  // ——跟 ⋯ 菜单的「改期」和批量「推迟一小时」共用那一份。
-  // **提醒不跟着挪**（界面上那句 hint 说了：「提醒时间不会跟着挪，还在原来那一刻
-  // 响」），而 ⋯ 菜单里的「改期」（`lib/reschedule.ts` 的 `reschedulePatch`）
-  // **是跟着挪的**——同一个「换一天」，两条路两种结果。记在这儿，免得下一个人
-  // 当成分叉去「统一」，或者像我一样从头推一遍。
-  //
-  // **两种都不是普遍正确的**，取决于那条提醒是什么意思：
-  // - 「截止前一小时提醒我」——跟着 due 走。不挪的话，一条拖到下周的任务这周
-  //   就会响一次，而那天它已经不到期了。
-  // - 「周一早上提醒我准备一下」——它钉在周一，跟 due 挪去哪儿无关。挪了反而错。
-  //
-  // 这个应用的数据模型站在后者那边（AGENTS.md：`due` 和 `reminders` 各管各的，
-  // due 决定过期与否、reminders 决定响不响），所以这条路不挪是守模型的；
-  // `reschedulePatch` 挪，是因为那颗按钮的语义是「整条往后推一推」。
-  // 真要动，得先决定「一条提醒到底是不是 due 的附属」——那是产品判断，不是
-  // 这一层能顺手改的。
+  const activeDay = selectedKey && days.some((d) => d.key === selectedKey) ? selectedKey : null;
+  // 当天列表卸载时由日历清掉选中，列表在场时由 TaskGrid 同步范围。
+  useVisibleSelection(wiring.selection, wiring.onSelectionChange, activeDay === null ? [] : undefined);
+
+  // 月格换日保留原钟点，时间段和提醒随任务一起移动。
   const onDropOnDay = (taskId: string, key: string) => {
     const t = tasks.find((x) => x.id === taskId);
     const old = t ? calendarAnchor(t) : null;
@@ -192,51 +166,14 @@ export function CalendarView({ tasks, countdowns, prefs, onPrefs, onComposeOn, o
     onPatch(taskId, shiftTimesPatch(t, at.getTime() - old.getTime()));
   };
 
-  // 拖到小时格（周/日视图）改期/改全天：跟 onDropOnDay 不是同一套算法——
-  // 这里不用去找旧任务、也不用保留旧的时分秒，因为目标小时本身就是新时刻的
-  // 一部分，拖到哪个格子就该落在哪个时刻，分秒毫秒统一归零；拖到全天带就是
-  // 那天零点（跟 isAllDay 的判定口径一致：时分秒毫秒全为 0 才算全天）。
-  // 同一套本地墙钟算术（`new Date(y, m-1, d, h)`），不走
-  // `toISOString().slice(0,10)` 那条会在东八区差一天的路——跟上面 onDropOnDay
-  // 同一条教训。CalendarHours 落到这里之前已经确认过这个 id 在 `days` 里、
-  // 且目标格跟原来的格子不同（见它自己的 dropHandlers 守卫），这里不用
-  // 重复找任务、也不用判断「有没有变化」。
-  //
-  // 修复轮 1 · M-3：拖到 0 点那个小时格，算出来的 due 是那天零点——`isAllDay`
-  // （`calendar.ts`）把「本地时分秒毫秒全为 0」判成全天，跟拖到全天带算出来
-  // 的时刻**完全没法区分**。后果是拖到 00:00 格的任务下一次渲染会跑去全天带，
-  // 00:00 这个小时槽因此变成一个放不进任何东西的死格子——这不是这次改动
-  // 引入新 bug，是 Task 1 `isAllDay` 那条 `ponytail:` 注释早就承认的启发式
-  // 天花板（`Task` 没有独立的 `allDay` 字段，天花板在数据模型这一层，不在
-  // 这个函数），这次「分秒毫秒归零」的算法只是把它从一个抽象的「有 0 点整
-  // 的任务会被误判」变成了一个具体的、真的点得到的格子。**不在这里修数据
-  // 模型**（那是另一批的事），只把它从「没人知道的意外」钉成「写明的设计」
-  // ——`App.test.tsx` 里有一条测试钉住这个行为：
-  // 拖到 0 点格，任务确实出现在全天带，不出现在 0 点那一格。
-  //
-  // **有时间段的走另一条：挪那场会，不写 `due`。** 这里原来无条件
-  // `onPatch(id, { due })`——一场 09:00-12:00 的会拖到 15:00 那一格，写进去的是
-  // `due = 15:00`，而时间段原地不动；落格看的是 `startAt`（`calendarAnchor`），
-  // 于是它**当场弹回 09:00**，屏幕上等于什么都没发生，只是悄悄多了一个他没说过
-  // 的截止时间。这是这一族里最坏的一处：另外几处只是不动，这一处是「看着没动、
-  // 其实写坏了」。
-  //
-  // **全天带对有时间段的不接**：拖到那条带子上唯一说得通的写法是把
-  // `startAt`/`endAt` 清掉（「这件事不再是几点到几点」），而那是在一次没有确认、
-  // 事后看不出来的拖拽里**丢掉信息**。跟四象限横轴「拖了不改期」是同一条既有
-  // 约定（`lib/cells.ts`）：没有一个「对」的值可以写的时候，不写。要把一场会
-  // 变成全天的，清空表单里那两个时刻——那条路是明说的。
+  // 周/日视图以目标格的时刻为锚点。把时间段拖到全天带会丢失起止时刻。
   const onDropOnSlot = (taskId: string, key: string, hour: number | 'allday') => {
     const [y, m, d] = key.split('-').map(Number);
     const t = tasks.find((x) => x.id === taskId);
-    if (t && hasTimeBlock(t)) {
-      if (hour === 'allday') return;
-      const start = new Date(y, m - 1, d, hour);
-      onPatch(taskId, shiftTimesPatch(t, start.getTime() - Date.parse(t.startAt as string)));
-      return;
-    }
-    const due = hour === 'allday' ? new Date(y, m - 1, d) : new Date(y, m - 1, d, hour);
-    onPatch(taskId, { due: due.toISOString() });
+    if (!t || (hour === 'allday' && hasTimeBlock(t))) return;
+    const at = hour === 'allday' ? new Date(y, m - 1, d) : new Date(y, m - 1, d, hour);
+    const old = calendarAnchor(t);
+    onPatch(taskId, old ? shiftTimesPatch(t, at.getTime() - old.getTime()) : { due: at.toISOString() });
   };
 
   /**
@@ -314,6 +251,8 @@ export function CalendarView({ tasks, countdowns, prefs, onPrefs, onComposeOn, o
   const [dragging, setDragging] = useState(false);
   const [over, setOver] = useState(false);
   const schedRef = useRef<HTMLDivElement | null>(null);
+  const canSchedule = mode === 'day' || mode === 'week' || mode === 'month';
+  const showSchedule = canSchedule && prefs.showSchedule;
 
   const onEventDrag = (phase: 'start' | 'stop', taskId: string, at: { x: number; y: number }) => {
     if (phase === 'start') {
@@ -358,7 +297,7 @@ export function CalendarView({ tasks, countdowns, prefs, onPrefs, onComposeOn, o
       eventData: () => ({ create: false }),
     });
     return () => d.destroy();
-  }, [prefs.showSchedule]);
+  }, [showSchedule]);
 
   // 各档里正文是哪个组件：月是 CalendarGrid 自己的 42 格网格（不用 children，
   // 见 CalendarGrid.tsx 的注释），周/日公用同一个 CalendarFull（task-6：
@@ -379,7 +318,7 @@ export function CalendarView({ tasks, countdowns, prefs, onPrefs, onComposeOn, o
         days={days}
         anchor={anchor}
         now={now}
-        selectedKey={selectedKey}
+        selectedKey={activeDay}
         onSelectDay={setSelectedKey}
         // 点格子里的任务 → 打开右边那一栏。跟当天列表、日程视图走同一个回调
         // （`wiring.onOpenDetail`），所以「在哪儿点开的」不影响打开的是同一个
@@ -403,7 +342,7 @@ export function CalendarView({ tasks, countdowns, prefs, onPrefs, onComposeOn, o
         days={days}
         anchor={anchor}
         now={now}
-        selectedKey={selectedKey}
+        selectedKey={activeDay}
         onSelectDay={setSelectedKey}
         weekStart={weekStart}
       />
@@ -415,7 +354,7 @@ export function CalendarView({ tasks, countdowns, prefs, onPrefs, onComposeOn, o
       <CalendarAgenda
         days={days}
         now={now}
-        selectedKey={selectedKey}
+        selectedKey={activeDay}
         onSelectDay={setSelectedKey}
         onOpen={wiring.onOpenDetail}
       />
@@ -503,7 +442,7 @@ export function CalendarView({ tasks, countdowns, prefs, onPrefs, onComposeOn, o
         mode={mode}
         anchor={anchor}
         now={now}
-        selectedKey={selectedKey}
+        selectedKey={activeDay}
         onSelectDay={setSelectedKey}
         // 点月格里的任务 → 打开右边那一栏，跟周/日视图和当天列表同一个回调。
         onOpenTask={wiring.onOpenDetail}
@@ -527,10 +466,10 @@ export function CalendarView({ tasks, countdowns, prefs, onPrefs, onComposeOn, o
         weekStart={weekStart}
         showLunar={showLunar}
         showHolidays={showHolidays}
-        schedule={{
-          open: prefs.showSchedule,
+        schedule={canSchedule ? {
+          open: showSchedule,
           onToggle: () => onPrefs({ ...prefs, showSchedule: !prefs.showSchedule }),
-        }}
+        } : undefined}
       >
         {calendarBody}
       </CalendarGrid>
@@ -542,7 +481,7 @@ export function CalendarView({ tasks, countdowns, prefs, onPrefs, onComposeOn, o
           下面的列表还留着 8/19 的内容——月视图翻页时这也发生，只是月视图
           一页 42 天，选中的日子多半还在页里，不容易注意到；日视图一页只有
           一天，这种「屏幕上找不到列表说的是哪天」的错位立刻就扎眼。 */}
-      {selectedKey && days.some((d) => d.key === selectedKey) && (
+      {activeDay && (
         <TaskGrid
           {...wiring}
           // 固定行档，不读全局可切的 `density` state——task-3-brief 要点①。
@@ -556,9 +495,9 @@ export function CalendarView({ tasks, countdowns, prefs, onPrefs, onComposeOn, o
           // 日子，筛选重算不该把编辑框连带草稿一起从当天列表里摘掉——跟
           // App.tsx 'search' 视图的 sections 同一个写法。
           sections={(editing) => [{
-            key: selectedKey,
-            title: dayLabel(selectedKey),
-            tasks: tasks.filter((t) => editing.has(t.id) || anchorDayKey(t) === selectedKey),
+            key: activeDay,
+            title: dayLabel(activeDay),
+            tasks: tasks.filter((t) => editing.has(t.id) || anchorDayKey(t) === activeDay),
           }]}
           empty="这天还空着。下面那颗「在这天新建」可以直接往这天加一条。"
         />
@@ -572,16 +511,16 @@ export function CalendarView({ tasks, countdowns, prefs, onPrefs, onComposeOn, o
           入口（加任务那一行右端那颗 ⌄，以及 `C` 键／命令面板里那条），
           在这儿再摆一份输入框等于第二份表单，
           两份迟早在字段上长歪。 */}
-      {selectedKey && onComposeOn && (() => {
+      {activeDay && onComposeOn && (() => {
         // 刚点过某个小时格就报那个整点；只点了某天（月格、或者周视图的表头）
         // 还是走调用方那句「那天晚上」。按钮跟着改口，不然写着「在这天新建」、
         // 表单里冒出来一个 14:00，或者反过来。
-        const hour = composeHour(slotAt, selectedKey);
+        const hour = composeHour(slotAt, activeDay);
         return (
           <button
             type="button"
             className="ink-cal-compose"
-            onClick={() => onComposeOn(selectedKey, hour)}
+            onClick={() => onComposeOn(activeDay, hour)}
           >{hour === undefined ? '在这天新建' : `在 ${hour}:00 新建`}</button>
         );
       })()}
@@ -591,7 +530,7 @@ export function CalendarView({ tasks, countdowns, prefs, onPrefs, onComposeOn, o
           `schedRef` 挂在外面这层 div 上而不是 `SchedulePanel` 里面：
           `Draggable` 要的是一个**稳定的容器**做事件委托，而面板内部会因为
           换页签/收组整片重画。 */}
-      {prefs.showSchedule && (
+      {showSchedule && (
         <div
           className={`ink-cal-sched${dragging ? ' ink-cal-sched-drop' : ''}${over ? ' ink-cal-sched-over' : ''}`}
           ref={schedRef}
@@ -599,13 +538,14 @@ export function CalendarView({ tasks, countdowns, prefs, onPrefs, onComposeOn, o
           {/* 拖着一条日历上的任务时才出现的那一句。**不是常驻提示**：这一栏
               平时要回答的是「有哪些还没排期」，多一行说明会一直占着位置去
               解释一个此刻没人在做的动作。 */}
-          {dragging && <p className="ink-cal-dropnote">松手 = 取消这条的日期</p>}
+          {dragging && <p className="ink-cal-dropnote">松手后去掉截止，保留提醒</p>}
           <SchedulePanel
             tasks={tasks}
             lists={wiring.lists}
             now={now}
             onClose={() => onPrefs({ ...prefs, showSchedule: false })}
             onOpen={wiring.onOpenDetail}
+            onSchedule={(id, date) => onScheduleTo(id, date, true)}
             onReorder={onReorder}
           />
         </div>

@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { DatePicker } from 'antd';
+import type { Dayjs } from 'dayjs';
 import type { List, Task } from '../types.js';
 import { DEFAULT_GROUP_SORT, SORT_LABEL, regroupSections, type SortBy } from '../lib/grouping.js';
 import { SCHEDULE_AXES, SCHEDULE_AXIS_LABEL, axisToGroupBy, unscheduled, type ScheduleAxis } from '../lib/schedulePanel.js';
@@ -17,6 +19,7 @@ interface Props {
    * 跟专注统计、习惯页、回顾里点任务名是同一个动作（App 的 `openTask`）。
    */
   onOpen?: (taskId: string) => void;
+  onSchedule?: (taskId: string, date: Date) => void;
   /**
    * 手动挪位置（↑/↓）。收到的是**整份当前可见顺序 + 新 order**，跟
    * `TodayView` 的 `onReorder` 是同一份契约、同一个后端批量端点。
@@ -44,7 +47,7 @@ interface Props {
  * 而这一栏的行只有一行字宽。↑/↓ 写的是同一个 `order` 字段、走同一个批量
  * 端点，键盘也用得了，跟「今天」那份手动排序是同一套东西。
  */
-export function SchedulePanel({ tasks, lists, now, onClose, onOpen, onReorder }: Props) {
+export function SchedulePanel({ tasks, lists, now, onClose, onOpen, onSchedule, onReorder }: Props) {
   const [axis, setAxis] = useState<ScheduleAxis>('list');
   const [sortBy, setSortBy] = useState<SortBy>('default');
   // 收起来的组。**存的是「哪些收起来了」而不是「哪些展开着」**：新出现的组
@@ -196,6 +199,18 @@ export function SchedulePanel({ tasks, lists, now, onClose, onOpen, onReorder }:
                           )}
                           {axis !== 'priority' && t.priority > 0 && (
                             <span className="ink-sched-meta">{PRI_LABEL_ALL[t.priority]}</span>
+                          )}
+                          {onSchedule && (
+                            <DatePicker<Dayjs>
+                              className="ink-sched-date"
+                              aria-label={'给「' + t.title + '」选日期'}
+                              placeholder="选日期"
+                              variant="borderless"
+                              size="small"
+                              value={null}
+                              allowClear={false}
+                              onChange={(date) => { if (date) onSchedule(t.id, date.toDate()); }}
+                            />
                           )}
                           {onReorder && (
                             <span className="ink-sched-moves">

@@ -727,54 +727,8 @@ describe('Sidebar：重排', () => {
 });
 
 /**
- * 编辑智能清单的筛选条件（仿滴答清单：智能清单建完还能改）。`filter` 以前
- * 建出来就冻住——想改一个档位只能删了重建，名字/颜色/位置全部重来。
- * 弹窗在 App 那边，这里只测「这一项什么时候出现、点了报什么」。
- */
-describe('Sidebar：编辑智能清单的筛选条件', () => {
-  const smart = list({
-    id: 's1', name: '本周要紧的',
-    filter: {
-      status: [], listIds: [], tags: [], priority: [], contexts: [], dueWithinDays: 7,
-      hasWaitingFor: false, text: '', tagsAll: false, noList: false, noTag: false, noDue: false, isRepeating: false, notStarted: false, estimateWithinMinutes: null, not: [], or: [],
-    },
-  });
-  const plain = list({ id: 'l1', name: '工作' });
-
-  const menuOf = async (name: string) => {
-    fireEvent.click(screen.getByLabelText(`清单 ${name} 的更多操作`));
-    return await waitFor(() => {
-      const xs = [...document.querySelectorAll('.ant-dropdown-menu-item')];
-      if (xs.length === 0) throw new Error('菜单还没展开');
-      return xs;
-    });
-  };
-
-  it('**普通清单没有这一项**——它没有筛选条件可编辑', async () => {
-    setup({ lists: [plain], onEditListFilter: vi.fn(), onRenameList: vi.fn() });
-    const labels = (await menuOf('工作')).map((e) => e.textContent);
-    expect(labels).not.toContain('编辑筛选条件');
-  });
-
-  it('智能清单有，点了把整条清单报上去', async () => {
-    const onEditListFilter = vi.fn();
-    setup({ lists: [smart], onEditListFilter });
-    const items = await menuOf('本周要紧的');
-    const hit = items.find((e) => e.textContent === '编辑筛选条件')!;
-    fireEvent.click(hit);
-    expect(onEditListFilter).toHaveBeenCalledWith(expect.objectContaining({ id: 's1' }));
-  });
-
-  it('不给回调就不出现', async () => {
-    setup({ lists: [smart], onRenameList: vi.fn() });
-    const labels = (await menuOf('本周要紧的')).map((e) => e.textContent);
-    expect(labels).not.toContain('编辑筛选条件');
-  });
-});
-
-/**
  * 「让 AI 回顾这份清单」。一个项目一份清单，所以这一项问的是「这个项目现在
- * 怎么样了」。**条件跟「编辑筛选条件」正好相反**，两条都得钉住。
+ * 怎么样了」，只出现在普通清单菜单。
  */
 describe('Sidebar：让 AI 回顾这份清单', () => {
   const smart = list({

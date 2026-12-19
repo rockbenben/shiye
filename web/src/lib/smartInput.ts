@@ -129,6 +129,29 @@ const CN_DIGIT: Record<string, number> = { 零: 0, 〇: 0, 一: 1, 二: 2, 两: 
 const NUM_BODY = '\\d{1,4}|[零〇一二两三四五六七八九十]{1,3}';
 const NUM = `(${NUM_BODY})`;
 
+/**
+ * 日期/时刻后面那个「截止」助词：**前 / 之前 / 以前**。
+ *
+ * 「周五前把预算表发给李老师」「18:30 前发钉钉给老板」——这个「前」说的是
+ * 截止边界，不是标题里的字。不吃掉它，标题里就剩半句「前把预算表…」「前发
+ * 钉钉…」。
+ *
+ * 原来只在「月底」「周末」两条上吃过（`(?:之?前)?`），当时的判据写着
+ * 「『明天前』『下周三前』没人这么说」。**实测这句话是错的**：周五前 / 周三
+ * 以前 / 明天前 / 12 月 18 日前 都是日常说法，拿它们打一句，标题就烂半句。
+ * 现在统一成这一个尾巴，挂在认日期 / 时刻的那些规则后面。**不是每一条都接**：
+ * `后天` / `大后天`、裸的 `下个月` 和「N 天后 / N 周后 / N 个月后 / N 年后」这几支，
+ * 以及「半小时后」那一批还没接——它们后面的「前」目前仍会留在标题里。
+ *
+ * **裸的「前」要防着跟后面的字组词**：前往、前后、前提、前面、前台、前门……
+ * 认错比不认糟得多（「明天前往上海」会被拆成「往上海」），所以后面跟这些字
+ * 时不吃。「之前」「以前」是两字词，不跟后面的字组词，照吃。
+ */
+const DEADLINE_TAIL = '\\s*(?:之前|以前|前(?![往后提面边夕期天年途门台排列进来去锋夜站街方者]))';
+
+/** 给一条「哪一天 / 几点」的规则接上截止助词的尾巴。非捕获组，分组序号不变。 */
+const withTail = (re: string): RegExp => new RegExp(`${re}(?:${DEADLINE_TAIL})?`);
+
 /** 「三」「十」「十二」「二十三」「23」→ 数字。认不出来返回 null。 */
 function cnNum(s: string): number | null {
   if (/^\d+$/.test(s)) return Number(s);
@@ -218,7 +241,7 @@ function takeDate(src: string, now: Date): { rest: string; part: DatePart | null
   const hit = (day: Date, label: string, period?: string) => { part = { day, label, period }; return true; };
 
   // 绝对日期：2026-08-25 / 2026年8月25日 / 8月25号 / 8/25
-  let rest = take(src, /(\d{4})[-/年](\d{1,2})[-/月](\d{1,2})[日号]?/, (m) => {
+  let rest = take(src, withTail('(\\d{4})[-/年](\\d{1,2})[-/月](\\d{1,2})[日号]?'), (m) => {
     const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
     // 2 月 30 日这种：Date 会溢出成 3 月 2 日，跟他写的不是一回事，宁可不认。
     if (d.getMonth() !== Number(m[2]) - 1) return false;
@@ -226,7 +249,7 @@ function takeDate(src: string, now: Date): { rest: string; part: DatePart | null
   });
   if (part) return { rest, part };
 
-  rest = take(rest, /(\d{1,2})[月/](\d{1,2})[日号]?/, (m) => {
+  rest = take(rest, withTail('(\\d{1,2})[月/](\\d{1,2})[日号]?'), (m) => {
     const [mon, day] = [Number(m[1]), Number(m[2])];
     if (mon < 1 || mon > 12 || day < 1 || day > 31) return false;
     let d = new Date(now.getFullYear(), mon - 1, day);
@@ -300,9 +323,9 @@ function takeDate(src: string, now: Date): { rest: string; part: DatePart | null
   if (part) return { rest, part };
   // 「明早」「今晚」这类：后一个字既是词的一部分，也是时段。整词吃掉、把时段
   // 交给下一步，见 `DatePart.period`。
-  rest = take(rest, /明([天日早晚])/, (m) => hit(startOfDay(now, 1), '明天', PERIOD_CHAR[m[1]]));
+  rest = take(rest, withTail('明([天日早晚])'), (m) => hit(startOfDay(now, 1), '明天', PERIOD_CHAR[m[1]]));
   if (part) return { rest, part };
-  rest = take(rest, /今([天日早晚])/, (m) => hit(startOfDay(now), '今天', PERIOD_CHAR[m[1]]));
+  rest = take(rest, withTail('今([天日早晚])'), (m) => hit(startOfDay(now), '今天', PERIOD_CHAR[m[1]]));
   if (part) return { rest, part };
 
   // 「周末」（仿滴答清单的自然语言识别）。**排在所有「周…」之前**：`下+周` 那条
@@ -312,7 +335,7 @@ function takeDate(src: string, now: Date): { rest: string; part: DatePart | null
   // 落在**周六**。「今天就是周六」算今天；**「今天是周日」也算今天**——周日本来
   // 就在周末里，把它推到六天之后不合常理，而那正是 `nextWeekday(…, 6, true)`
   // 会给出的答案。这是这个词唯一需要特判的一天。
-  rest = take(rest, /(下*)(?:这|本)?(?:周|星期|礼拜)末(?:之?前)?/, (m) => {
+  rest = take(rest, withTail('(下*)(?:这|本)?(?:周|星期|礼拜)末'), (m) => {
     const ahead = m[1].length * 7;
     const base = m[1].length === 0 && now.getDay() === 0
       ? startOfDay(now)
@@ -326,25 +349,26 @@ function takeDate(src: string, now: Date): { rest: string; part: DatePart | null
   // 少算一周，而且那个多出来的「下」原样留在标题里（实测「下下周三开会」变成
   // 一条叫「下开会」的任务）。用 `下+` 不用 `下{1,2}`：后者在「下下下周」上
   // 会犯一模一样的错，而按几个「下」乘几周本来就是这个说法的意思。
-  rest = take(rest, /(下+)(?:周|星期|礼拜)([一二三四五六日天])/, (m) =>
+  rest = take(rest, withTail('(下+)(?:周|星期|礼拜)([一二三四五六日天])'), (m) =>
     hit(startOfDay(nextWeekday(now, WEEKDAY[m[2]], false), (m[1].length - 1) * 7), `${m[1]}周${m[2]}`));
   if (part) return { rest, part };
   // 「周三」/「这周三」：最近的那个周三，今天就是周三就是今天。
   // 「周三」/「这周三」：最近的那个周三，今天就是周三就是今天。
-  rest = take(rest, /(?:这|本)?(?:周|星期|礼拜)([一二三四五六日天])/, (m) =>
+  rest = take(rest, withTail('(?:这|本)?(?:周|星期|礼拜)([一二三四五六日天])'), (m) =>
     hit(nextWeekday(now, WEEKDAY[m[1]], true), `周${m[1]}`));
   if (part) return { rest, part };
 
-  rest = take(rest, /(下+)(?:周|星期|礼拜)/, (m) => hit(startOfDay(now, 7 * m[1].length), `${m[1]}周`));
+  rest = take(rest, withTail('(下+)(?:周|星期|礼拜)'), (m) => hit(startOfDay(now, 7 * m[1].length), `${m[1]}周`));
   if (part) return { rest, part };
   // 「月底」。**排在「下个月」之前**：那条会把「下个月底」里的「下个月」先吃掉、
   // 把「底」留在标题里。落在那个月的最后一天——`setMonth(m + 1)` 之后取第 0 天
   // 就是上个月的末日，不用记每个月几天，也自动处理闰年二月。
   //
   // 顺手吃掉后面的「前」/「之前」（「月底前交表」）：日期是同一个，不吃的话那个
-  // 「前」会留在标题里变成「前交表」。**只有这两个模糊词这么做**——「明天前」
-  // 「下周三前」没人这么说，为它们也加一遍是在为不存在的说法写代码。
-  rest = take(rest, /(下*)(?:这|本)?个?月底(?:之?前)?/, (m) => {
+  // 「前」会留在标题里变成「前交表」。原来是这两个模糊词各写一份，判据是
+  // 「「明天前」「下周三前」没人这么说」——**那句话被实测推翻了**，现在统一走
+  // `DEADLINE_TAIL`（见上面那个常量的注释），这里不再自己拼尾巴。
+  rest = take(rest, withTail('(下*)(?:这|本)?个?月底'), (m) => {
     const d = new Date(now.getFullYear(), now.getMonth() + m[1].length + 1, 0);
     return hit(startOfDay(d), m[1] ? `${m[1]}个月底` : '月底');
   });
@@ -409,12 +433,12 @@ function takeTime(
 
   // 14:30 / 14：30
   const before = rest;
-  rest = take(rest, /(\d{1,2})\s*[:：]\s*(\d{2})/, (m) => build(Number(m[1]), Number(m[2]), `${m[1]}:${m[2]}`));
+  rest = take(rest, withTail('(\\d{1,2})\\s*[:：]\\s*(\\d{2})'), (m) => build(Number(m[1]), Number(m[2]), `${m[1]}:${m[2]}`));
   if (part) return { rest, part };
   rest = before;
 
   // 两点半 / 9点 / 十点十五分 / 3点整
-  rest = take(rest, new RegExp(`${NUM}\\s*[点時时](?:\\s*(半|一刻|整)|\\s*${NUM}\\s*分?)?`), (m) => {
+  rest = take(rest, withTail(`${NUM}\\s*[点時时](?:\\s*(半|一刻|整)|\\s*${NUM}\\s*分?)?`), (m) => {
     const h = cnNum(m[1]);
     if (h === null) return false;
     const min = m[2] === '半' ? 30 : m[2] === '一刻' ? 15 : m[2] === '整' ? 0 : m[3] ? cnNum(m[3]) : 0;

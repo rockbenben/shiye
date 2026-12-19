@@ -482,7 +482,7 @@ describe('CalendarView：只有时间段的会，在月视图上看得到也拖�
 
   it('**拖得动，而且改的是那场会**：`startAt`/`endAt` 一起挪、时长不变，不凭空补一个 `due`', async () => {
     const w = wiring();
-    const { container } = render(<CalendarView tasks={[MEETING]} {...w} />);
+    const { container } = render(<CalendarView tasks={[{ ...MEETING, reminders: [{ at: new Date(2026, 7, 20, 8).toISOString(), firedAt: null }] }]} {...w} />);
     const restore = installFullCalendarFakeLayout();
     try {
       const cells = [...container.querySelectorAll('.fc-daygrid-day')];
@@ -494,13 +494,14 @@ describe('CalendarView：只有时间段的会，在月视图上看得到也拖�
       // 文档注释），所以不断言具体日期，只断言这次写**是什么形状**：钟点分毫
       // 不变、日期真的变了、时长还是三小时、没有多出一个 due。
       await waitFor(() => expect(w.onPatch).toHaveBeenCalled());
-      const [id, patch] = w.onPatch.mock.calls.at(-1) as [string, Record<string, string>];
+      const [id, patch] = w.onPatch.mock.calls.at(-1)!;
       expect(id).toBe('m');
       expect(patch).not.toHaveProperty('due');
-      const s = new Date(patch.startAt), e = new Date(patch.endAt);
+      const s = new Date(patch.startAt!), e = new Date(patch.endAt!);
       expect([s.getHours(), s.getMinutes()]).toEqual([9, 0]);
       expect(s.getDate()).not.toBe(20);
       expect(e.getTime() - s.getTime()).toBe(3 * 3600_000);
+      expect(patch.reminders).toEqual([{ at: new Date(s.getTime() - 3600_000).toISOString(), firedAt: null }]);
     } finally { restore(); }
   });
 });

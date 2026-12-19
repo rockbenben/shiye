@@ -9,7 +9,7 @@ import { BoardConfigProvider } from '../ThemeProvider.js';
  * 服务不一定同一次提交，「测试连接」要能分清「连上了但不是办事师爷」和
  * 「连上了、是办事师爷、但版本对不上」，就得有这一份，不然永远只有二选一。
  */
-export const CLIENT_API_VERSION = 1;
+export const CLIENT_API_VERSION = 2;
 
 /**
  * 一次连接测试的结果。五选一，不是一个布尔值——`server/src/index.ts` 的

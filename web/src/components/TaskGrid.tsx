@@ -9,6 +9,7 @@ import { TaskCard, type DragHandleProps } from './TaskCard.js';
 import { TaskRow } from './TaskRow.js';
 import { hasPendingProposal, type ProposalWiring } from './ProposalNote.js';
 import { clickToSelection, type SelState } from '../lib/selection.js';
+import { useVisibleSelection } from '../lib/useVisibleSelection.js';
 import type { Density } from '../lib/density.js';
 import { useCancelStuckDrag } from '../lib/dnd.js';
 
@@ -110,6 +111,7 @@ export interface GridWiring {
    * 看不懂，见 task-3-brief 要点①。
    */
   selection?: SelState;
+  hideSingleHeading?: boolean;
   onSelectionChange?: (next: SelState) => void;
   /**
    * 'E' 键触发的编辑请求（批量操作的地基，见 2026-08-17-selection.md Task 4）。
@@ -446,7 +448,7 @@ const EMPTY_LINGER: Set<string> = new Set();
 
 export function TaskGrid({
   sections, now, empty, emptyFiltered, onPatch, onEditTask, onDelete, proposals, lists, allTasks, onDuplicate,
-  layout = 'stack', keepEmpty = false, onDropTo, selection, onSelectionChange,
+  layout = 'stack', keepEmpty = false, onDropTo, selection, onSelectionChange, hideSingleHeading = false,
   editRequestId, onEditRequestHandled, onOpenDetail, openDetailId, focusMinutes, breakMinutes, offline,
   onSkip, onBreakdown, onPromoteSubtask, density = 'card', compact,
   linger = EMPTY_LINGER,
@@ -555,10 +557,15 @@ export function TaskGrid({
   const withTasks = raw.map((s) => ({ ...s, tasks: bins.get(s.key)! }));
   const shown = keepEmpty ? withTasks : withTasks.filter((s) => s.tasks.length > 0);
 
+  const showTaskBodies = (s: GridSection) =>
+    Boolean(onDropTo || (hideSingleHeading && shown.length === 1) || !isFolded(s));
+
   // Shift 连选用的「屏幕上看到的顺序」——从 `shown` 摊平，不是从原始
   // `sections`/`tasks` 另算：`shown` 已经是钉组、去空组之后**真正会渲染**的
   // 那份，两份顺序只有在这里算才保证一致，见 Props.selection 的注释。
-  const orderedIds = shown.flatMap((s) => s.tasks.map((t) => t.id));
+  const orderedIds = shown.filter(showTaskBodies).flatMap((s) => s.tasks.map((t) => t.id));
+
+  useVisibleSelection(selection, onSelectionChange, orderedIds);
 
   // 拖到一半、被拖的那张卡从 sections() 里消失了（SSE 把它标成完成/删了/
   // 被 /expand 合并……都可能）——见 `lib/dnd.ts` `useCancelStuckDrag` 的
@@ -588,7 +595,7 @@ export function TaskGrid({
       selected: selection.ids.has(t.id),
       // 只在「已经选中了至少一张」时出现，全局共享同一个判断，
       // 不是每张卡各自决定——见 task-3-brief 要点②。
-      showCheckbox: selection.ids.size > 0,
+      showCheckbox: Boolean(selection.showCheckboxes || selection.ids.size > 0),
       onClick: (mods: { shift: boolean; ctrlOrMeta: boolean }) =>
         onSelectionChange(clickToSelection(selection, orderedIds, t.id, mods)),
     } : undefined;
@@ -633,6 +640,9 @@ export function TaskGrid({
         // 「编辑」和 'E' 键（TaskRow 内部也走 onEdit）是「我要改它」——
         // 后者直接把面板里那张卡开成表单，不让人开了面板再去翻一次 ⋯ 菜单。
         onEdit={openForEdit}
+        onDuplicate={onDuplicate}
+        onSkip={onSkip}
+        onBreakdown={onBreakdown}
         onDelete={onDelete}
         current={openDetailId != null && t.id === openDetailId}
         editRequested={t.id === editRequestId}
@@ -739,13 +749,15 @@ export function TaskGrid({
             `startFolded` 的含义跟着收窄成它本来该有的那个：**一开始是不是
             折着的**，不再兼职「能不能折」。判据在 `isFolded`，没点过的按
             `startFolded ?? false` 走，所以那两组照旧默认折着。 */}
-        <SectionHeading
-          section={s}
-          fold={{ folded: isFolded(s), onToggle: () => toggleFold(s) }}
-        />
+        {(!hideSingleHeading || shown.length !== 1) && (
+          <SectionHeading
+            section={s}
+            fold={{ folded: isFolded(s), onToggle: () => toggleFold(s) }}
+          />
+        )}
         {/* 折起来时整个列表不渲染，不是 `display: none`：那两百张卡连同它们
             各自的状态一起留在树里，折叠就只省了滚动、没省渲染。 */}
-        {!isFolded(s) && (
+        {showTaskBodies(s) && (
           <div className={density === 'row' ? 'ink-row-list' : 'ink-card-grid'} role="list">
             {s.tasks.map((t) => (
               <div role="listitem" key={t.id}>{renderTaskBody(t, undefined, s.briefTime)}</div>

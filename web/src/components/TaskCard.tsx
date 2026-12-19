@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { App as AntApp, Button, Card, Checkbox, DatePicker, Dropdown, Input, Space, Typography } from 'antd';
-import dayjs from 'dayjs';
+import { App as AntApp, Button, Card, Checkbox, DatePicker, Dropdown, Input, Select, Space, Typography } from 'antd';
+import dayjs, { type Dayjs } from 'dayjs';
 import type { DraggableAttributes, DraggableSyntheticListeners } from '@dnd-kit/core';
 import type { List, Status, Task, Subtask } from '../types.js';
 import { allTags, formatWhen, isStatus, isTaskOverdue, overdueMark, displayReminderAt, asArray, waitingQuietLabel, waitingText, parkedQuietLabel, notStarted, CONTEXT_LABEL, STATUSES, STATUS_LABEL, STATUS_MOVES, STATUS_HINT, multiDayLabel } from '../lib/taskView.js';
@@ -12,8 +12,9 @@ import { clearDraft, stashDraft, takeDraft } from '../lib/draftStash.js';
 import { blockingAncestor, childProgress, parentOf, parentOptionsFor, promoteSubtask } from '../lib/hierarchy.js';
 import { sectionNames } from '../lib/grouping.js';
 import { POSTPONE_MIN } from '../lib/suggest.js';
-import { listLabel } from '../lib/listIcon.js';
+import { fileableLists, listLabel } from '../lib/listIcon.js';
 import { decodeTaskMenu, taskMenuItems } from '../lib/taskMenu.js';
+import { rescheduleDayPatch, rescheduleKeepsReminders } from '../lib/reschedule.js';
 import { deleteOneConfirm } from '../lib/deleteConfirm.js';
 import { BoardConfigProvider } from '../ThemeProvider.js';
 import { TaskFields, PRI_LABEL, TIME_FORMAT, type TaskDraft } from './TaskFields.js';
@@ -324,11 +325,12 @@ interface CardProps {
    * 三件事（做没做完、什么时候、写了什么）提到手边。
    */
   detail?: boolean;
+  renderDetailHeader?: (actions: ReactNode) => ReactNode;
 }
 
 export function TaskCardImpl({
   t, now, lists, allTasks, onDuplicate, onPromoteSubtask, onSkip, onBreakdown, onPatch, onEditTask, onDelete, onEditingChange, move, proposals, rank, showNote, drag, select,
-  autoEdit, onAutoEdited, focusMinutes = 25, breakMinutes = 0, offline = false, briefTime = false, detail = false, habitLine,
+  autoEdit, onAutoEdited, focusMinutes = 25, breakMinutes = 0, offline = false, briefTime = false, detail = false, renderDetailHeader, habitLine,
 }: CardProps) {
   const { message, modal } = AntApp.useApp();
   // 「跳过本次」能不能点，顺带就是要发的补丁——`null` 就是不该摆这个菜单项。
@@ -678,11 +680,20 @@ export function TaskCardImpl({
   const list = t.listId ? lists.find((l) => l.id === t.listId) : undefined;
 
   /**
-   * 「打标签」那一组的候选。从 `allTasks` 现算——它本来就在手上（层级记号也
+   * 详情里的标签字段和卡片菜单共用候选。从 `allTasks` 现算——它本来就在手上（层级记号也
    * 读它），不为这一组再穿一根 prop 下来。`useMemo` 是必要的而不是顺手：
    * 菜单的 `items` 每次渲染都重算一遍，不 memo 就是每张卡每一帧扫一遍全表。
    */
   const tagChoices = useMemo(() => (allTasks ? allTags(allTasks) : []), [allTasks]);
+  const confirmDelete = () => {
+    modal.confirm({
+      ...deleteOneConfirm(t, allTasks ?? [t]),
+      okText: '删除',
+      cancelText: '取消',
+      okButtonProps: { danger: true },
+      onOk: () => onDelete(t.id),
+    });
+  };
 
   /**
    * ⋯ 菜单那份配置。**提出来是因为它现在有两个入口**：右上角那颗 ⋯，和在
@@ -690,13 +701,14 @@ export function TaskCardImpl({
    * 等着「右键菜单比 ⋯ 少一项」这种事发生。
    */
   const cardMenu = {
+    triggerSubMenuAction: 'click' as const,
     // 菜单本身在 lib/taskMenu.ts——**卡片和紧凑行共用同一份**。原来这一整块
     // 是就地写的，于是行那边的 ⋯ 一直只有「今天」视图里的上下移，别的视图
     // 里点了什么都不发生。
     // `canSkip: !!onSkip`，跟旁边的 `canDuplicate` 同一个口径——**没接线就不出
     // 这一项**。原来写死 `true`，于是没接 `onSkip` 的视图照样出「跳过」，点下去
     // 退回那条普通 patch，被记成一次拖延，而提示语一模一样，分不出来。
-    items: taskMenuItems(t, { lists, now, canDuplicate: !!onDuplicate, canSkip: !!onSkip, canBreakdown: !!onBreakdown, tags: tagChoices }),
+    items: taskMenuItems(t, { lists, now, detail, canDuplicate: !!onDuplicate, canSkip: !!onSkip, canBreakdown: !!onBreakdown, tags: tagChoices }),
     onClick: ({ key }: { key: string }) => {
       const action = decodeTaskMenu(key, t, now);
       if (!action) return;
@@ -730,25 +742,27 @@ export function TaskCardImpl({
       // `canXxx`）：以后再加一种 kind，漏接的后果是「点了没反应」，不是
       // 「弹一个删除确认框、确认一下任务就没了」——`TaskRow` 那边为这件事
       // 栽过一次，实测复现过（见那个文件里同一条注释）。
-      if (action.kind !== 'delete') return;
-      // 删除要先问一句——即便现在有垃圾箱兜底、点错了能在那边
-      // 还原回来，这仍然是这张卡上分量最重的一步，不该一个误触
-      // 就直接发生。这句顺便指一下「搁置」：多数想删的时刻其实
-      // 是「暂时不想看见它」，那条路更轻。
-      // 用 modal.confirm 不用 Popconfirm：动作是从菜单项发起的，
-      // 菜单这时候已经收起来了，没有可以挂气泡的锚点。
-      // **文案在 lib/deleteConfirm.ts**，不在这儿手写：这句原来
-      // 是三份一字不差的复制（这里、TaskRow、批量那条），而
-      // 「子任务不会跟着删」那半句要是只补一处，另外两处就继续瞒着。
-      modal.confirm({
-        ...deleteOneConfirm(t, allTasks ?? [t]),
-        okText: '删除',
-        cancelText: '取消',
-        okButtonProps: { danger: true },
-        onOk: () => onDelete(t.id),
-      });
+      if (action.kind === 'delete') confirmDelete();
     },
   };
+  const moreActionsRef = useRef<HTMLAnchorElement | HTMLButtonElement>(null);
+  const moreActions = (
+    <Dropdown
+      trigger={['click']}
+      autoFocus
+      menu={{
+        ...cardMenu,
+        onKeyDown: (event) => {
+          // 子菜单先处理自己的 Esc，主菜单关闭时把焦点交回 ⋯。
+          if (event.key === 'Escape' && !event.isPropagationStopped()) {
+            queueMicrotask(() => moreActionsRef.current?.focus({ preventScroll: true }));
+          }
+        },
+      }}
+    >
+      <Button ref={moreActionsRef} size="small" type="text" className="ink-task-more" aria-haspopup="menu" aria-label={`「${t.title}」的更多操作`}>⋯</Button>
+    </Dropdown>
+  );
 
   // 多级任务的两个记号。`allTasks` 没给就都是空——见那条 prop 的注释。
   const parent = allTasks ? parentOf(t, allTasks) : undefined;
@@ -764,7 +778,7 @@ export function TaskCardImpl({
     // touch-action: pan-y——横向手势交给我们，纵向照旧由浏览器滚页面，
     // 不然手机上想往下滚会被卡片吃掉。
     <div
-      className={`ink-swipe${dx !== 0 ? ' ink-swipe-active' : ''}`}
+      className={`ink-swipe${detail ? ' ink-swipe-detail' : ''}${dx !== 0 ? ' ink-swipe-active' : ''}`}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={endSwipe}
@@ -833,6 +847,7 @@ export function TaskCardImpl({
         startEdit();
       }}
       onKeyDown={select ? (e) => {
+        if (e.defaultPrevented || !e.currentTarget.contains(e.target as Node)) return;
         if (draft) return;
         if (e.key !== 'x' && e.key !== 'X' && e.key !== ' ') return;
         if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -858,11 +873,18 @@ export function TaskCardImpl({
           {target.label}
         </span>
       )}
+    {detail && renderDetailHeader?.(!draft && (
+      <Space size={4} wrap>
+        <Button size="small" onClick={startEdit}>编辑</Button>
+        {moreActions}
+        <Button size="small" type="text" danger onClick={confirmDelete}>删除</Button>
+      </Space>
+    ))}
     {/* 整张卡右键 = 那份 ⋯ 菜单，落在指针处（antd 的 `contextMenu` trigger
         自己定位）。**跟 ⋯ 是同一个 `menu` 对象**，两个入口一份契约。
         编辑态里关掉（`trigger={[]}`）：那时候整张卡是个表单，在备注框里点
         右键要的是浏览器自己的复制/粘贴，不是任务菜单。 */}
-    <Dropdown menu={cardMenu} trigger={draft ? [] : ['contextMenu']}>
+    <Dropdown menu={cardMenu} trigger={draft ? [] : ['contextMenu']} autoFocus>
     <Card
       size="small"
       // 选中态的记号是这条 className，不是群青——群青是配给制，只标 AI 产出
@@ -886,6 +908,7 @@ export function TaskCardImpl({
       // ——卡里本来就有勾选圈/标题/⋯/↑↓/番茄钟五六个 Tab 停靠点，把卡片自己也
       // 塞进 Tab 序会让纯键盘用户每走一条多按几下。
       data-task-id={t.id}
+      data-task-selectable={select ? '' : undefined}
       tabIndex={-1}
       {...dropProps}
     >
@@ -1054,8 +1077,20 @@ export function TaskCardImpl({
                     // 跟卡片上那个键名、跟建议详情里那个字段名同一个词。
                     aria-label="截止日期"
                     placeholder="设置日期"
+                    renderExtraFooter={() => "只改截止，提醒保留原时间"}
                     value={t.due ? dayjs(t.due) : null}
                     onChange={(d) => onPatch(t.id, { due: d ? d.toISOString() : null })}
+                  />
+                  <DatePicker<Dayjs>
+                    className="ink-dt-reschedule"
+                    size="small"
+                    aria-label="整条改期"
+                    placeholder="整条改期"
+                    value={null}
+                    allowClear={false}
+                    needConfirm
+                    renderExtraFooter={() => rescheduleKeepsReminders(t) ? "首次设日期，提醒保留原时间" : "时间段和提醒一起移动"}
+                    onChange={(d) => { if (d) onPatch(t.id, rescheduleDayPatch(t, d.toDate(), now)); }}
                   />
                 </BoardConfigProvider>
                 {/* 优先级旗靠右（`.ink-dt-flag` 自己 margin-left: auto，不写成
@@ -1291,6 +1326,35 @@ export function TaskCardImpl({
               )
             )}
 
+            {detail && (
+              <div className="ink-dt-classification">
+                <label className="ink-dt-list-field">
+                  <span>清单</span>
+                  <select
+                    className="ink-list-select"
+                    value={list?.id ?? ''}
+                    onChange={(e) => onPatch(t.id, { listId: e.target.value || null })}
+                  >
+                    <option value="">未归类</option>
+                    {fileableLists(lists, t.listId).map((l) => (
+                      <option key={l.id} value={l.id}>{l.name}</option>
+                    ))}
+                  </select>
+                </label>
+                <div className="ink-dt-tags-field">
+                  <span aria-hidden="true">标签</span>
+                  <Select
+                    aria-label="标签"
+                    mode="tags"
+                    size="small"
+                    placeholder="添加标签"
+                    value={t.tags}
+                    options={tagChoices.map((tag) => ({ value: tag, label: tag }))}
+                    onChange={(tags: string[]) => onPatch(t.id, { tags: [...new Set(tags.map((tag) => tag.trim()).filter(Boolean))] })}
+                  />
+                </div>
+              </div>
+            )}
             {/* 多级任务（仿滴答清单）的两个记号。**只在有 allTasks 时才画**，
                 见那条 prop 的注释。
                 子任务：说清它属于谁——平铺列表里子任务紧跟在父亲后面
@@ -1303,9 +1367,7 @@ export function TaskCardImpl({
             {/* 清单名前一个 6px 实心圆点，颜色跟左边那条竖条一样；名字本身是
                 石墨黑——规格「第三条通道」：分类色只出现在 background/fill，
                 不上字。 */}
-            {/* `!detail`：详情面板把「这条归在哪个清单」摆到了整栏最底下那一条
-                （仿滴答清单，见 TaskDetail.tsx 的页脚）——同一个事实在一栏里
-                出现两次，第二次就只是噪音。 */}
+            {/* 详情面板的清单和标签可就地修改。 */}
             {!detail && list && (
               <span className="ink-list-name">
                 {/* 跟侧栏同一条：名字前面的 emoji 当图标、替掉圆点，
@@ -1317,7 +1379,7 @@ export function TaskCardImpl({
               </span>
             )}
 
-            {t.tags.length > 0 && (
+            {!detail && t.tags.length > 0 && (
               <div className="ink-tag-row">
                 {t.tags.map((x) => <span className="ink-tag-chip" key={x}>{x}</span>)}
               </div>
@@ -1683,9 +1745,7 @@ export function TaskCardImpl({
             「进行中」卡六个控件要 372px、三列网格下可用 317px），配合
             theme.css 里按钮横向内边距 7→4 才回到一行。见 .ink-rank-moves
             下面那节的量测记录。 */}
-        {/* 详情面板里挂 `.ink-dt-actions`：那一行不折，卡片档削出来的 4px 内边距
-            在面板里挤成一坨，界行也不该压在卡片上。判据和数在 theme.css 那条
-            「详情面板里那一排动作，是另一套尺寸」的注释里。 */}
+        {/* 详情的动作可以换行，按钮保留比网格卡更宽的内边距。 */}
         <Space size={4} wrap align="center" className={detail ? 'ink-dt-actions' : undefined}>
           {/* 状态角标搬到了标题行（旗和钉旁边）——它是「这张卡是什么」那一类，
               不是动作；搬走后「进行中」卡在窄网格下不再折出孤儿第二行。
@@ -1711,7 +1771,7 @@ export function TaskCardImpl({
           ) : (
             <>
               {detail
-                ? moves.map((m) => (
+                ? moves.filter((m) => m.to !== ringTo).map((m) => (
                   <Button key={m.to} size="small" onClick={() => onPatch(t.id, { status: m.to })}>
                     {m.label}
                   </Button>
@@ -1721,25 +1781,7 @@ export function TaskCardImpl({
                     {advance.label}
                   </Button>
                 )}
-              {/* 「编辑」「删除」收进这颗 ⋯，不再各占一颗按钮。
-                  卡片网格化之后一张卡最窄只有 358px（2560 下六列），而一张
-                  待办卡摆着状态角标 + 两步状态动作 + 编辑 + 删除 + 上下移动
-                  共六个控件，实测 2560 下每一张的按钮都要折成两行——屏幕最宽
-                  的时候按钮反而放不下。收起这两颗之后一行装得下。
-                  顺带把删除这个分量最重的动作从一等位置挪走：它原本紧挨着
-                  「编辑」，两颗都是文字按钮、只差一个字宽——删除现在会先进
-                  垃圾箱、不是没有退路，但误触的代价还是不该跟「编辑」一样轻。
-
-                  **它摆在计时器前面**：卡片档那两颗「番茄钟」「正计时」常态
-                  是收起来的（见 .ink-hover-only），一个看不见还占位的组放在
-                  中间，会把 ⋯ 顶出一段空白；放在行尾，空白落在最右边，读起来
-                  就是一排正常的工具条。**详情面板里它又被挪回行尾**（那两颗常
-                  驻，上面那段理由不成立）——DOM 顺序不动，靠 theme.css 里
-                  `.ink-dt-actions .ant-space-item:has(.ink-task-more)` 的
-                  `order`。 */}
-              <Dropdown trigger={['click']} menu={cardMenu}>
-                <Button size="small" type="text" className="ink-task-more" aria-label={`「${t.title}」的更多操作`}>⋯</Button>
-              </Dropdown>
+              {!detail && moreActions}
               {/* 番茄钟：规格「卡片上一个『番茄钟』，倒计时结束往该任务的
                   focusSessions 追加一条」。**追加不是覆盖**——onComplete 拿到
                   的只是这一轮新产出的那一条，把它跟已有的 focusSessions 拼起来

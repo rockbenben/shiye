@@ -78,6 +78,7 @@ export function BatchBar({
       <span className="ink-batch-count">已选中 {count} 条</span>
 
       <Dropdown
+        autoFocus
         trigger={['click']}
         menu={{
           items: STATUSES.map((s) => ({ key: s, label: STATUS_LABEL[s] })),
@@ -135,6 +136,7 @@ export function BatchBar({
       />
 
       <Dropdown
+        autoFocus
         trigger={['click']}
         menu={{
           items: PRI_MENU.map((p) => ({ key: String(p.v), label: p.label })),
@@ -149,6 +151,7 @@ export function BatchBar({
           「不分情境」排最后，不在五档里插队：它是「取消情境」这个动作，不是
           第六个情境——跟 PRI_MENU 把「无」摆在末尾是同一条。 */}
       <Dropdown
+        autoFocus
         trigger={['click']}
         menu={{
           items: [
@@ -164,13 +167,14 @@ export function BatchBar({
       {/* 日期这一维原来整个不在批量操作条上——而「把这五条一起推到明天」正是
           最需要批量的动作之一（滴答清单把它排在批量编辑的第一项）。 */}
       <Dropdown
+        autoFocus
         trigger={['click']}
         menu={{
           items: BATCH_RESCHEDULE.map((k) => ({ key: k, label: RESCHEDULE_LABEL[k] })),
           onClick: ({ key }) => onReschedule(key as RescheduleTo),
         }}
       >
-        <Button size="small">改期</Button>
+        <Button size="small" title="已有任务时间时，提醒随任务一起移动">整条改期</Button>
       </Dropdown>
 
       {/* 「改到某天…」：这一档**只在批量条上有，单条的 ⋯ 菜单里没有**——单条
@@ -183,12 +187,13 @@ export function BatchBar({
         allowClear={false}
         aria-label="改到某天"
         placeholder="改到某天…"
+        renderExtraFooter={() => "已有任务时间时，提醒随任务一起移动"}
         onChange={(d) => { if (d) onRescheduleDay(d.toDate()); }}
       />
 
       {/* 「推迟一小时」单独一颗按钮、不收进「改期」里：它是应付「临时插了个
           会」的当场动作，多一次点开菜单就失去意义了。 */}
-      <Button size="small" onClick={() => onPostpone(POSTPONE_MINUTES)}>推迟 1 小时</Button>
+      <Button size="small" title="时间段和提醒一起移动" onClick={() => onPostpone(POSTPONE_MINUTES)}>推迟 1 小时</Button>
 
       <Button size="small" danger onClick={onDelete}>删除</Button>
       <Button size="small" onClick={onClear}>取消选择</Button>

@@ -190,9 +190,7 @@ export const api = {
   // 离线不支持——见 lib/dataSource.ts 模块注释「settings 为什么走
   // offlineUnsupported 不是伪造默认值」（task-2-report 修复轮 2 C2）：
   // GET /api/settings 读到的是桌面那台机器的 device.json，伪造一份默认值
-  // 当答案返回，调用方分辨不出这是真的还是假的——App.tsx 的 reload() 会把
-  // 它塞进 state，界面显示的是假数据但看起来完全正常，用户改一下再保存
-  // 还会把假数据整份 PUT 回服务端、覆盖掉桌面真实的 webhookUrl 之类。
+  // 当答案返回，设置页会把伪造值展示成真实配置。
   settings: () => route(() => req<Settings>('/api/settings'), offlineUnsupported('读取设置')),
   /** AI 能不能开工；只读，离线时明确报错，不伪造 ready。 */
   aiStatus: () => route(() => req<AiReadiness>('/api/ai/status'), offlineUnsupported('检查 AI')),
@@ -204,8 +202,8 @@ export const api = {
   /** 整表导出：`/api/export` 返回含回顾历史的快照（`import.ts` 的 `readBackupSnapshot()`），
    * 形状跟「导入数据」收的那份、以及导入前的回滚备份一模一样。 */
   exportData: () => route(() => req<unknown>('/api/export'), offlineUnsupported('导出数据')),
-  saveSettings: (s: Settings) => route(
-    () => req<Settings>('/api/settings', { method: 'PUT', body: body(s) }),
+  saveSettings: (changes: Partial<Settings>) => route(
+    () => req<Settings>('/api/settings', { method: 'PATCH', body: body(changes) }),
     offlineUnsupported('保存设置'),
   ),
 
@@ -359,8 +357,8 @@ export const api = {
   /** 清空垃圾箱。**离线不做**，跟单条彻底删除同一档：这是不可逆的破坏性
    *  操作，而离线时垃圾箱里只看得见离线删掉的那几条——在一份不完整的列表上
    *  按「清空」，人以为清掉的是全部。 */
-  purgeAllTrash: () => route(
-    () => req<{ purged: number }>('/api/trash', { method: 'DELETE' }),
+  purgeAllTrash: (confirmed: Pick<TrashItem, 'id' | 'deletedAt'>[]) => route(
+    () => req<{ purged: number }>('/api/trash/purge', { method: 'POST', body: body(confirmed) }),
     offlineUnsupported('清空垃圾箱'),
   ),
 

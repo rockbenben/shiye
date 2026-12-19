@@ -78,6 +78,7 @@ describe('TodayView：成员资格——只装过期/今天提醒/今天截止�
     expect(screen.getByText('今天提醒')).toBeDefined();
     expect(screen.getByText('今天截止')).toBeDefined();
     expect(screen.queryByText('明天截止')).toBeNull();
+    expect(document.querySelector('.ink-today-summary')).toBeNull();
   });
 
   it('done 和 later 都不出现，哪怕过期或者今天截止', () => {
@@ -921,7 +922,7 @@ describe('TodayView：行档下手动排序仍然有效（task-5 上限断言）
 
     const first = trow(0);
     fireEvent.mouseEnter(first);
-    fireEvent.click(within(first).getByRole('button', { name: /更多操作/ }));
+    fireEvent.click(within(first).getByRole('button', { name: '调整顺序' }));
     fireEvent.click(within(first).getByRole('button', { name: '下移' }));
 
     await waitFor(() => expect(onReorder).toHaveBeenCalledWith([
@@ -935,7 +936,7 @@ describe('TodayView：行档下手动排序仍然有效（task-5 上限断言）
 
     const second = trow(1);
     fireEvent.mouseEnter(second);
-    fireEvent.click(within(second).getByRole('button', { name: /更多操作/ }));
+    fireEvent.click(within(second).getByRole('button', { name: '调整顺序' }));
     fireEvent.click(within(second).getByRole('button', { name: '上移' }));
 
     await waitFor(() => expect(onReorder).toHaveBeenCalledWith([
@@ -947,7 +948,7 @@ describe('TodayView：行档下手动排序仍然有效（task-5 上限断言）
     render(<AntApp><TodayView lists={[]} tasks={three()} now={NOW} onPatch={noop} onEditTask={noopAsync} onDelete={noop} onReorder={noopReorder} density="row" /></AntApp>);
     const first = trow(0);
     fireEvent.mouseEnter(first);
-    fireEvent.click(within(first).getByRole('button', { name: /更多操作/ }));
+    fireEvent.click(within(first).getByRole('button', { name: '调整顺序' }));
     expect((within(first).getByRole('button', { name: '上移' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
@@ -982,7 +983,7 @@ describe('TodayView：行档下手动排序仍然有效（task-5 上限断言）
 
     const first = trow(0);
     fireEvent.mouseEnter(first);
-    fireEvent.click(within(first).getByRole('button', { name: /更多操作/ }));
+    fireEvent.click(within(first).getByRole('button', { name: '调整顺序' }));
     const down = within(first).getByRole('button', { name: '下移' }) as HTMLButtonElement;
     down.focus();
     fireEvent.click(down);

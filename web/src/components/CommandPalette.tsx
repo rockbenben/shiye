@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { Modal } from 'antd';
+import { isComposingKey } from '../lib/keymap.js';
 
 /**
  * 面板里的命令分四档，每档一个小标题。
@@ -26,6 +27,7 @@ export interface Command {
   label: string;
   hint?: string;
   group: CommandGroup;
+  takesFocus?: boolean;
   run: () => void;
 }
 
@@ -47,48 +49,48 @@ interface Props {
  */
 export function CommandPalette({ open, commands, onClose }: Props) {
   const [query, setQuery] = useState('');
-  const [activeIndex, setActiveIndex] = useState(0);
+  const [activeKey, setActiveKey] = useState<string | null>(null);
+  const pendingFocusAction = useRef<Command['run'] | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  // 每次打开都是一次新的检索：上次的残留查询字/高亮位置不该带进来。
+  // 先按分档排序，同一档保留调用方的顺序。
+  const ordered = useMemo(() => [...commands].sort((a, b) =>
+    COMMAND_GROUPS.findIndex((g) => g.key === a.group)
+    - COMMAND_GROUPS.findIndex((g) => g.key === b.group)), [commands]);
+
   useEffect(() => {
-    if (open) {
-      setQuery('');
-      setActiveIndex(0);
-    }
+    if (!open) return;
+    setQuery('');
+    setActiveKey(ordered[0]?.key ?? null);
+    pendingFocusAction.current = null;
   }, [open]);
 
-  // 过滤后按档排一遍。`Array.prototype.sort` 是稳定的，所以同一档里还是调用方
-  // 传进来的顺序（去处那一段的数字键徽章就靠这个不动）；而档的先后由
-  // `COMMAND_GROUPS` 说了算，不跟着构造顺序走——构造顺序一变，屏幕上就会冒出
-  // 两个「动作」小标题，中间还隔着别档的东西。
-  const filtered = useMemo(
-    () => commands
-      .filter((c) => c.label.toLowerCase().includes(query.toLowerCase()))
-      .sort((a, b) => COMMAND_GROUPS.findIndex((g) => g.key === a.group)
-        - COMMAND_GROUPS.findIndex((g) => g.key === b.group)),
-    [commands, query],
-  );
+  const filterCommands = (value: string) => {
+    const needle = value.toLowerCase();
+    return ordered.filter((command) => command.label.toLowerCase().includes(needle));
+  };
+  const filtered = filterCommands(query);
+  const activeIndex = filtered.findIndex((command) => command.key === activeKey);
 
-  const runAt = (i: number) => {
-    const cmd = filtered[i];
-    // 没匹配上任何命令时 filtered 是空数组，filtered[i] 是 undefined——
-    // 什么都不做，不能落到 filtered[0] 或者别的兜底上。
-    if (!cmd) return;
+  const run = (command?: Command) => {
+    if (!command) return;
+    if (command.takesFocus) pendingFocusAction.current = command.run;
     onClose();
-    cmd.run();
+    if (!command.takesFocus) command.run();
   };
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'ArrowDown') {
+    if (isComposingKey(e.nativeEvent)) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
-      if (filtered.length > 0) setActiveIndex((i) => (i + 1) % filtered.length);
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault();
-      if (filtered.length > 0) setActiveIndex((i) => (i - 1 + filtered.length) % filtered.length);
+      if (filtered.length === 0) return;
+      const direction = e.key === 'ArrowDown' ? 1 : -1;
+      const from = activeIndex < 0 && direction < 0 ? 0 : activeIndex;
+      const next = (from + direction + filtered.length) % filtered.length;
+      setActiveKey(filtered[next].key);
     } else if (e.key === 'Enter') {
       e.preventDefault();
-      runAt(activeIndex);
+      run(filtered[activeIndex]);
     }
   };
 
@@ -106,7 +108,14 @@ export function CommandPalette({ open, commands, onClose }: Props) {
       // 这个节点，autoFocus 不会重新触发。afterOpenChange 是 antd 官方给的
       // 「打开动画结束后」回调，每次打开都会重新调用，不依赖挂载时机。
       afterOpenChange={(nowOpen) => {
-        if (nowOpen) inputRef.current?.focus();
+        if (nowOpen) {
+          inputRef.current?.focus();
+        } else {
+          // 弹窗把焦点交回入口之后，新输入区才可以接住焦点。
+          const action = pendingFocusAction.current;
+          pendingFocusAction.current = null;
+          action?.();
+        }
       }}
     >
       <input
@@ -121,14 +130,13 @@ export function CommandPalette({ open, commands, onClose }: Props) {
         // 高亮那一条没有匹配（过滤成空列表）时不指向任何一个 option——
         // 指向一个不存在的 id 比「没有 aria-activedescendant」更容易让读屏
         // 软件念错。见下面 ink-cmd-empty 分支：这时列表本身也不渲染。
-        aria-activedescendant={filtered.length > 0 ? `ink-cmd-opt-${activeIndex}` : undefined}
+        aria-activedescendant={activeIndex >= 0 ? `ink-cmd-opt-${activeIndex}` : undefined}
         placeholder="输入命令…"
         value={query}
         onChange={(e) => {
-          setQuery(e.target.value);
-          // 过滤之后高亮必须落回第一条——不然过滤剩两条、高亮却停在第 5 位，
-          // 按 Enter 会跑一条屏幕上根本看不见的命令。
-          setActiveIndex(0);
+          const value = e.target.value;
+          setQuery(value);
+          setActiveKey(filterCommands(value)[0]?.key ?? null);
         }}
         onKeyDown={onKeyDown}
       />
@@ -154,7 +162,7 @@ export function CommandPalette({ open, commands, onClose }: Props) {
                 role="option"
                 aria-selected={i === activeIndex}
                 className={i === activeIndex ? 'ink-cmd-item ink-cmd-item-active' : 'ink-cmd-item'}
-                onClick={() => runAt(i)}
+                onClick={() => run(c)}
               >
                 <span>{c.label}</span>
                 {c.hint && <span className="ink-cmd-key">{c.hint}</span>}

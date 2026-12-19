@@ -227,7 +227,7 @@ describe('BatchBar：改期 / 推迟', () => {
     const w = wire();
     render(<NoMotion><AntApp><BatchBar {...w} /></AntApp></NoMotion>);
 
-    fireEvent.click(btnIn(document.body, '改期'));
+    fireEvent.click(btnIn(document.body, '整条改期'));
     const item = await waitFor(() => {
       const hit = [...document.querySelectorAll('.ant-dropdown-menu-item')]
         .find((e) => e.textContent?.replace(/\s/g, '') === '明天');
@@ -240,7 +240,7 @@ describe('BatchBar：改期 / 推迟', () => {
 
   it('「改期」里没有「去掉截止时间」——批量清空所有选中任务的截止时间，误点的代价比单条大一个量级，而它没有垃圾箱兜底', async () => {
     render(<NoMotion><AntApp><BatchBar {...wire()} /></AntApp></NoMotion>);
-    fireEvent.click(btnIn(document.body, '改期'));
+    fireEvent.click(btnIn(document.body, '整条改期'));
     await waitFor(() => expect(document.querySelectorAll('.ant-dropdown-menu-item').length).toBeGreaterThan(0));
     const labels = [...document.querySelectorAll('.ant-dropdown-menu-item')].map((e) => e.textContent);
     expect(labels).not.toContain('去掉截止时间');

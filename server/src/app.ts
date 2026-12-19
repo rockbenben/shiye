@@ -14,13 +14,13 @@ import {
   newTask, nowIso, paths,
   readCountdowns, readFolders, readInbox, readInsights, readLists, readProposals, readSettings, readTasks, readTrash,
   writeCountdowns, writeFolders, writeInbox, writeInsights, writeLists, writeProposals, writeSettings, writeTask, writeTasks, writeTrash,
-  type AiEndpoint, type Countdown, type Folder, type InboxItem, type List, type Settings, type Task,
+  type AiEndpoint, type Countdown, type Folder, type InboxItem, type List, type Settings, type Task, type TrashItem,
 } from './store.js';
 import type { Bus } from './events.js';
 import { localDay, todayProgress } from './dailySummary.js';
 import { analyzeWorklog, isWorklogDate, readWorklog, saveWorklogConfig, validateWorklogConfig } from './worklog.js';
 import { WORKLOG_PERIODS, type WorklogPeriod, type WorklogState, type WorklogView } from './worklogTypes.js';
-import { caseClashIn, isSafeId, writeConflictCopy } from './entityStore.js';
+import { caseClashIn, deleteOne, isSafeId, readOne, writeConflictCopy } from './entityStore.js';
 import { checkPushEntries, decidePush, type PushEntry, type PushKind, type PushKindResult } from './push.js';
 import { applyImport, checkKeysAndIds, checkShapes, readBackupSnapshot, type ImportPayload } from './import.js';
 import { listAllConflicts, listAllBroken } from './conflicts.js';
@@ -33,7 +33,7 @@ import { maskKey, testAi, type Fetcher } from './aiApi.js';
 import { aiReadiness } from './aiStatus.js';
 import { mergeEndpoint, sanitizeSettings } from './settings.js';
 import { skipPatch } from './repeat.js';
-import { checkTaskPatch, isSettled, sanitizeProposalPatch } from './task.js';
+import { checkTaskMutationPatch, checkTaskPatch, isSettled, sanitizeProposalPatch, type TaskMutationPatch } from './task.js';
 import { INK_AI, checkFolderPatch, checkListPatch } from './list.js';
 import { checkCountdownPatch } from './countdown.js';
 import {
@@ -58,7 +58,7 @@ import {
  * 套路——一个整数常量的同步负担远小于一整个 interface，先不为它搭一份专门的
  * 跨包同步测试。
  */
-export const API_VERSION = 1;
+export const API_VERSION = 2;
 
 /**
  * CORS 只放行手机 WebView 的两个 origin：`http://localhost`——**现在唯一真的会发生
@@ -150,7 +150,7 @@ function contentDisposition(name: string): string {
  * `import { applyTaskPatch } from './app.js'`、按 2 个参数调用（断言落在
  * 「调用前」到「现在」区间），不许改，`now` 就得在这一层落回真实时钟。
  */
-export function applyTaskPatch(prev: Task, patch: Partial<Task>, now: string = nowIso()): Task {
+export function applyTaskPatch(prev: Task, patch: TaskMutationPatch, now: string = nowIso()): Task {
   return applyTaskPatchPure(prev, patch, now);
 }
 
@@ -817,7 +817,7 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
     // 说不出来。跟下面 parentId 那条同一个道理。
     const byId = new Map<string, Partial<Task>>();
     for (const e of raw) {
-      const r = checkTaskPatch(e.patch);
+      const r = checkTaskMutationPatch(e.patch);
       if (!r.ok) return c.json({ error: `${r.field} ${r.reason}`, field: r.field }, 400);
       byId.set(e.id as string, r.value);
     }
@@ -887,14 +887,14 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
   });
 
   app.patch('/api/tasks/:id', async (c) => {
-    const r = checkTaskPatch(await jsonBody(c));
+    const r = checkTaskMutationPatch(await jsonBody(c));
     if (!r.ok) return c.json({ error: `${r.field} ${r.reason}`, field: r.field }, 400);
     const patch = r.value;
     const all = readTasks();
     const i = all.findIndex((x) => x.id === c.req.param('id'));
     if (i < 0) return c.json({ error: '没有这个任务' }, 404);
 
-    // 两条落盘规则（改了提醒时间要清对应的已提醒的章、从 later/done 回到
+    // 两条落盘规则（改期时怎样沿用提醒的已发送时间、从 later/done 回到
     // todo 要清 order）都在 applyTaskPatch 里，跟「接受提议」那条路共用同一份。
     // 多级任务的三条完整性判据（挂到自己身上、父任务不存在、超过一层）——
     // 要看别的任务长什么样，校验器（只看得见这一份 patch）判不了，判在这儿。
@@ -1110,23 +1110,33 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
     return c.json(next.restored);
   });
 
-  /**
-   * 清空垃圾箱（仿滴答清单的「清空垃圾箱」）。
-   *
-   * 补的是一个只能一条条点的坑：垃圾箱**从来不会自己清**（这个应用不做
-   * 「30 天后自动清理」——那是在一个定时器上悄悄删他的数据，本地跑的工具
-   * 没有存储压力去换那个风险），于是删得越多它越长，而清掉两百条要点四百下。
-   *
-   * **附件跟着删**，跟单条那条一样：软删除不清附件目录，它们要活到彻底删除
-   * 这一步才真的没了。放在 `writeTrash` 之后——万一写盘抛错，一个附件文件
-   * 都还没删。
-   */
-  app.delete('/api/trash', (c) => {
-    const ids = readTrash().map((x) => x.id);
-    if (ids.length === 0) return c.json({ purged: 0 });
-    writeTrash([]);
-    for (const id of ids) removeAllAttachments(id);
-    return c.json({ purged: ids.length });
+  // 旧客户端发不出确认范围。新客户端也使用另一条路由，避免把名单误发给会全删的旧服务。
+  app.delete('/api/trash', (c) => c.json({ error: '请更新客户端，重新确认要清空的任务' }, 409));
+
+  app.post('/api/trash/purge', async (c) => {
+    const body = await jsonBody(c);
+    if (!Array.isArray(body)) return c.json({ error: '缺少已确认的垃圾箱条目' }, 400);
+    const confirmed = new Map<string, string>();
+    for (const raw of body) {
+      const entry = raw as { id?: unknown; deletedAt?: unknown } | null;
+      if (!entry || !isSafeId(entry.id) || typeof entry.deletedAt !== 'string'
+        || !Number.isFinite(Date.parse(entry.deletedAt))) {
+        return c.json({ error: '垃圾箱条目的 id 或删除时间无效' }, 400);
+      }
+      if (confirmed.has(entry.id)) return c.json({ error: '垃圾箱条目重复' }, 400);
+      confirmed.set(entry.id, entry.deletedAt);
+    }
+
+    const dir = paths().trash;
+    let purged = 0;
+    for (const [id, deletedAt] of confirmed) {
+      // 同一个任务还原后再次删除也属于下一次确认。
+      if (readOne<TrashItem>(dir, id)?.deletedAt !== deletedAt) continue;
+      deleteOne(dir, id);
+      removeAllAttachments(id);
+      purged++;
+    }
+    return c.json({ purged });
   });
 
   app.delete('/api/trash/:id', (c) => {
@@ -1395,11 +1405,11 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
    */
   app.get('/api/settings/export', (c) => c.json(readSettings(), 200, { 'Cache-Control': 'no-store' }));
 
-  app.put('/api/settings', async (c) => {
+  app.on(['PUT', 'PATCH'], '/api/settings', async (c) => {
     const body = (await jsonBody(c)) as Record<string, unknown> | null;
     if (!body) return c.json({ error: '请求体不是合法 JSON' }, 400);
     const stored = readSettings();
-    const next = sanitizeSettings(body, stored);
+    const next = sanitizeSettings(c.req.method === 'PATCH' ? { ...stored, ...body } : body, stored);
     writeSettings(next);
 
     /**

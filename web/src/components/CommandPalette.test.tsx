@@ -30,6 +30,31 @@ describe('CommandPalette', () => {
     await waitFor(() => expect(document.activeElement).toBe(input));
   });
 
+  it('关闭动画结束后才把焦点交给命令打开的输入区', async () => {
+    const onClose = vi.fn();
+    const command: Command = {
+      ...mk('随手记'),
+      takesFocus: true,
+      run: vi.fn(() => screen.getByLabelText('写记录').focus()),
+    };
+    const view = (open: boolean) => (
+      <NoMotion>
+        <button>打开面板</button><input aria-label="写记录" />
+        <CommandPalette open={open} commands={[command]} onClose={onClose} />
+      </NoMotion>
+    );
+    const { rerender } = render(view(false));
+    screen.getByRole('button', { name: '打开面板' }).focus();
+    rerender(view(true));
+    const input = await screen.findByPlaceholderText('输入命令…');
+    await waitFor(() => expect(document.activeElement).toBe(input));
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(command.run).not.toHaveBeenCalled();
+    rerender(view(false));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('写记录')));
+  });
+
   it('打字过滤——匹配 label，不区分大小写', async () => {
     const focus = mk('Focus Mode');
     const today = mk('切到「今天」');
@@ -38,6 +63,42 @@ describe('CommandPalette', () => {
     fireEvent.change(input, { target: { value: 'FOCUS' } });
     expect(screen.getByText('Focus Mode')).toBeTruthy();
     expect(screen.queryByText('切到「今天」')).toBeNull();
+  });
+
+  it('后台插入或移除命令时，回车只执行原来高亮的命令', async () => {
+    const today = mk('改到今天');
+    const tomorrow = mk('改到明天');
+    const list = mk('新清单', undefined, 'list');
+    const onClose = vi.fn();
+    const view = (commands: Command[]) => (
+      <NoMotion><CommandPalette open commands={commands} onClose={onClose} /></NoMotion>
+    );
+    const { rerender } = render(view([today, tomorrow]));
+    const input = await screen.findByPlaceholderText('输入命令…');
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+
+    rerender(view([list, today, tomorrow]));
+    expect(screen.getByRole('option', { name: '改到明天', selected: true })).toBeTruthy();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(tomorrow.run).toHaveBeenCalledTimes(1);
+
+    rerender(view([list, today]));
+    expect(input.hasAttribute('aria-activedescendant')).toBe(false);
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(today.run).not.toHaveBeenCalled();
+    expect(list.run).not.toHaveBeenCalled();
+  });
+
+  it('组字期间的回车交给输入法', async () => {
+    const command = mk('新任务');
+    const close = renderPalette(true, [command]);
+    const input = await screen.findByPlaceholderText('输入命令…');
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+    fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 });
+    expect(command.run).not.toHaveBeenCalled();
+    expect(close).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(command.run).toHaveBeenCalledTimes(1);
   });
 
   it('中文能匹配（「日历」搜得到）', async () => {

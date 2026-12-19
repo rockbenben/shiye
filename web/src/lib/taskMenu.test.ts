@@ -27,6 +27,16 @@ describe('taskMenuItems', () => {
     for (const k of ['edit', 'pin', 'due:today', 'pri:3', 'delete']) expect(ks, k).toContain(k);
   });
 
+  it('列表菜单把删除放在顶部，详情菜单只保留详情没有直接入口的命令', () => {
+    expect(keysOf(items()).slice(0, 2)).toEqual(['edit', 'delete']);
+    const detail = items({}, { detail: true, lists: LISTS, tags: ['工作'] });
+    expect(keysOf(detail)).toContain('due:today');
+    const labels = detail.flatMap((item) => 'label' in item ? [item.label] : []);
+    for (const label of ['编辑', '删除', '改状态', '移动到', '打标签']) {
+      expect(labels).not.toContain(label);
+    }
+  });
+
   it('置顶一个开关两种文案，不摆两项', () => {
     const label = (over: object) => (items(over).find((i) => 'key' in i && i.key === 'pin') as { label: string }).label;
     expect(label({})).toBe('置顶');
@@ -124,10 +134,16 @@ describe('taskMenuItems', () => {
     expect(grp.children.map((c) => ('key' in c ? c.key : ''))).toEqual(['move:doing', 'move:later']);
   });
 
-  it('「改状态」排在「改期」前面——先问这条还做不做，再问什么时候做', () => {
-    const at = (label: string) => items().findIndex((i) => 'children' in i && i.label === label);
-    expect(at('改状态')).toBeGreaterThanOrEqual(0);
-    expect(at('改状态')).toBe(at('改期') - 1);
+  it('编辑、删除和整条改期位于菜单顶部，清单和标签各有子菜单', () => {
+    const root = items({}, { lists: LISTS, tags: ['工作'] });
+    expect(root.slice(0, 3).map((item) => 'label' in item && item.label))
+      .toEqual(['编辑', '删除', '整条改期（含提醒）']);
+    expect(root.find((item) => 'key' in item && item.key === 'list')).toHaveProperty('children');
+    expect(root.find((item) => 'key' in item && item.key === 'tags')).toHaveProperty('children');
+  });
+  it('只有提醒的任务首次设日期时标明保留提醒', () => {
+    const menu = items({ reminders: [{ at: NOW().toISOString(), firedAt: null }] });
+    expect(menu).toContainEqual(expect.objectContaining({ key: 'reschedule', label: '改期（保留提醒）' }));
   });
 });
 
@@ -278,14 +294,10 @@ describe('taskMenuItems：让 AI 拆细', () => {
     expect(labels({ habit: false }, { canBreakdown: true })).toContain('让 AI 拆细');
   });
 
-  /**
-   * **摆在「编辑」正下面。** 它改的就是这条任务的内容（子任务），跟「编辑」是
-   * 同一类动作，只是他不自己写、让 AI 先起草。摆到「改期 / 优先级 / 情境 /
-   * 移动到」那一堆里会读成又一个字段开关。
-   */
-  it('紧跟在「编辑」后面，不埋进那些字段开关里', () => {
+  it('AI 拆细保留在菜单中，编辑和删除仍是前两项', () => {
     const ks = keysOf(items({}, { canBreakdown: true }));
-    expect(ks.indexOf('ai-breakdown')).toBe(ks.indexOf('edit') + 1);
+    expect(ks.slice(0, 2)).toEqual(['edit', 'delete']);
+    expect(ks).toContain('ai-breakdown');
   });
 
   /** 摆出来的时候，解码要真的给出 breakdown 这个 kind——不然上面那几条成了

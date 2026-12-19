@@ -47,6 +47,9 @@ export interface TaskRowProps {
   allTasks?: Task[];
   onEdit?: (id: string) => void;
   onDelete?: (id: string) => void;
+  onDuplicate?: (task: Task) => void;
+  onSkip?: (id: string) => void;
+  onBreakdown?: (id: string) => void;
   /**
    * 'E' 键指到的是不是这一行。行档没有就地编辑表单，所以「进入编辑态」在这里
    * 的意思就是**展开那张卡**（跟点标题、跟 ⋯ 菜单里的「编辑」同一件事）。
@@ -74,7 +77,7 @@ export interface TaskRowProps {
    * 编译期就会报错。**不给（`undefined`）时行为跟今天一模一样**：这个 prop
    * 是否存在本身就是选中功能有没有接线的唯一开关。
    *
-   * - `showCheckbox`：整个选中集合非空时为 true（调用方算好传进来）。
+   * - showCheckbox：开始选择或已有选中任务时显示。
    * - `onClick`：标题按钮（`.ink-trow-open`）被点、且带 Shift 或 Ctrl/Cmd 时
    *   回调，`mods` 原样转发这次点击的修饰键；勾选框自己被点也走这个回调，
    *   固定传 `{ shift: false, ctrlOrMeta: true }`——「一旦选中了至少一张，
@@ -161,10 +164,10 @@ export interface TaskRowProps {
  * 原生 `<input type="checkbox">`，都不需要 antd。
  */
 export function TaskRowImpl({
-  t, now, onPatch, onOpen, select, hasProposal, habit, drag, move, compact, lists, allTasks, onEdit, onDelete,
+  t, now, onPatch, onOpen, select, hasProposal, habit, drag, move, compact, lists, allTasks, onEdit, onDelete, onDuplicate, onSkip, onBreakdown,
   editRequested, onEditRequestHandled, current,
 }: TaskRowProps) {
-  const { modal } = AntApp.useApp();
+  const { message, modal } = AntApp.useApp();
 
   // 依赖数组只列 `editRequested` 本身：`onEdit`/`onEditRequestHandled` 每次
   // 渲染都是新的函数引用，列进去会让这个 effect 每次渲染后都重跑一遍。
@@ -293,19 +296,24 @@ export function TaskRowImpl({
    * 一起没有：一个点了什么都不发生的右键菜单比没有更糟。
    */
   const rowMenu = onEdit && onDelete ? {
-    items: taskMenuItems(t, { lists: lists ?? [], now, tags: tagChoices }),
+    triggerSubMenuAction: 'click' as const,
+    items: taskMenuItems(t, { lists: lists ?? [], now, tags: tagChoices, canDuplicate: !!onDuplicate, canSkip: !!onSkip, canBreakdown: !!onBreakdown }),
     onClick: ({ key }: { key: string }) => {
       const action = decodeTaskMenu(key, t, now);
       if (!action) return;
       if (action.kind === 'edit') return onEdit(t.id);
       if (action.kind === 'patch') return onPatch(t.id, action.patch);
-      if (action.kind === 'duplicate') return;
-      // **只有 `delete` 才往下走。** 这里原来是「其余一律掉进删除确认框」，而
-      // `decodeTaskMenu` 还会返回 `kind: 'skip'`——于是「行」密度下点「跳过本次」
-      // 弹出的是「删除…？」，确认一下任务就进了垃圾箱。实测复现过。
-      //
-      // 现在 `skip` 那一项由 `canSkip` 闸门挡在菜单之外（这个组件没有 `onSkip`），
-      // 这一句是第二道：以后再加一种 kind，漏接的后果是「点了没反应」，不是删任务。
+      if (action.kind === 'duplicate') return onDuplicate?.(t);
+      if (action.kind === 'skip') {
+        onSkip?.(t.id);
+        void message.success('跳过了，下次 ' + formatWhen(action.nextDue));
+        return;
+      }
+      if (action.kind === 'breakdown') {
+        onBreakdown?.(t.id);
+        void message.info('AI 正在拆细这条，一两分钟后建议会挂在这张卡上');
+        return;
+      }
       if (action.kind !== 'delete') return;
       // 删除先问一句——**跟卡片上那句一字不差**：同一个动作在两种密度下说两种
       // 话，等于让人以为它们是两回事。现在真的是同一份了（`lib/deleteConfirm.ts`）。
@@ -326,11 +334,12 @@ export function TaskRowImpl({
       // 全部/接下来/已完成/搜索/清单/标签这六个视图从来没有抓手，之前那
       // 28px 左内边距在这六个视图里恒空，分组标题顶格、下面每一行圆圈却
       // 缩进 28px，看着错位。见 TaskRowProps.drag 的注释。
-      className={`ink-trow${select?.selected ? ' ink-trow-selected' : ''}${current ? ' ink-trow-current' : ''}${drag ? ' ink-trow-draggable' : ''}`}
+      className={`ink-trow${select?.selected ? ' ink-trow-selected' : ''}${current ? ' ink-trow-current' : ''}${drag ? ' ink-trow-draggable' : ''}${move ? ' ink-trow-reorderable' : ''}`}
       // 键盘走位的两个钩子，跟 TaskCard.tsx 那两份成对：`data-task-id` 让 App
       // 从屏幕上现读顺序，`tabIndex={-1}` 是「可编程聚焦、不进 Tab 序」。
       // 行档尤其需要——手机上默认就是这一档。
       data-task-id={t.id}
+      data-task-selectable={select ? '' : undefined}
       tabIndex={-1}
       // 读屏那一侧的同一件事：这一行是「当前打开的那一条」。`aria-current`
       // 没有 `true` 之外更合适的取值（page/step/location 都不是这个语义）。
@@ -339,6 +348,7 @@ export function TaskRowImpl({
        *  `TaskCard.tsx` 那份一字不差（那边的注释是正本）——同一个 `TaskGrid`
        *  会按密度在卡片和行之间切换，「键盘能不能进选中态」不该跟着密度变。 */
       onKeyDown={select ? (e) => {
+        if (e.defaultPrevented || !e.currentTarget.contains(e.target as Node)) return;
         if (e.key !== 'x' && e.key !== 'X' && e.key !== ' ') return;
         if (e.ctrlKey || e.metaKey || e.altKey) return;
         if (isInteractiveTarget(e.target)) return;
@@ -366,11 +376,7 @@ export function TaskRowImpl({
       // （DOM 树关系判定，不是可视区域），不用另外挡。顺带收起菜单本身：
       // 不收的话下次鼠标再移进来，菜单会带着上一次的展开状态突然重新出现。
       onMouseLeave={() => { setHover(false); setMenuOpen(false); }}
-      // 键盘可达性（Task 1 复审 M-9，一直挂着，这个 Task 里补上）：`hover`
-      // 这个名字不准了——它现在其实是「要不要把抓手/更多按钮挂进 DOM」，
-      // 鼠标悬停只是触发它的一条路，聚焦是另一条。React 的 onFocus/onBlur
-      // 挂在容器上会收到子孙元素的 focusin/focusout（原生事件本身冒泡），
-      // 不用给每个可聚焦的子元素各绑一份。
+      // 抓手可用键盘聚焦，排序面板在焦点离开这行时收起。
       onFocus={() => setHover(true)}
       // relatedTarget 是焦点去了哪——还在这个容器内部（比如从标题按钮切到
       // 「更多」按钮）不算离开，不能收；离开了容器才真的收，同时收起菜单，
@@ -714,56 +720,24 @@ export function TaskRowImpl({
         </span>
       </button>
 
-      {/* 悬停/聚焦才出现，不出现时**整个不在 DOM 里**（不是 CSS 藏起来）——
-          上限断言要的是「没占位」，opacity/visibility 那套仍然占着盒模型的
-          位置。`onClick` 只在给了 `move` 时才挂——没给（其余五个视图）这颗
-          按钮点了什么都不发生，跟今天的行为一致，`aria-expanded` 同理只在
-          有菜单可展开时才有意义。 */}
-      {/* 完整菜单（跟卡片共用 lib/taskMenu.ts）。三个条件：
-          ① `onEdit`/`onDelete` 都接了——一颗点开只有半份动作的菜单不如没有；
-          ② **`move` 没给**，也就是「今天」以外那五个视图。那五个视图里这颗
-             ⋯ 原来渲染出来、点了什么都不发生，正是这次要补的；
-          ③ 「今天」那边继续走下面那条老路：上下移的两颗按钮挂着 `upRef`/
-             `downRef`，TodayView 的键盘拖拽靠它们在重排之后把焦点放回刚移动
-             的那一行。把它们塞进 Dropdown 的菜单项里，菜单一收起按钮就卸载，
-             那条焦点契约当场断掉——为了让一个视图多几项而弄坏另一个视图已经
-             成立的可达性，不划算。「今天」的行档想用那几项，切回卡片档。 */}
-      {hover && onEdit && onDelete && !move && (
-        <Dropdown
-          trigger={['click']}
-          menu={rowMenu!}
-        >
-          <button type="button" className="ink-trow-more" aria-label={`「${t.title}」的更多操作`}>⋯</button>
+      {rowMenu && (
+        <Dropdown trigger={['click']} menu={rowMenu} autoFocus>
+          <button type="button" className="ink-trow-more" aria-haspopup="menu" aria-label={'「' + t.title + '」的更多操作'}>⋯</button>
         </Dropdown>
       )}
-
-      {hover && !(onEdit && onDelete && !move) && (
+      {move && (
         <button
           type="button"
-          className="ink-trow-more"
-          aria-label={`「${t.title}」的更多操作`}
-          aria-expanded={move ? menuOpen : undefined}
-          // aria-controls 指向下面那个 role="group" 面板的 id（修复轮 1 ·
-          // M-3）——面板是兄弟节点，不是这颗按钮的子孙，没有这一行读屏软件
-          // 只听得到「已展开」，找不到展开了什么。只在真的有菜单可展开时
-          // 才给（`move` 没给时这颗按钮压根不会展开任何东西）。
-          aria-controls={move ? menuId : undefined}
-          onClick={move ? () => setMenuOpen((o) => !o) : undefined}
-        >⋯</button>
+          className="ink-trow-more ink-trow-sort"
+          aria-label="调整顺序"
+          title="调整顺序"
+          aria-expanded={menuOpen}
+          aria-controls={menuOpen ? menuId : undefined}
+          onClick={() => setMenuOpen((open) => !open)}
+        >↕</button>
       )}
 
-      {/* 上/下移收进这个小面板——点一次「更多」展开，见 TaskRowProps.move
-          的注释。不在点完之后自动收起：写完到确认刷新之间有一小段等待
-          （TodayView 的 `status` 状态机），这段时间里全局的上/下移按钮都会
-          禁用，留着菜单开着能看见这个禁用态；用户自己再点一次「更多」，
-          或者鼠标真的移出整行（`onMouseLeave` 不看 `busy`——那是用户主动
-          走开），才收起。**聚焦被浏览器踢回 `<body>` 这一种「离开」例外**：
-          `onBlur` 在 `busy` 期间直接跳过，见上面 `onBlur` 里的注释（修复轮
-          1 · C-1）。按钮复用 `.ink-move-btn`（TaskCard.tsx 那两颗上/下移
-          按钮已经在用的同一条点击目标下限规则），24px 高度和视觉重置另补
-          了一条 `.ink-trow-menu .ink-move-btn`（修复轮 1 · I-1，那条全局
-          规则本身只兜过高度是 antd Button 给的，没管过原生 `<button>`）。 */}
-      {hover && move && menuOpen && (
+      {move && menuOpen && (
         <span id={menuId} role="group" aria-label={`调整「${t.title}」在今天列表里的顺序`} className="ink-trow-menu">
           <button
             type="button"
@@ -798,7 +772,7 @@ export function TaskRowImpl({
    *
    * 写成变量再包，不是把整块 JSX 抄两遍。
    */
-  return rowMenu ? <Dropdown menu={rowMenu} trigger={['contextMenu']}>{row}</Dropdown> : row;
+  return rowMenu ? <Dropdown menu={rowMenu} trigger={['contextMenu']} autoFocus>{row}</Dropdown> : row;
 }
 
 /**

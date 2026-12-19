@@ -417,7 +417,7 @@ describe('CalendarFull：拖到某天改期——只转发 (任务 id, 目标日
     const daynum = container.querySelector('.ink-cal-daynum');
     expect(daynum, '.ink-cal-daynum 不见了').not.toBeNull();
     expect(daynum!.getAttribute('title'))
-      .toBe('拖动任务到别的日期，钟点不变；提醒时间不会跟着挪，还在原来那一刻响。');
+      .toBe('拖动任务到别的日期，钟点不变；时间段和提醒也会一起移动。');
     const cell = container.querySelector('.fc-daygrid-day')!;
     expect(cell.hasAttribute('title')).toBe(false);
     expect(cell.closest('[title]')).toBeNull();
@@ -731,9 +731,9 @@ describe('CalendarFull：表头日期格是键盘可达的可点元素（own lis
 
     const { container: given } = render(<WeekDayHarness days={WEEK_DAYS()} hasDropHandler />);
     const hint = given.querySelector('.fc-col-header-cell')!.querySelector('[title]')?.getAttribute('title');
-    expect(hint).toBe('拖动任务到某个时刻，就把它排到那一刻；提醒时间不会跟着挪，还在原来那一刻响。');
+    expect(hint).toBe('拖动任务到某个时刻，就把它排到那一刻；时间段和提醒也会一起移动。');
     // 跟月格那句原文不相等——单独写的，不是复制。
-    expect(hint).not.toBe('拖动任务到别的日期，钟点不变；提醒时间不会跟着挪，还在原来那一刻响。');
+    expect(hint).not.toBe('拖动任务到别的日期，钟点不变；时间段和提醒也会一起移动。');
   });
 
   // 修复轮 1（复审 I3）：这句提示只该挂在表头，悬停时间轴列本身（小时槽那一

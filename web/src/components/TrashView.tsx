@@ -11,7 +11,7 @@ interface Props {
   onPurge: (id: string) => void;
   /** 清空整个垃圾箱（仿滴答清单）。不给就不显示那颗按钮——它是不可逆的，
    *  一个点了没反应的入口在这里比别处更糟。 */
-  onPurgeAll?: () => void;
+  onPurgeAll?: (confirmed: Pick<TrashItem, 'id' | 'deletedAt'>[]) => void;
 }
 
 export function TrashView({ items, now, onRestore, onPurge, onPurgeAll }: Props): ReactNode {
@@ -83,14 +83,17 @@ export function TrashView({ items, now, onRestore, onPurge, onPurgeAll }: Props)
         <button
           type="button"
           className="ink-trash-btn ink-trash-purge ink-trash-purge-all"
-          onClick={() => modal.confirm({
-            title: `清空垃圾箱？这 ${sorted.length} 条都找不回来了`,
-            content: '里面的附件也会一起删掉。想留下某几条的话，先一条条「还原」。',
-            okText: '清空',
-            cancelText: '取消',
-            okButtonProps: { danger: true },
-            onOk: () => { claim(0); onPurgeAll(); },
-          })}
+          onClick={() => {
+            const confirmed = sorted.map(({ id, deletedAt }) => ({ id, deletedAt }));
+            modal.confirm({
+              title: `清空垃圾箱？这 ${sorted.length} 条都找不回来了`,
+              content: '这些任务的附件会一起删除。确认期间新移入的任务会保留。',
+              okText: '清空',
+              cancelText: '取消',
+              okButtonProps: { danger: true },
+              onOk: () => { claim(0); onPurgeAll(confirmed); },
+            });
+          }}
         >清空垃圾箱（{sorted.length}）</button>
       )}
       {sorted.length > 0 && (

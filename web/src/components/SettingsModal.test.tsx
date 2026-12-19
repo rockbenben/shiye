@@ -230,9 +230,66 @@ describe('SettingsModal：从外面指定打开的分区', () => {
  * 125 测试全绿。这里补上「这个输入框确实存在、确实读 draft.focusMinutes、
  * 改了之后点保存确实带着新值发出去」。
  */
+it('跨分区保留保存入口，关窗前确认是否放弃草稿', async () => {
+  const onClose = vi.fn();
+  const onSave = vi.fn(async (_settings: Partial<Settings>) => {});
+  render(<AntApp><SettingsModal {...NAV} open value={settings} onClose={onClose} onSave={onSave} /></AntApp>);
+
+  goto('提醒与通知');
+  fireEvent.click(screen.getByRole('switch', { name: '系统通知' }));
+  goto('功能模块');
+  expect(screen.getByText('有未保存的设置').getAttribute('role')).toBe('status');
+  fireEvent.click(document.querySelector('.ink-setmodal .ant-modal-close')!);
+  const back = await screen.findByRole('button', { name: '返回设置' });
+  expect(back.closest('.ant-modal-confirm')?.textContent).toContain('放弃未保存的设置？');
+  expect(onClose).not.toHaveBeenCalled();
+  fireEvent.click(back);
+  fireEvent.click(screen.getByRole('button', { name: /保\s*存设置/ }));
+  await waitFor(() => expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ toastEnabled: false })));
+});
+
+
+it('服务端刷新其他设置时保留通知草稿，只提交本地编辑过的字段', async () => {
+  const onSave = vi.fn(async (_changes: Partial<Settings>) => {});
+  const view = (value: Settings) => (
+    <AntApp><SettingsModal {...NAV} open value={value} onClose={noop} onSave={onSave} /></AntApp>
+  );
+  const { rerender } = render(view(settings));
+  fireEvent.click(screen.getByRole('tab', { name: '日期与时间' }));
+  const lunar = screen.getByRole('switch', { name: '显示农历' });
+  fireEvent.click(lunar);
+  rerender(view({ ...settings, focusMinutes: 45 }));
+
+  expect(lunar.getAttribute('aria-checked')).toBe(String(!settings.showLunar));
+  expect(screen.getByText('有未保存的设置')).toBeTruthy();
+  fireEvent.click(screen.getByRole('tab', { name: '专注' }));
+  expect(screen.getByRole('spinbutton', { name: '专注时长' })).toHaveProperty('value', '45');
+  fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
+  await waitFor(() => expect(onSave).toHaveBeenCalledWith({ showLunar: !settings.showLunar }));
+});
+
+it('同一项设置在别处改动时保留草稿，确认后才覆盖', async () => {
+  const onSave = vi.fn(async (_changes: Partial<Settings>) => {});
+  const view = (value: Settings) => (
+    <AntApp><SettingsModal {...NAV} open value={value} onClose={noop} onSave={onSave} /></AntApp>
+  );
+  const { rerender } = render(view(settings));
+  fireEvent.click(screen.getByRole('tab', { name: '专注' }));
+  const focus = screen.getByRole('spinbutton', { name: '专注时长' });
+  fireEvent.change(focus, { target: { value: '41' } });
+  rerender(view({ ...settings, focusMinutes: 51 }));
+
+  expect(focus).toHaveProperty('value', '41');
+  expect(screen.getByText('有未保存的设置，其中部分已在别处更新')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
+  expect(onSave).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByRole('button', { name: '保存我的改动' }));
+  await waitFor(() => expect(onSave).toHaveBeenCalledWith({ focusMinutes: 41 }));
+});
+
 describe('SettingsModal：专注时长', () => {
   it('初始显示 draft.focusMinutes；改了之后点保存，onSave 收到的是新值', async () => {
-    const onSave = vi.fn(async (_s: Settings) => {});
+    const onSave = vi.fn(async (_s: Partial<Settings>) => {});
     render(
       <AntApp>
         <SettingsModal {...NAV} open value={settings} onClose={noop} onSave={onSave} />
@@ -349,7 +406,7 @@ describe('SettingsModal：一次都没读到过设置时，根本给不出可保
 
 /**
  * 「导航显示」**跟着滴答清单拆成了两页**：`功能模块`（模块栏上那几个）和
- * `智能清单`（侧栏上那几个去处）。原来是一页里按段分列，那是抽屉时代的形状
+ * `任务侧栏`（侧栏上那几个去处）。原来是一页里按段分列，那是抽屉时代的形状
  * ——一条 420px 的窄边栏装不下两级结构，只能靠段标题凑合。
  *
  * 拆开之后「这一项画在哪儿」由**页本身**回答，段标题不用再兼职说这件事，
@@ -357,7 +414,7 @@ describe('SettingsModal：一次都没读到过设置时，根本给不出可保
  * 而那条栏在手机上是横着钉在最上面的，那句话在手机上是错的——同一处修了
  * 两次，第二次直接把病根去掉了）。
  */
-describe('SettingsModal：导航显示拆成「功能模块」和「智能清单」两页', () => {
+describe('SettingsModal：导航显示拆成「功能模块」和「任务侧栏」两页', () => {
   const show = (over: Partial<Parameters<typeof SettingsModal>[0]> = {}) => render(
     <AntApp>
       <SettingsModal {...NAV} open value={settings} onClose={noop} onSave={async () => {}} {...over} />
@@ -372,16 +429,16 @@ describe('SettingsModal：导航显示拆成「功能模块」和「智能清单
     expect(screen.queryByLabelText('今天的显示方式')).toBeNull();
   });
 
-  it('「智能清单」那一页列的是侧栏上那一段，不列模块', () => {
+  it('「任务侧栏」那一页列的是侧栏上那一段，不列模块', () => {
     show();
-    goto('智能清单');
+    goto('任务侧栏');
     expect(screen.getByLabelText('今天的显示方式')).toBeTruthy();
     expect(screen.queryByLabelText('四象限的显示方式')).toBeNull();
   });
 
   it('每一项还是那三档；「有内容时显示」只给挂得出数字的那几项', () => {
     show();
-    goto('智能清单');
+    goto('任务侧栏');
     const today = screen.getByLabelText('今天的显示方式') as HTMLSelectElement;
     expect([...today.options].map((o) => o.value)).toEqual(['show', 'auto', 'hide']);
     goto('功能模块');
@@ -438,7 +495,7 @@ describe('SettingsModal：左边一列分区、右边正文', () => {
  * 每一档**做了什么**各有自己的测试（composeDefaults / smartInput / calendar）。
  */
 describe('SettingsModal：新加的那几档', () => {
-  const showWith = (onSave: (s: Settings) => Promise<void>) => render(
+  const showWith = (onSave: (s: Partial<Settings>) => Promise<void>) => render(
     <AntApp>
       <SettingsModal {...NAV} open value={settings} onClose={noop} onSave={onSave} />
     </AntApp>,
@@ -447,19 +504,18 @@ describe('SettingsModal：新加的那几档', () => {
     screen.getAllByRole('button').find((b) => b.textContent?.replace(/\s/g, '') === '保存')!,
   );
 
-  it('每周开始于：改成周日，保存时带出去', async () => {
-    const onSave = vi.fn(async (_s: Settings) => {});
+  it('日期与时间没有改动时，不提交每周开始日', async () => {
+    const onSave = vi.fn(async (_s: Partial<Settings>) => {});
     showWith(onSave);
     goto('日期与时间');
     expect(screen.getByLabelText('每周开始于')).toBeTruthy();
     clickSave();
     await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
-    // 没动过就是原值——这一条钉的是「这一页真的挂在同一份 draft 上」。
-    expect(onSave.mock.calls[0]![0].weekStart).toBe(1);
+    expect(onSave.mock.calls[0]![0]).toEqual({});
   });
 
   it('默认标签：一行逗号分开的字变成数组，中英文逗号都认（中文输入法打出来的是全角）', async () => {
-    const onSave = vi.fn(async (_s: Settings) => {});
+    const onSave = vi.fn(async (_s: Partial<Settings>) => {});
     showWith(onSave);
     goto('任务默认值');
     fireEvent.change(screen.getByLabelText('新任务默认标签'), { target: { value: '工作，紧急, 工作' } });
@@ -481,8 +537,8 @@ describe('SettingsModal：新加的那几档', () => {
     expect(item('把标签从标题里摘掉').querySelector('button')!.hasAttribute('disabled')).toBe(false);
   });
 
-  it('**保存的是整份，不是当前这一页**——分页只是屏幕上的事，draft 里躺的一直是完整的一份', async () => {
-    const onSave = vi.fn(async (_s: Settings) => {});
+  it('保存时提交其他分区改过的字段', async () => {
+    const onSave = vi.fn(async (_s: Partial<Settings>) => {});
     showWith(onSave);
     goto('专注');
     const focus = item('专注时长').querySelector('input') as HTMLInputElement;
@@ -491,7 +547,7 @@ describe('SettingsModal：新加的那几档', () => {
     clickSave();
     await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
     // 站在「日期与时间」上点的保存，「专注」那一页刚改的值照样带出去了。
-    expect(onSave.mock.calls[0]![0].focusMinutes).toBe(45);
+    expect(onSave.mock.calls[0]![0]).toEqual({ focusMinutes: 45 });
   });
 
   function item(label: string): HTMLElement {
@@ -500,7 +556,7 @@ describe('SettingsModal：新加的那几档', () => {
 });
 
 describe('设置 → AI 拆解：怎么叫 AI', () => {
-  const open = (value: Settings, onSave: (v: Settings) => Promise<void> = async () => {}) => {
+  const open = (value: Settings, onSave: (v: Partial<Settings>) => Promise<void> = async () => {}) => {
     render(
       <AntApp>
         <SettingsModal {...NAV} open value={value} onClose={noop} onSave={onSave} />
@@ -537,7 +593,7 @@ describe('设置 → AI 拆解：怎么叫 AI', () => {
   });
 
   it('切到「自定义」后显示参数模板框，并可输入路径与模板', async () => {
-    const onSave = vi.fn(async (_v: Settings) => {});
+    const onSave = vi.fn(async (_v: Partial<Settings>) => {});
     open(settings, onSave);
 
     fireEvent.click(screen.getByRole('radio', { name: '自定义' }));
@@ -549,7 +605,6 @@ describe('设置 → AI 拆解：怎么叫 AI', () => {
     fireEvent.click(screen.getAllByRole('button').find((b) => b.textContent?.replace(/\s/g, '') === '保存')!);
     await waitFor(() => expect(onSave).toHaveBeenCalled());
     expect(onSave.mock.calls[0][0]).toMatchObject({
-      aiMode: 'cli',
       aiCli: 'custom',
       aiCliPath: 'my-agent',
       aiCliCustomArgs: '--run "{prompt}"',
@@ -557,7 +612,7 @@ describe('设置 → AI 拆解：怎么叫 AI', () => {
   });
 
   it('选择 Antigravity CLI (agy) 保存时正确传出 aiCli: "agy"', async () => {
-    const onSave = vi.fn(async (_v: Settings) => {});
+    const onSave = vi.fn(async (_v: Partial<Settings>) => {});
     open(settings, onSave);
 
     fireEvent.click(screen.getByRole('radio', { name: 'Antigravity CLI (agy)' }));
@@ -566,7 +621,6 @@ describe('设置 → AI 拆解：怎么叫 AI', () => {
     fireEvent.click(screen.getAllByRole('button').find((b) => b.textContent?.replace(/\s/g, '') === '保存')!);
     await waitFor(() => expect(onSave).toHaveBeenCalled());
     expect(onSave.mock.calls[0][0]).toMatchObject({
-      aiMode: 'cli',
       aiCli: 'agy',
       aiCliPath: 'C:\\tools\\agy.exe',
     });
@@ -601,7 +655,7 @@ describe('设置 → AI 拆解：怎么叫 AI', () => {
    * 旧那条没丢，还在表里，点回去就是它原来那套。
    */
   it('切到没配过的一家：地址和模型名都跟着这一家，旧那条留在表里', async () => {
-    const onSave = vi.fn(async (_v: Settings) => {});
+    const onSave = vi.fn(async (_v: Partial<Settings>) => {});
     open({ ...settings, aiMode: 'api', ...at({ aiBaseUrl: 'https://x.test/v1', aiModel: '我自己填的' }) }, onSave);
     selectVendor('Ollama（本机）');
 
@@ -664,7 +718,7 @@ describe('设置 → AI 拆解：怎么叫 AI', () => {
   });
 
   it('保存成功的地址才进清单：存进 localStorage，形状是数组', async () => {
-    const onSave = vi.fn(async (_v: Settings) => {});
+    const onSave = vi.fn(async (_v: Partial<Settings>) => {});
     open({ ...settings, aiMode: 'api', ...at({ aiBaseUrl: 'http://192.168.2.127:8317', aiModel: 'm', aiKey: 'k' }) }, onSave);
     fireEvent.click(screen.getAllByRole('button').find((b) => b.textContent?.replace(/\s/g, '') === '保存')!);
     await waitFor(() => expect(onSave).toHaveBeenCalled());
@@ -675,7 +729,7 @@ describe('设置 → AI 拆解：怎么叫 AI', () => {
    * 存不上那次正是「地址很可能填错」的一次，把它推荐出来等于把错的那条钉在框下面。
    */
   it('保存失败不入清单', async () => {
-    const onSave = vi.fn(async (_v: Settings) => { throw new Error('存不上'); });
+    const onSave = vi.fn(async (_v: Partial<Settings>) => { throw new Error('存不上'); });
     open({ ...settings, aiMode: 'api', ...at({ aiBaseUrl: 'http://192.168.2.127:8317', aiModel: 'm', aiKey: 'k' }) }, onSave);
     fireEvent.click(screen.getAllByRole('button').find((b) => b.textContent?.replace(/\s/g, '') === '保存')!);
     await waitFor(() => expect(onSave).toHaveBeenCalled());
@@ -684,7 +738,7 @@ describe('设置 → AI 拆解：怎么叫 AI', () => {
 
   /** `cli` 模式下地址框压根不渲染，`Settings` 里躺着的是一年前的残留值。 */
   it('走本机命令行时存的那个地址不记——那是残留，不是这次用的', async () => {
-    const onSave = vi.fn(async (_v: Settings) => {});
+    const onSave = vi.fn(async (_v: Partial<Settings>) => {});
     open({ ...settings, aiMode: 'cli', ...at({ aiBaseUrl: 'http://192.168.2.127:8317' }) }, onSave);
     fireEvent.click(screen.getAllByRole('button').find((b) => b.textContent?.replace(/\s/g, '') === '保存')!);
     await waitFor(() => expect(onSave).toHaveBeenCalled());
@@ -805,20 +859,17 @@ describe('设置 → AI 拆解：怎么叫 AI', () => {
     expect(screen.queryByText('阿里百炼 Token Plan')).toBeNull();
   });
 
-  /** 界面读回来的密钥是打码后的形状，不碰它就得原样送回去（服务端认这串 = 保持原样）。 */
-  it('保存时把四格一起送出去，没动过的密钥原样带回', async () => {
+  it('编辑端点时保留同一端点的掩码密钥', async () => {
     // 参数类型要写出来：`vi.fn(async () => {})` 的调用记录在类型上是个空元组，
     // 读 `calls[0][0]` 编译期就红。
-    const onSave = vi.fn(async (_v: Settings) => {});
+    const onSave = vi.fn(async (_v: Partial<Settings>) => {});
     open({ ...settings, aiMode: 'api', ...at({ aiBaseUrl: 'https://x.test/v1', aiModel: 'm', aiKey: '••••ijkl' }) }, onSave);
-    // antd 会在恰好两个汉字的按钮里插一个空格，按文字找要先把空白去掉——
-    // 跟这个文件上面那两处同一个写法。
+    fireEvent.change(modelInput(), { target: { value: 'new-model' } });
     fireEvent.click(screen.getAllByRole('button').find((b) => b.textContent?.replace(/\s/g, '') === '保存')!);
 
     await waitFor(() => expect(onSave).toHaveBeenCalled());
     expect(onSave.mock.calls[0][0]).toMatchObject({
-      aiMode: 'api', aiEndpointId: 'x',
-      aiEndpoints: { x: { baseUrl: 'https://x.test/v1', model: 'm', key: '••••ijkl' } },
+      aiEndpoints: { x: { baseUrl: 'https://x.test/v1', model: 'new-model', key: '••••ijkl' } },
     });
   });
 });
@@ -1049,11 +1100,11 @@ describe('设置那一排分区的键盘走位', () => {
     open();
     expect(selected()).toBe('功能模块');
     fireEvent.keyDown(tab('功能模块'), { key: 'ArrowRight' });
-    expect(selected()).toBe('智能清单');
+    expect(selected()).toBe('任务侧栏');
     // **焦点得跟着高亮走**：不 focus 的话用户按第二下还是从原来那颗上按的，
     // 读屏念的是那颗（「未选中」），而屏幕上的高亮已经走到别处了。
-    expect(document.activeElement, '高亮走了，焦点没走').toBe(tab('智能清单'));
-    fireEvent.keyDown(tab('智能清单'), { key: 'ArrowLeft' });
+    expect(document.activeElement, '高亮走了，焦点没走').toBe(tab('任务侧栏'));
+    fireEvent.keyDown(tab('任务侧栏'), { key: 'ArrowLeft' });
     expect(selected()).toBe('功能模块');
     fireEvent.keyDown(tab('功能模块'), { key: 'ArrowLeft' });
     expect(selected()).toBe(last);
@@ -1065,7 +1116,7 @@ describe('设置那一排分区的键盘走位', () => {
     expect(tabs.length, '分区数变了——这条用例认的是「十节」').toBe(SETTING_SECTIONS.length);
     expect(tabs.filter((t) => t.tabIndex === 0).map((t) => t.textContent)).toEqual(['功能模块']);
     fireEvent.keyDown(tab('功能模块'), { key: 'ArrowRight' });
-    expect(tab('智能清单').tabIndex, '新选中那颗没进 Tab 顺序').toBe(0);
+    expect(tab('任务侧栏').tabIndex, '新选中那颗没进 Tab 顺序').toBe(0);
     expect(tab('功能模块').tabIndex, '旧的那颗还留在 Tab 顺序里').toBe(-1);
   });
 });
@@ -1118,7 +1169,7 @@ describe('设置 → AI 拆解：厂商那一排与小分组', () => {
   });
 
   it('思考强度默认自动开启并随保存送出', async () => {
-    const onSave = vi.fn(async (_v: Settings) => {});
+    const onSave = vi.fn(async (_v: Partial<Settings>) => {});
     render(
       <AntApp><SettingsModal {...NAV} open value={{ ...settings, aiMode: 'api' }} onClose={noop} onSave={onSave} /></AntApp>,
     );
@@ -1127,8 +1178,8 @@ describe('设置 → AI 拆解：厂商那一排与小分组', () => {
     expect(screen.getByRole('radio', { name: '开启' })).toBeTruthy();
     fireEvent.click(screen.getAllByRole('button').find((b) => b.textContent?.replace(/\s/g, '') === '保存')!);
     await waitFor(() => expect(onSave).toHaveBeenCalled());
-    expect(onSave.mock.calls[0]![0].aiEndpoints.deepseek?.thinking).toBe('medium');
-    expect(onSave.mock.calls[0]![0].aiEndpoints.deepseek?.thinkingParams).toEqual({
+    expect(onSave.mock.calls[0]![0].aiEndpoints?.deepseek?.thinking).toBe('medium');
+    expect(onSave.mock.calls[0]![0].aiEndpoints?.deepseek?.thinkingParams).toEqual({
       thinking: { type: 'enabled' },
       reasoning_effort: 'high',
     });
@@ -1227,7 +1278,7 @@ describe('设置 → AI 拆解：厂商那一排与小分组', () => {
  *
  * 这一组盯三件事，都是同一个仓库反复栽过的形状——「界面说的跟实际不符」：
  *
- * ① 「智能清单」那页说「『有内容时显示』只有导航上会挂数字的那几项才选得了」，
+ * ① 「任务侧栏」那页说「『有内容时显示』只有导航上会挂数字的那几项才选得了」，
  *    可它下面的「已完成」「垃圾箱」**并不挂数字、却都有这一档**——判据早就从
  *    「有没有 count」改成「有没有 hasContent」（`lib/navVisibility.ts` 的
  *    `canAuto`），说明文字还停在老规矩，用户按它推断只会以为是自己看错了。
@@ -1247,9 +1298,9 @@ describe('SettingsModal：说明文字得跟控件和事实对得上', () => {
     </AntApp>,
   );
 
-  it('「智能清单」那页说清了谁能选「有内容时显示」——不再说只有挂数字的才选得了', () => {
+  it('「任务侧栏」那页说清了谁能选「有内容时显示」——不再说只有挂数字的才选得了', () => {
     show();
-    goto('智能清单');
+    goto('任务侧栏');
     expect(screen.getByText(/能判断出空不空/)).toBeTruthy();
     // 底下确实有「已完成」「垃圾箱」这两项，而它们**不挂数字**——说明文字跟控件
     // 对不上时，用户只会怀疑自己看错了。

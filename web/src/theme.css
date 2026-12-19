@@ -1028,18 +1028,23 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 4px 8px;
   margin-bottom: 10px;
   padding: 12px 0 8px;
   background: var(--sheet);
   border-bottom: 1px solid var(--workspace-line);
 }
 
+.ink-detail-head-links { display: flex; margin-inline-start: auto; }
+
 .ink-detail-title {
   font-size: 12px;
   color: var(--dim);
   letter-spacing: 0.08em;
 }
+
+.ink-dt-reschedule { width: 106px; flex: 0 0 auto; }
 
 /* ── 详情面板那张形（仿滴答清单第三栏，见 TaskCard.tsx 的 `detail`）──────
    顶上一行「勾选圈 + 日期」，下面一个大标题，再下面一整块正文，最底下一条
@@ -1155,15 +1160,27 @@ body {
 
 .ink-dt-notes-empty { color: var(--dim); }
 
-/* 页脚：一条界行 + 这条归在哪个清单。**这一栏里「它属于什么」只说这一处**，
-   卡片里那个清单小标签在 detail 下不画，见 TaskCard.tsx。 */
-.ink-detail-foot {
-  margin-top: 12px;
-  padding-top: 10px;
-  border-top: 1px solid var(--workspace-line);
+.ink-dt-classification {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  font-size: 12px;
 }
 
-.ink-detail-foot-none { color: var(--dim); }
+.ink-dt-list-field,
+.ink-dt-tags-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.ink-dt-list-field { flex: 0 1 auto; }
+.ink-dt-tags-field { flex: 1 1 160px; }
+.ink-dt-classification > * > span { flex-shrink: 0; }
+.ink-dt-list-field select { min-width: 0; }
+.ink-dt-tags-field .ant-select { flex: 1; min-width: 0; }
 
 /* 优先级旗在顶栏靠右（滴答清单也是摆这儿）。`margin-left: auto` 写在旗自己
    这个类上，不写成 `.ink-dt-top .ink-pri-flag`——祖先打头的选择器会从
@@ -2739,6 +2756,9 @@ body {
 
 /* 只在手指离开、卡片弹回原位时给一点缓动；跟手的过程中不能有过渡，
    否则卡片会拖泥带水地追着手指跑。减少动效那条全局规则会把它一起关掉。 */
+/* 裁掉划出容器的内容，让详情标题仍以外层面板为滚动参照。 */
+.ink-swipe-detail { overflow: clip; }
+
 .ink-swipe .ink-task-card {
   transition: transform 160ms ease-out;
 }
@@ -2889,11 +2909,6 @@ body {
   gap: 6px 12px;
   max-width: var(--row-measure);
   margin-bottom: 10px;
-  padding: 9px 14px;
-  background: var(--workspace-subtle);
-  border: 1px solid var(--workspace-line);
-  border-inline-start: 3px solid var(--ink-you);
-  border-radius: 0 8px 8px 0;
   font-variant-numeric: tabular-nums;
 }
 
@@ -3097,8 +3112,7 @@ body {
 }
 
 /* **详情面板里那一排动作，是另一套尺寸。** 上面那 4px 内边距是从 317px 宽的
-   卡片里挤出来的实测值（见上面两段），而面板这一行从来不折——照抄 4px 会让
-   「开始 搁置 ⋯ 番茄钟 正计时」五个控件挤成一坨，字贴字。恢复 10px。
+   卡片里挤出来的实测值（见上面两段），而面板允许动作换行。恢复 10px。
    排在这条之后是必须的：`.ink-task-card .ant-space-horizontal .ant-btn-sm`
    特异度三个类，这一条也是三个类，同特异度靠源码顺序决胜，写在前面就是空写。
    上面留一道界行 + 12px：这一排是「对这条做什么」，它上面的子任务是「这条
@@ -3111,16 +3125,6 @@ body {
   margin-top: 10px;
   padding-top: 12px;
   border-top: 1px solid var(--rule);
-}
-
-/* ⋯ 排到这一行最末尾。卡片档它必须待在计时器**前面**——那两颗常态是收起来的
-   （`.ink-hover-only`），一个看不见还占位的组摆在中间会把 ⋯ 顶出一段空白，
-   理由整段写在 TaskCard.tsx 那处注释里。面板里那两颗常驻、看得见，这套理由不
-   成立：⋯ 夹在「状态动作」和「计时」两组中间读成孤儿，而工具条上的「更多」
-   一向在行尾。Space 是 flex，`order` 就够，不动 JSX（两处各写一份 Dropdown
-   就是等着哪天少一个入口）。 */
-.ink-dt-actions .ant-space-item:has(.ink-task-more) {
-  order: 1;
 }
 
 /* ── 批量操作：卡片选中态 ──
@@ -7660,9 +7664,18 @@ textarea.ink-field-notes {
    行内常驻宽度——跟 .ink-trow-more「没占位」同一条要求。按钮本身复用
    .ink-move-btn（不是 .ink-trow- 前缀，TaskCard.tsx 那两颗上/下移按钮
    已经在用的同一条点击目标下限规则），这里只管这个小面板自己的定位。 */
+.ink-trow-sort {
+  position: absolute;
+  inset-inline-start: 26px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.ink-trow-reorderable.ink-trow { padding-inline-start: 54px; }
+
 .ink-trow-menu {
   position: absolute;
-  right: 4px;
+  inset-inline-start: 26px;
   top: 100%;
   z-index: 5;
   display: flex;
@@ -8253,3 +8266,10 @@ textarea.ink-field-notes {
 .ink-record-preview-fields > div { display: grid; grid-template-columns: 5em 1fr; gap: 8px; }
 .ink-record-preview-fields dt { font-size: 12px; color: var(--dim); }
 .ink-record-preview-fields dd { margin: 0; font-size: 13px; color: var(--ink-you); white-space: pre-wrap; }
+
+.ink-sched-date { width: 86px; flex: 0 0 auto; }
+.ink-set-unsaved { margin-inline-end: auto; color: var(--dim); }
+.ant-dropdown-menu-submenu .ant-dropdown-menu-sub {
+  max-height: calc(50vh - 32px);
+  overflow-y: auto;
+}

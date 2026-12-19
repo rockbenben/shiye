@@ -1,28 +1,13 @@
+import type { TaskMutationPatch } from '../../../server/src/task.js';
 import type { Reminder, Task } from '../types.js';
 import { asArray, hasTimeBlock } from './taskView.js';
 // 「这条任务落在日历上的哪一刻」全仓库只有一份判据，在 `calendar.ts`。
 // 不成环：`calendar.ts` 和它引的那几个模块都不引这个文件。
 import { calendarAnchor } from './calendar.js';
 
-/**
- * **一条任务在日历上的位置整个平移 `shift` 毫秒。**
- *
- * 时间段（`startAt`+`endAt`）和 `due` 一起挪、间隔保持不变；哪个字段不存在
- * 就不写哪个。三个调用方共用这一份：「改期到今天/明天」（`reschedulePatch`）、
- * 「推迟一小时」（`postponePatch`）、月格拖到另一天（`CalendarView` 的
- * `onDropOnDay`）。
- *
- * 在它之前那三处各自只认 `due`，于是一场「九点到十二点开会」——表单里三个
- * 日期选择器互相独立，不填截止时间是最自然的输入——在这三条路上分别是：
- * 被**编出一个 23:59 的截止时间**而时间段原地不动、被**静默跳过**、
- * **拖不动**。挪时间段而不是补一个 `due`，跟四象限横轴「拖了不改期」是同一条
- * 约定：不替他决定一个他没说过的时刻。
- *
- * **不碰提醒**：三个调用方对提醒的态度本来就不同（前两个跟着平移，拖拽那条
- * 有意不动，理由在 `onDropOnDay` 上面那段），各自处理。
- */
-export function shiftTimesPatch(t: Task, shift: number): Partial<Task> {
-  const patch: Partial<Task> = {};
+/** 平移整条任务的时间，保留截止、时间段和提醒之间的间隔。 */
+export function shiftTimesPatch(t: Task, shift: number): TaskMutationPatch {
+  const patch: TaskMutationPatch = {};
   // `hasTimeBlock` 已经保证这两个都解得出来，所以这里不再判一遍 NaN。
   if (hasTimeBlock(t)) {
     patch.startAt = new Date(Date.parse(t.startAt as string) + shift).toISOString();
@@ -45,17 +30,18 @@ export function shiftTimesPatch(t: Task, shift: number): Partial<Task> {
   }
   const due = t.due ? Date.parse(t.due) : NaN;
   if (!Number.isNaN(due)) patch.due = new Date(due + shift).toISOString();
+  const reminders = asArray<Reminder>(t.reminders);
+  if (shift !== 0 && reminders.length > 0) {
+    if (reminders.every((r) => Number.isFinite(Date.parse(r.at)))) patch.reminderShiftMs = shift;
+    patch.reminders = reminders.map((r) => {
+      const at = Date.parse(r.at);
+      return Number.isNaN(at) ? r : { ...r, at: new Date(at + shift).toISOString() };
+    });
+  }
   return patch;
 }
 
-/**
- * 「改期」的四个去处。仿滴答清单：右键任务 →「日期」→ 今天 / 明天 / 下周 /
- * 自定义。**菜单里没有「自定义」这一档**——单条有编辑表单里的 DatePicker 兜着，
- * 菜单里再放一个入口只是把同一个控件包两层。
- *
- * **批量条上有，而且只能有在那儿**：一次选中八条想都挪到 12 号，没有「八条各
- * 开一次表单」以外的路。判据和理由写在 `rescheduleDayPatch` 上面。
- */
+/** 菜单的日期快捷档和单独清除截止操作。 */
 export type RescheduleTo = 'today' | 'tomorrow' | 'nextWeek' | 'clear';
 
 /**
@@ -73,6 +59,15 @@ export const RESCHEDULE_LABEL: Record<RescheduleTo, string> = {
 
 const DAYS: Record<Exclude<RescheduleTo, 'clear'>, number> = { today: 0, tomorrow: 1, nextWeek: 7 };
 
+function startOnlyAnchor(t: Task): Date | null {
+  const ms = t.startAt && !t.endAt ? Date.parse(t.startAt) : NaN;
+  return Number.isNaN(ms) ? null : new Date(ms);
+}
+
+export function rescheduleKeepsReminders(t: Task): boolean {
+  return asArray<Reminder>(t.reminders).length > 0 && calendarAnchor(t) === null && startOnlyAnchor(t) === null;
+}
+
 /**
  * 改期要发的那份 patch。**纯函数**：不读系统时钟（`now` 由调用方传），
  * 也不发请求——算出改哪几个字段就交回去，跟 `applyMove`、`nextInstance`
@@ -89,11 +84,10 @@ const DAYS: Record<Exclude<RescheduleTo, 'clear'>, number> = { today: 0, tomorro
  *
  * **② 提醒跟着平移同样的量。** 只改 `due` 不动提醒，等于把「截止前一小时
  * 提醒」变成「昨天就该响、现在补一炮」——`reminder.ts` 的 `isDue` 没有下界，
- * 过期没盖章的提醒下一个 tick 就炸出来。平移之后章会被服务端自己清掉
- * （`applyTaskPatch` 按时刻逐条比对，新时刻就是「还没提醒过」），所以这里
- * 不用管 `firedAt`，照原样带上就行。
+ * 过期未发送的提醒会按补发窗口处理。平移后，由服务端保留仍在过去的已发送记录，
+ * 已发提醒移到未来则重新排程。
  *
- * **原来没有 `due` 就不动提醒**：没有参照物，平移多少都是编的。
+ * **原来没有截止、开始或时间段时保留提醒**：添加日期没有可用于平移的旧锚点。
  *
  * **③ 「今天」那一档：算出来的时刻要是今天已经过去了，落 23:59。** 这一条只
  * 可能在「今天」上发生（明天/下周永远在未来）。一条「前天 09:00」的任务下午
@@ -119,7 +113,7 @@ const DAYS: Record<Exclude<RescheduleTo, 'clear'>, number> = { today: 0, tomorro
  * 今天」，落在今天 09:00（一个已经过去的时刻）是**如实**的——那天的日历上它
  * 就在九点；改成 23:59-02:59 才是编。①「原来几点还是几点」在这一支里说了算。
  */
-export function reschedulePatch(t: Task, to: RescheduleTo, now: Date): Partial<Task> {
+export function reschedulePatch(t: Task, to: RescheduleTo, now: Date): TaskMutationPatch {
   // 「去掉截止时间」不连提醒一起清：这个应用里 due 和 reminders 各管各的
   // （AGENTS.md 那一节），他要的是「不再标红」，不是「别再提醒我」——后者
   // 是编辑表单里清空提醒时间那一步，或者干脆「搁置」。
@@ -132,27 +126,13 @@ export function reschedulePatch(t: Task, to: RescheduleTo, now: Date): Partial<T
   return moveToDayPatch(t, target, now, to === 'today');
 }
 
-/**
- * 「改到某一天」——批量操作条那颗日期选择器走这里。
- *
- * **上面那段「没有『自定义』这一档」的理由在这里不成立，不是打脸**：那句说的
- * 是单条任务的 ⋯ 菜单——单条有编辑表单里那个 DatePicker 兜着，菜单里再放一个
- * 只是把同一个控件包两层。而**批量没有那个兜**：一次选中八条想都挪到 12 号，
- * 只能八条各开一次表单。所以这一档只在批量条上有，菜单里没有。
- *
- * 别的规矩跟 `reschedulePatch` 一字不差（同一个 `moveToDayPatch`）：原来几点
- * 还是几点、没钟点的落 23:59、时间段跟着整条平移、提醒跟着挪同样的量。
- *
- * **不走「算出来已经过去了就落当天 23:59」那一条兜底**：那一条是给「改到今天」
- * 这句含糊的话兜的（他要的是「今天之内做」）。日期选择器里他明明白白选了那天，
- * 选了昨天就是要昨天——把钟点改写成 23:59 是替他改写他刚做的选择。
- */
-export function rescheduleDayPatch(t: Task, day: Date, now: Date): Partial<Task> {
+/** 详情和批量日期选择器共用，保留指定日期与原来钟点。 */
+export function rescheduleDayPatch(t: Task, day: Date, now: Date): TaskMutationPatch {
   return moveToDayPatch(t, new Date(day.getFullYear(), day.getMonth(), day.getDate()), now, false);
 }
 
 /** `reschedulePatch` 和 `rescheduleDayPatch` 共用的那一段，规矩全写在上面两处。 */
-function moveToDayPatch(t: Task, target: Date, now: Date, pastToDayEnd: boolean): Partial<Task> {
+function moveToDayPatch(t: Task, target: Date, now: Date, pastToDayEnd: boolean): TaskMutationPatch {
   const block = hasTimeBlock(t);
   const prev = calendarAnchor(t);
   const hasClock = prev !== null && (prev.getHours() !== 0 || prev.getMinutes() !== 0);
@@ -181,30 +161,20 @@ function moveToDayPatch(t: Task, target: Date, now: Date, pastToDayEnd: boolean)
   // 挪的时候**钟点照旧**（开始时间是几点就是几点），只换日子——跟 ①
   // 「原来几点还是几点」同一条。
   if (prev === null) {
-    const startMs = t.startAt && !t.endAt ? Date.parse(t.startAt) : NaN;
-    if (!Number.isNaN(startMs)) {
-      const s = new Date(startMs);
-      return {
-        startAt: new Date(
-          target.getFullYear(), target.getMonth(), target.getDate(),
-          s.getHours(), s.getMinutes(), s.getSeconds(), s.getMilliseconds(),
-        ).toISOString(),
-      };
+    const s = startOnlyAnchor(t);
+    if (s) {
+      const at = new Date(
+        target.getFullYear(), target.getMonth(), target.getDate(),
+        s.getHours(), s.getMinutes(), s.getSeconds(), s.getMilliseconds(),
+      );
+      return shiftTimesPatch(t, at.getTime() - s.getTime());
     }
     // 真的什么都没有（没有时间段、没有开始时间、`due` 也空着或坏着）：
     // 「改到明天」就是给它一个明天的截止时间——跟改动前一字不差。
     return { due: at.toISOString() };
   }
 
-  const delta = at.getTime() - prev.getTime();
-  const moved = shiftTimesPatch(t, delta);
-  const reminders: Reminder[] = asArray<Reminder>(t.reminders).map((r) => {
-    const parsed = Date.parse(r.at);
-    // 解析不了的原样留着——平移一个 NaN 会写出 Invalid Date，比一条本来就
-    // 不会触发的坏提醒糟得多（那条至少还看得出是手改坏的）。
-    return Number.isNaN(parsed) ? r : { at: new Date(parsed + delta).toISOString(), firedAt: r.firedAt };
-  });
-  return reminders.length > 0 ? { ...moved, reminders } : moved;
+  return shiftTimesPatch(t, at.getTime() - prev.getTime());
 }
 
 /**
@@ -239,23 +209,12 @@ export const POSTPONE_MINUTES = 60;
  * 选中的 N 条里它一动不动，而界面上没有任何地方说过这件事。它偏偏正是最该
  * 推迟的那一种：临时会议、堵车，推的就是这场会本身。
  */
-export function postponePatch(t: Task, minutes: number): Partial<Task> | null {
+export function postponePatch(t: Task, minutes: number): TaskMutationPatch | null {
   const shift = minutes * 60_000;
-  const rs = asArray<Reminder>(t.reminders);
   const moved = shiftTimesPatch(t, shift);
-  // 时刻解析不了的提醒不算「有时间」——挪一个 NaN 会写出 Invalid Date，
-  // 跟 reschedulePatch 里那条同一个兜底。
-  const hasReminder = rs.some((r) => !Number.isNaN(Date.parse(r.at)));
-  if (Object.keys(moved).length === 0 && !hasReminder) return null;
-
-  const patch: Partial<Task> = moved;
-  if (rs.length > 0) {
-    patch.reminders = rs.map((r) => {
-      const at = Date.parse(r.at);
-      return Number.isNaN(at) ? r : { at: new Date(at + shift).toISOString(), firedAt: r.firedAt };
-    });
-  }
-  return patch;
+  const hasTime = Boolean(moved.due || moved.startAt || moved.endAt)
+    || moved.reminders?.some((r) => Number.isFinite(Date.parse(r.at)));
+  return hasTime ? moved : null;
 }
 
 /**

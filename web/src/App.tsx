@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Alert, App as AntApp, Button, Col, Dropdown, Input, Modal, Row, Space } from 'antd';
 import { api, subscribe, type AgentStatus, type DataFile } from './api.js';
 import { BatchBar } from './components/BatchBar.js';
@@ -54,6 +54,7 @@ import { cursorOf, moveSelection, selectAllIn, type SelState } from './lib/selec
 import { allTags, asArray, countStale, isInTodayView, isSettled, isTaskOverdue, longestOverdueHint, sortByUrgency, CONTEXT_LABEL, STATUS_LABEL } from './lib/taskView.js';
 import { undoPlan } from './lib/undoStatus.js';
 import { dueChip } from './lib/dueChip.js';
+import { todayExitNote } from './lib/todayExit.js';
 import { archiveNote } from './lib/archiveNote.js';
 import { deleteManyConfirm } from './lib/deleteConfirm.js';
 import { duplicateDraft } from './lib/duplicate.js';
@@ -429,15 +430,19 @@ export function App() {
   // 类型是 string 不是字面量联合：注册表以后会长出清单/标签这类动态去处
   // （'list:xxx'/'tag:xxx'），穷举不完，见 lib/views.tsx 的设计说明。
   const [view, setView] = useState(() => viewFromHash(window.location.hash));
-  // 搜索框里的文字，受控。空字符串是「没在搜」的状态，不是「搜出空结果」——
-  // searchTasks 自己也把空查询当空结果处理，两边约定一致，见 lib/search.ts。
+  // 弹层里的搜索草稿只在查看全部任务结果时提交给结果页。
   const [query, setQuery] = useState('');
+  const [searchDraft, setSearchDraft] = useState('');
 
   /**
    * 搜索弹层开着没有。**搜索是个动作，不是去处**——理由整段在 SearchModal.tsx。
    * 跟设置弹层、命令面板同一类：App 一层的一个开关，不进视图注册表。
    */
   const [searching, setSearching] = useState(false);
+  const openSearch = () => {
+    setSearchDraft(query);
+    setSearching(true);
+  };
   // 「新任务」表单展开着没有——手工建任务的入口，见 TaskComposer 的注释。
   const [composing, setComposing] = useState(false);
   // 打开表单时预填的截止日期。**只在日历上「在这天新建」那条路上有值**——
@@ -499,7 +504,12 @@ export function App() {
   // TaskGrid 内部 state：切视图要能清空，TaskGrid 实例一多，state 分散在
   // 每个实例里没法统一清，见 TaskGrid.tsx Props.selection 的注释。
   const [selection, setSelection] = useState<SelState>({ ids: new Set(), anchor: null });
-  const clearSelection = () => setSelection({ ids: new Set(), anchor: null });
+  const [selecting, setSelecting] = useState(false);
+  const visibleSelection = useMemo(() => ({ ...selection, showCheckboxes: selecting }), [selection, selecting]);
+  const clearSelection = () => {
+    setSelecting(false);
+    setSelection({ ids: new Set(), anchor: null });
+  };
   // 下面全局 keydown 监听器的依赖数组只列 [view, paletteOpen]（见那个
   // useEffect），不把 selection 塞进去——它几乎每次点击卡片都会变，塞进
   // 依赖数组会让全局键盘监听器跟着频繁重新订阅。用 ref 存一份「总是最新」
@@ -1104,7 +1114,8 @@ export function App() {
   // 改筛选都不会重置筛选栏本身（设计②：筛选跨视图保留正是它有用的地方），
   // 这里清的是「选中」，跟「筛选栏当前是什么」是两件反方向的事——别把
   // setFilter(emptyFilter()) 也加进 effect 体里。
-  useEffect(() => {
+  // 换视图后首个快捷键也只能作用在新视图的选中状态上。
+  useLayoutEffect(() => {
     clearSelection();
     setEditRequest(null);
     // 「新任务」表单跟着收掉。**它原来是全局状态、不随视图关**：在「今天」点开
@@ -1160,6 +1171,7 @@ export function App() {
   const openCompose = () => {
     setComposeDue(null);
     setComposing(true);
+    if (composing) document.querySelector<HTMLInputElement>('.ink-task-composer input[aria-label="标题"]')?.focus();
   };
 
   /**
@@ -1206,27 +1218,11 @@ export function App() {
   // 一个个函数改成读 `tasksRef` 是在追每一个闭包；这儿改成每次渲染把最新的
   // 处理函数放进 ref，监听器经 ref 调用——闭包永远是最新那份，以后再接什么
   // 进来也不会再有这一类账。
-  /**
-   * 屏幕上这一列任务，按看得见的位置排。**从 DOM 现读，不从 `tasks` 算。**
-   *
-   * 为什么：走位和全选要的「顺序」是**这一屏**的顺序——分组、折叠、筛选、排序
-   * 全都算过之后的那一份。而那份顺序每个视图各算各的（`TaskGrid` 的
-   * `orderedIds`、`TodayView` 手写的那份、日历又是第三种），要接就得每个视图
-   * 往上报一份，「新加一个列表忘了报」正是这一类缺陷的成因（见 `gridWiring`
-   * 那段：两个手写 props 的视图当初就落在了批量功能外面）。DOM 是唯一一处
-   * 「渲染出来什么就是什么」的地方：折叠的、被筛掉的天然不在里面。
-   *
-   * **两件事必须一起处理，不然会挑到看不见的那一棵**：
-   *  - keepMounted 的视图一直挂在树上（上面那段注释），同一批任务在「今天」和
-   *    「全部」两棵子树里各有一份，靠原生 `hidden` 藏着。所以跳过 `hidden` 里
-   *    的——否则光标会走到一个屏幕上看不见的位置上，`D`/`T` 改的还是它。
-   *  - 详情面板开着时，同一条任务在面板里还有一份副本，所以按 id 去重、留第一
-   *    次出现的那一个（列表排在面板之前）。
-   */
+  // 按当前列表的 DOM 顺序走位，只读接了多选的行和卡，跳过保留挂载的后台视图。
   const visibleTasks = (): { ids: string[]; elById: Map<string, HTMLElement> } => {
     const ids: string[] = [];
     const elById = new Map<string, HTMLElement>();
-    for (const el of Array.from(document.querySelectorAll<HTMLElement>('[data-task-id]'))) {
+    for (const el of Array.from(document.querySelectorAll<HTMLElement>('[data-task-selectable]'))) {
       const id = el.dataset.taskId;
       if (!id || elById.has(id)) continue;
       if (el.closest('[hidden]')) continue;
@@ -1238,9 +1234,14 @@ export function App() {
 
   const onKeyDownRef = useRef<(e: KeyboardEvent) => void>(() => {});
   onKeyDownRef.current = (e: KeyboardEvent) => {
-      if (composingRef.current) return;
+      if (composingRef.current || e.defaultPrevented) return;
       const action = keyAction(toKeyLike(e));
       if (!action) return;
+      if (e.target instanceof Element && e.target.closest(
+        '[aria-modal="true"], [role="menu"], [role="listbox"], [role="combobox"][aria-expanded="true"], .ant-dropdown-open',
+      )) return;
+      // Ant Modal 经 portal 打开，进场时焦点可能还在页面或已离开表单控件。
+      if ([...document.querySelectorAll<HTMLElement>('.ant-modal-wrap')].some((wrap) => wrap.style.display !== 'none')) return;
       switch (action.kind) {
         case 'new':
           // 必须 preventDefault：不拦的话，这个 keydown 的默认动作打在
@@ -1268,7 +1269,7 @@ export function App() {
           e.preventDefault();
           // 搜索现在是一个弹层（SearchModal），不是侧栏顶上那个框——所以这里
           // 不用再「先切回任务模块再聚焦」了：弹层在哪个模块上都开得出来。
-          setSearching(true);
+          openSearch();
           break;
         case 'view': {
           // 顺序取自 `navOrderRef`（= 屏幕上真看得见的那几项），不是整份注册表。
@@ -1281,13 +1282,6 @@ export function App() {
           break;
         }
         case 'escape':
-          // **搜索框那一支没了**：它现在是一个弹层（SearchModal），Esc 由 antd
-          // 的 Modal 自己接（跟命令面板同一个处理，见 CommandPalette 的注释），
-          // 这里不用重复处理。
-          // 选中态跟上面搜索框那半是两件事，不受「焦点在不在搜索框」影响：
-          // Esc 是「从当前状态里退出来」这条语义的一部分（跟上一批 Esc 的
-          // 用法一致），选中着卡片时按 Esc 该清空，不管这一下 Esc 焦点在
-          // 哪儿。见 2026-08-17-selection.md 设计③。
           clearSelection();
           setEditRequest(null);
           // 详情面板也归 Esc 收——它是「当前打开着的一个东西」，跟选中态
@@ -1303,9 +1297,13 @@ export function App() {
           // 不管用」还是「这个应用没有批量编辑」。跟 `D`/`T`/`Delete` 那几条
           // 「一条都没选就什么都不做」不一样：那几下没有对象，这一下有对象、
           // 只是这个动作一次只能改一条。
-          const n = selectionRef.current.ids.size;
-          if (n === 1) setEditRequest([...selectionRef.current.ids][0]);
-          else if (n > 1) void message.info(`选中了 ${n} 条，「编辑」一次只能改一条`);
+          const ids = [...selectionRef.current.ids];
+          if (ids.length === 1) {
+            if (view === 'today' || view === 'source') openDetail(ids[0], { edit: true });
+            else setEditRequest(ids[0]);
+          } else if (ids.length > 1) {
+            void message.info(`选中了 ${ids.length} 条，「编辑」一次只能改一条`);
+          }
           break;
         }
         case 'delete':
@@ -1349,20 +1347,15 @@ export function App() {
           // 整屏文字也蓝了。
           e.preventDefault();
           const { ids, elById } = visibleTasks();
-          // 「光标所在那一组」：往上找最近的一个 `<section>`（TaskGrid 每个分组
-          // 一个）。没有光标、或者这一屏压根没有分组容器（「今天」那一屏是手写
-          // 的、日历是第三种），就退回整屏——第一次按 Ctrl+A 选中的就是看得见的
-          // 全部，那是通用预期。
-          const c = cursorOf(selectionRef.current, ids);
-          const host = c ? elById.get(c)?.closest('section') : null;
-          // 用集合比对，不把 id 拼进选择器：id 是文件里读出来的字符串，一个带
-          // 引号的 id 就能让 `querySelector` 抛异常（服务端拒的是路径穿越那类，
-          // 不管引号）。
-          const inGroup = host
-            ? new Set(Array.from(host.querySelectorAll<HTMLElement>('[data-task-id]')).map((n) => n.dataset.taskId))
-            : null;
-          const group = inGroup ? ids.filter((id) => inGroup.has(id)) : ids;
-          const next = selectAllIn(selectionRef.current, group);
+          // Tab 可以把焦点移到另一列。先用真实焦点，再用选中光标定位分组。
+          const focusedRow = e.target instanceof Element ? e.target.closest<HTMLElement>('[data-task-selectable]') : null;
+          const focusedId = focusedRow?.dataset.taskId;
+          const focused = focusedId && elById.get(focusedId) === focusedRow ? focusedId : null;
+          const cursor = focused ?? cursorOf(selectionRef.current, ids);
+          const host = cursor ? elById.get(cursor)?.closest('section') : null;
+          const group = host ? ids.filter((id) => host.contains(elById.get(id)!)) : ids;
+          const previous = selectionRef.current;
+          const next = selectAllIn(focused ? { ...previous, anchor: focused } : previous, group);
           // 一屏都没有任务时不写：把选中集合换成空的，跟什么都不做是一回事，
           // 没必要为此重渲染一次。
           if (next.ids.size > 0) setSelection(next);
@@ -1463,9 +1456,18 @@ export function App() {
     // 勾完先留一会儿再让它走，见 startLinger。**在发请求之前就挂上**：请求
     // 回来之后 SSE 会立刻推一份新数据，那时候再挂就已经晚了一帧。
     if (patch.status === 'done') startLinger(id);
-    const undo = undoPlan(tasks.find((t) => t.id === id), patch, tasks, now);
+    // **发请求之前先把这条原来的样子取下来**：请求回来之后 SSE 可能已经刷过
+    // 一遍 tasks，那时再从闭包里查就成了「改完之后」，判不出这一下有没有让
+    // 它离开「今天」（见 lib/todayExit.ts）。撤销那份判断也用同一个值。
+    const prev = tasks.find((t) => t.id === id);
+    const undo = undoPlan(prev, patch, tasks, now);
     guard(async () => {
       await api.patchTask(id, patch);
+      // 「今天」里把时间挪走之后说一句它去哪了：卡片下一帧就从这一屏掉出去，
+      // 不说的话跟「删掉了」「点了没反应」长得一样。判据和措辞都在
+      // lib/todayExit.ts（三档：推迟 / 改期 / 去掉截止时间）。
+      const note = todayExitNote(prev, patch, view, now);
+      if (note) void message.info(note);
       if (!undo) return;
       const nextText = undo.nextDue ? dueChip(undo.nextDue, now)?.text ?? '' : '';
       // **提示里带上标题**：连着勾三条，屏幕上就是三条各带一个「撤销」的提示，
@@ -2129,7 +2131,7 @@ export function App() {
     // 「今天」「按来源」两个视图不用 gridWiring（各自手写 props，见下面
     // registry 里 today/source 两条），没有勾选框/批量条，跟这批「只做
     // TaskGrid」的范围一致。
-    selection,
+    selection: visibleSelection,
     onSelectionChange: setSelection,
     editRequestId: editRequest,
     onEditRequestHandled: () => setEditRequest(null),
@@ -2137,7 +2139,8 @@ export function App() {
 
   // 搜索结果集。放在 buildRegistry 之前——search 视图的 render 闭包要用它。
   const hits = searchTasks(tasks, query);
-  const recordHits = useMemo(() => searching ? searchRecords(inbox, query) : [], [inbox, query, searching]);
+  const searchDraftHits = useMemo(() => searchTasks(tasks, searchDraft), [tasks, searchDraft]);
+  const recordHits = useMemo(() => searchRecords(inbox, searchDraft), [inbox, searchDraft]);
   const openRecord = (id: string) => {
     setRecordRequest({ id });
     navigate('inbox');
@@ -2186,6 +2189,12 @@ export function App() {
    * 保存改好的筛选条件。**只发 `filter` 这一个字段**——名字、颜色、位置、
    * 归档与否都不该被「改了个筛选档位」顺手动一下。
    */
+  const openEditListFilter = (list: List) => {
+    if (!list.filter) return;
+    setEditingFilterList(list);
+    setFilterDraft(normalizeFilter(list.filter));
+  };
+
   const submitEditFilter = async () => {
     const l = editingFilterList;
     if (!l || isFilterEmpty(filterDraft)) return;
@@ -2568,7 +2577,7 @@ export function App() {
           // `D`/`T`/`M`/`W`/`Delete` 那一整套快捷键也跟着够不着（它们全都
           // 作用在选中集合上）。当初的范围是「只做 TaskGrid」，两个手写
           // props 的视图就这么落在了外面，见 gridWiring 那段注释。
-          selection={selection}
+          selection={view === 'today' ? visibleSelection : undefined}
           onSelectionChange={setSelection}
           // 上面那行刚报完「12 条（9 条已过期）」——**看见了债，却没有就地还债
           // 的地方**：这个动作原来只在命令面板和「接下来」的组头上有，而「今天」
@@ -2613,19 +2622,18 @@ export function App() {
     // `.ink-trow-handle`/`.ink-rank` 那一小块，Shift 点的是标题那一片。
     // 留着这句话的代价是下一个人照它去判断「今天能不能多选」，答案是错的。
     //
-    // 仍然成立的只剩「按来源」：`TaskBoard` 到今天也没声明 selection 那几个
-    // 字段，那个视图确实还多选不了。两个视图**不用 gridWiring** 这件事本身
-    // 也照旧（它们各自手写 props）。
+    // 「按来源」后来也接上了：`<TaskBoard>` 现在声明并转发 `selection`/
+    // `onSelectionChange`，App 只在 `view === 'source'` 时传。两个视图**不用
+    // gridWiring** 这件事本身照旧（它们各自手写 props）。
     //
-    // **「按来源」那一支不是漏了，是形状不支持 Shift 连选。** 那一屏用瀑布流
+    // **「按来源」那一支的形状问题还在，只是换了个决定。** 那一屏用瀑布流
     // 摆卡（TaskBoard.tsx 那段注释：「这一组里的任务**没有顺序**……『第 4 条
     // 排在第 3 条正下方还是隔壁列』不损失任何信息」）。而 Shift 连选要的正是
     // 「屏幕上看到的那个顺序」（TaskGrid.tsx `orderedIds` 那段注释：顺序一分叉，
     // 连选会选中「屏幕上不连续的一段」，用户完全看不懂）——顺序本身不携带
-    // 信息的地方，连选就没有意义。
-    // 真要给它多选，得先决定 Shift 在那一屏是什么（退化成单点加减？那就是
-    // 全站唯一一个 Shift 行为不一样的视图），那是一个产品决定，不是接几个
-    // prop 的事。写在这儿是为了下一个人不必再推一遍。
+    // 信息的地方，连选就没有意义。所以接上之后 Shift 在这一屏**退化成单点
+    // 加减**（全站唯一一个 Shift 行为不一样的视图），一次选一排交给组头那颗
+    // 「选中这 N 条」。
     //
     // 筛选栏也接到日历了（task-3-brief 要点①「每个用 TaskGrid 的视图都要
     // 接」——日历下面的当天列表本来就是一个 TaskGrid）。跟上面 withFilterBar
@@ -2840,7 +2848,7 @@ export function App() {
     all: () => withFilterBar(
       (editing) => allSections(tasks, now, editing),
       (sections, emptyFiltered) => (
-        <TaskGrid {...gridWiring} density={density} sections={sections} empty={noTasksNote} emptyFiltered={emptyFiltered} />
+        <TaskGrid {...gridWiring} density={density} sections={sections} empty={noTasksNote} emptyFiltered={emptyFiltered} hideSingleHeading={groupSort.groupBy === 'none'} />
       ),
       { groupable: true },
     ),
@@ -2890,7 +2898,7 @@ export function App() {
         // 「按来源」原来是全站唯一选不中的视图。接上之后 Shift 在这一屏退化成
         // 单点加减，一次选一排交给组头那颗「选中这 N 条」——理由写在
         // TaskBoard.tsx GroupSection 里那段注释。
-        selection={selection}
+        selection={view === 'source' ? visibleSelection : undefined}
         onSelectionChange={setSelection}
         filter={boardFilter}
         onFilterChange={setBoardFilter}
@@ -3019,7 +3027,7 @@ export function App() {
           if (it) void message.success(`已还原「${it.title}」——在「${it.status === 'done' ? '已完成' : '全部'}」里`);
         })}
         onPurge={(id) => guard(() => api.purgeTrash(id))}
-        onPurgeAll={() => guard(() => api.purgeAllTrash())}
+        onPurgeAll={(confirmed) => guard(() => api.purgeAllTrash(confirmed))}
       />
     ),
   });
@@ -3289,6 +3297,7 @@ export function App() {
   });
 
   const pageTitle = viewTitle();
+  const currentList = view.startsWith('list:') ? lists.find((list) => list.id === view.slice(5)) : undefined;
   useEffect(() => { setBaseTitle(pageTitle); }, [pageTitle]);
 
   // 密度开关在视图标题栏里出不出现——`DENSITY_VIEWS` 里那几项注册表视图，
@@ -3329,6 +3338,7 @@ export function App() {
    */
   const canToggleListMode = ['all', 'nolist', 'done', 'search'].includes(view)
     || view.startsWith('list:') || view.startsWith('tag:') || view.startsWith('context:');
+  const canSelectTasks = canToggleListMode || ['today', 'upcoming', 'source', 'quadrant'].includes(view);
 
   // 命令面板（Ctrl/Cmd+K）的命令表。规格那句「能跑所有视图切换和批量操作」
   // 后半句在这一批接上了（见下面 selection.ids.size > 0 那段 spread）——
@@ -3512,13 +3522,13 @@ export function App() {
     // 跟 N 同一个动作（brief 原话：「一条『新任务』（跑跟 N 同一个动作）」）——
     // 不是打开 TaskComposer 那个「新任务」表单，两者的区别见 focusQuickCapture
     // 定义处的注释。
-    { key: 'new', label: '随手记', hint: 'N', group: 'action', run: focusQuickCapture },
+    { key: 'new', label: '随手记', hint: 'N', group: 'action', takesFocus: true, run: focusQuickCapture },
     // 快捷键一览也进命令面板：`?` 本身要先知道才按得出来，而这个应用的
     // 快捷键在别处一个字都没写。滴答清单同样两条路都通（`?` 和指令菜单里
     // 的「显示键盘快捷键」）。
     // 「新任务」也进面板。原来只有「随手记」那条——而这两个是建任务的两条
     // 路，一条在面板里、另一条既没有键也不在面板里，只在视图标题栏那颗按钮上。
-    { key: 'compose', label: '新任务', hint: 'C', group: 'action', run: openCompose },
+    { key: 'compose', label: '新任务', hint: 'C', group: 'action', takesFocus: true, run: openCompose },
     { key: 'help', label: '快捷键', hint: '?', group: 'action', run: () => setHelpOpen(true) },
     // 把全部过期的改到今天。**只在真有过期的时候出现**，跟批量那几条同一条
     // 上限：面板里不该摆一个「把 0 条改到今天」。数字写在标题里，因为这条的
@@ -3841,7 +3851,7 @@ export function App() {
           // 「任务」那一颗是个哨兵值，不是去处：把它翻译成「上次待过的那个
           // 任务去处」，别的原样导航过去。
           onSelect={(k) => navigate(k === TASKS_MODULE_KEY ? lastTaskViewRef.current : k)}
-          onSearch={() => setSearching(true)}
+          onSearch={openSearch}
           onOpenWorklog={() => setWorklogOpen(true)}
           onOpenSettings={() => { setSettingsSection(null); setSettingsOpen(true); }}
         />
@@ -4170,22 +4180,6 @@ export function App() {
                 onRenameFolder={(id, name) => guard(() => api.patchFolder(id, { name }))}
                 onDeleteFolder={askDeleteFolder}
                 onMoveListToFolder={(id, folderId) => guard(() => api.patchList(id, { folderId }))}
-                onEditListFilter={(l) => {
-                  setEditingFilterList(l);
-                  // **`normalizeFilter` 不是 `?? emptyFilter()`**：后者只挡得住
-                  // `filter` 整个是 `null`，挡不住「少一个字段」——而那正是这一层
-                  // 要防的东西（`smartFilter.ts` 那段注释写着威胁模型：手改、
-                  // 旧版本存下来的、同步过来的半截文件；服务端的 `checkSmartFilter`
-                  // 只拦得住经过 API 写进来的）。
-                  //
-                  // 那一批修的是「三个消费点」（`describeFilter` 和 `smartFilter`
-                  // 里那两个），**这里是漏掉的第四个**。而它偏偏是**修复路径**：
-                  // 一份坏掉的智能清单，人自然会来点「编辑筛选条件」重存一次，
-                  // 这儿崩了就只剩手改 JSON 一条路。
-                  // （`FilterBar` 里 `[...group.listIds, NO_LIST]` 那种展开，
-                  // 遇上 `noList: true` 而 `listIds` 缺失就当场抛。）
-                  setFilterDraft(normalizeFilter(l.filter));
-                }}
                 onReorder={(what, patches) => guard(async () => {
                   // **顺序发，不 Promise.all**：清单和文件夹各自是一个文件，
                   // N 条并发 PATCH 就是 N 次读-改-写同一份，最后一个赢——这正是
@@ -4299,6 +4293,19 @@ export function App() {
                       同一批任务换个摆法，不是换一个去处——理由整段在
                       lib/listMode.ts。样式跟密度开关共用一套，它俩是同一类东西
                       （「这一屏怎么摆」的本机偏好），不该长两个样。 */}
+                  {currentList?.filter && (
+                    <Button size="small" onClick={() => openEditListFilter(currentList)}>编辑筛选条件</Button>
+                  )}
+                  {canSelectTasks && (
+                    <Button
+                      size="small"
+                      aria-pressed={selecting || selection.ids.size > 0}
+                      onClick={() => {
+                        if (selecting || selection.ids.size > 0) clearSelection();
+                        else setSelecting(true);
+                      }}
+                    >选择</Button>
+                  )}
                   {canToggleListMode && (
                     <div className="ink-density-switch" role="group" aria-label="视图">
                       <button
@@ -4561,6 +4568,8 @@ export function App() {
                   key={detail!.id}
                   t={detailTask}
                   autoEdit={detail!.edit}
+                  onAutoEdited={() => setDetail((current) =>
+                    current?.id === detailTask.id && current.edit ? { ...current, edit: false } : current)}
                   onEditingChange={() => {}}
                   onClose={() => setDetail(null)}
                   onOpenRecord={inbox.some((record) => record.taskIds.includes(detailTask.id))
@@ -4587,22 +4596,23 @@ export function App() {
       <SearchModal
         open={searching}
         onClose={() => setSearching(false)}
-        query={query}
-        onQuery={setQuery}
-        // 已经按 query 筛过的那一批，跟「搜索」那个去处用的是同一份
-        // `searchTasks`（上面的 `hits`），不在弹层里另算一遍。
-        hits={hits}
+        query={searchDraft}
+        onQuery={setSearchDraft}
+        hits={searchDraftHits}
         recordHits={recordHits}
         onOpenRecord={openRecord}
-        onSeeRecords={() => { setRecordRequest({ query }); navigate('inbox'); }}
+        onSeeRecords={() => { setRecordRequest({ query: searchDraft }); navigate('inbox'); }}
         // 分空态的档用：一条任务都没有时，「没有匹配的任务」是句误导。
         hasAnyTask={tasks.length > 0}
         now={now}
         lists={lists}
         // 点中一条：切到装得下它的那个去处 + 摊在详情面板里，跟回顾里点
         // 关联任务、桌面通知点开那一条走的是同一个 `openTask`。
-        onOpen={openTask}
-        onSeeAll={() => navigate('search')}
+        onOpen={(id) => {
+          openTask(id);
+          if (detail?.id === id) document.querySelector<HTMLElement>('.ink-detail')?.focus();
+        }}
+        onSeeAll={() => { setQuery(searchDraft); navigate('search'); }}
       />
       <BatchBar
         count={selection.ids.size}

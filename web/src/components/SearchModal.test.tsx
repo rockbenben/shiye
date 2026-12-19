@@ -78,6 +78,16 @@ describe('SearchModal', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it('组字期间的回车留在搜索弹窗', () => {
+    const { onSeeAll, onClose } = show({ hits: [hit(1)] });
+    fireEvent.keyDown(box(), { key: 'Enter', isComposing: true });
+    fireEvent.keyDown(box(), { key: 'Enter', keyCode: 229 });
+    expect(onSeeAll).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.keyDown(box(), { key: 'Enter' });
+    expect(onSeeAll).toHaveBeenCalledTimes(1);
+  });
+
   it('**空着回车什么也不做**——跳去一个空的搜索结果页是白跑一趟', () => {
     const { onSeeAll } = show({ query: '   ', hits: [] });
     fireEvent.keyDown(box(), { key: 'Enter' });

@@ -1647,7 +1647,7 @@ describe('任务行：.ink-trow-* 一个群青都不许有（.ink-trow-proposal 
     // 循环的射程里。
     // habit 是行档那颗打卡记号（🔥5 / 🔥2/3，整句话走 aria-label）：29 → 30。
     // 上的是 --ink-you，照样在下面那个「一个群青都不许有」的循环射程里。
-    expect(rules!.length, '含今天窄屏的行体和标题两条规则').toBe(32);
+    expect(rules!.length, '含调整顺序按钮和预留的抓手宽度').toBe(34);
     // .ink-trow-proposal 和 .ink-trow-due.ink-time-ai 是这一族里仅有的两条
     // 允许群青的规则（各自有单独的正向断言）——从「不许有」的循环里摘掉，
     // 不是整条规则松绑。

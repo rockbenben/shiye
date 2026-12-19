@@ -13,6 +13,7 @@ import { BoardConfigProvider } from '../ThemeProvider.js';
 import type { Density } from '../lib/density.js';
 import { useCancelStuckDrag } from '../lib/dnd.js';
 import { clickToSelection, type SelState } from '../lib/selection.js';
+import { useVisibleSelection } from '../lib/useVisibleSelection.js';
 import { TaskCard, type DragHandleProps } from './TaskCard.js';
 import { TaskRow } from './TaskRow.js';
 import { HabitStreak, habitMark } from './HabitStreak.js';
@@ -269,7 +270,7 @@ export function TodayView({ tasks, preRead, now, onPatch, onEditTask, onDelete, 
   // 去找，跟垃圾箱里「最近删的排最前」同一条。
   const doneToday = tasks.filter((t) => isDoneToday(t, now) && !editingIds.has(t.id) && !linger.has(t.id))
     .sort((a, b) => (Date.parse(b.completedAt ?? '') || 0) - (Date.parse(a.completedAt ?? '') || 0));
-  const meta = todayMetaLabel(ordered, now);
+  const meta = todayMetaLabel(ordered, now, true);
   // 上面那行报的「N 条已过期」数的是哪几条，这颗按钮推的就是哪几条——同一份
   // 判据（`isTaskOverdue`），不让数字和动作各算各的。
   const overdueHere = ordered.filter((t) => isTaskOverdue(t, now));
@@ -281,9 +282,10 @@ export function TodayView({ tasks, preRead, now, onPatch, onEditTask, onDelete, 
    * 置顶提过前了），不是原始的 `tasks`。
    */
   const orderedIds = ordered.map((t) => t.id);
+  useVisibleSelection(selection, onSelectionChange, orderedIds);
   const selectFor = (id: string) => (selection && onSelectionChange ? {
     selected: selection.ids.has(id),
-    showCheckbox: selection.ids.size > 0,
+    showCheckbox: Boolean(selection.showCheckboxes || selection.ids.size > 0),
     onClick: (mods: { shift: boolean; ctrlOrMeta: boolean }) =>
       onSelectionChange(clickToSelection(selection, orderedIds, id, mods)),
   } : undefined);
@@ -440,11 +442,7 @@ export function TodayView({ tasks, preRead, now, onPatch, onEditTask, onDelete, 
       {/* 「按来源」给每一组都包了 <section aria-labelledby> + <h2>——不然渲染出来
           是一个没有名字的 region，标题导航（屏幕阅读器按 H 跳）也无从可跳，见
           TaskBoard.tsx 的 GroupSection。这个视图取代了原来的默认落地页，同一条
-          道理没有理由不适用：没有 heading、没有 list 语义、没有可读的条数，
-          屏幕阅读器用户落地就是一堆裸 div。heading 用 ink-sr-only（视觉上不
-          占地方）——顶部「今天」标签页按钮已经在视觉上说清楚了这是哪个视图，
-          再画一遍纯属重复；下面 .ink-source-meta 的条数是给所有人看的，不是
-          只给屏幕阅读器。 */}
+          道理也适用：保留标题和列表语义，标题视觉上由页面顶部的「今天」提供。 */}
       <section aria-labelledby="ink-today-heading">
         <h2 id="ink-today-heading" className="ink-sr-only">今天要做的</h2>
 
@@ -461,36 +459,16 @@ export function TodayView({ tasks, preRead, now, onPatch, onEditTask, onDelete, 
           <p className="ink-empty-note">{preRead ?? (isFirstRun(tasks) ? FIRST_RUN_HINT : '今天没有要做的')}</p>
         ) : (
           <>
-            {/* 这一行回答两个问题：**今天这一堆是什么形状**（几条、其中几条
-                是欠着的债——这一排是平的，过期的和今天要做的混在一起，见上面
-                `visible` 那段长注释），和**今天排得下吗**（预计多久，七条任务
-                每条看着都不大、加起来六小时这件事只有在有人加起来的时候才看得
-                见）。整句怎么拼在 lib/workload.ts，数的是跟这个列表完全同一批
-                任务，几个数字不会各说各的。 */}
-            <div className="ink-today-summary">
-              <p className="ink-source-meta">{meta}</p>
-              {/* **全站都叫「改到」，一颗「推到」都不留。**
-                  同一个动作在确认框（「把 N 条过期的改到今天？」）、命令面板
-                  （「把 N 条过期的改到今天」）、事后那句提示（「N 条过期的改到了
-                  今天」）和这两颗按钮（这里 + App.tsx 的分组头）里都叫「改到」。
-
-                  原来这两颗按钮写的是「推到」，而这段注释就是那时候写的
-                  ——注释说的「只有这两颗按钮叫推到」是真的，但**代码后来跟着改名
-                  了，注释没跟上**，于是它一度把一个已经统一的名字描述成一个例外。
-                  注释比代码旧，读的人会照着它以为界面上有两种说法。
-
-                  统一到「改到」而不是统一到「推到」，理由是这个应用里**「推」另有
-                  其事**：「推迟 1 小时」「推迟过 4 次」「推到下周」说的都是往后拖，
-                  不是「挪到今天」。让「挪到某一天」占用「推」，那两颗按钮就得跟
-                  一堆推迟相关的说法抢一个词。 */}
-              {onDeferOverdue && overdueHere.length > 0 && (
-                <Button
-                  size="small"
-                  type="default"
-                  onClick={() => onDeferOverdue(overdueHere)}
-                >{`${overdueHere.length} 条改到今天`}</Button>
-              )}
-            </div>
+            {meta && (
+              <div className="ink-today-summary">
+                <p className="ink-source-meta">{meta}</p>
+                {onDeferOverdue && overdueHere.length > 0 && (
+                  <Button size="small" onClick={() => onDeferOverdue(overdueHere)}>
+                    {`${overdueHere.length} 条改到今天`}
+                  </Button>
+                )}
+              </div>
+            )}
             <DndContext
               sensors={sensors}
               collisionDetection={closestCenter}
@@ -591,6 +569,9 @@ export function TodayView({ tasks, preRead, now, onPatch, onEditTask, onDelete, 
                                   lists={lists}
                                   allTasks={tasks}
                                   onEdit={(id) => (onOpenDetail ? onOpenDetail(id, { edit: true }) : setEditing(id, true))}
+                                  onDuplicate={onDuplicate}
+                                  onSkip={onSkip}
+                                  onBreakdown={onBreakdown}
                                   onDelete={onDelete}
                                 />
                               ) : (

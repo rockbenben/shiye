@@ -42,16 +42,16 @@ export interface KeyLike {
   keyCode?: number;
 }
 
+export function isComposingKey(e: Pick<KeyLike, 'isComposing' | 'keyCode'>): boolean {
+  return e.isComposing === true || e.keyCode === 229;
+}
+
 export function keyAction(e: KeyLike): KeyAction | null {
   // 中文输入法组字中，keydown 照样触发（key 可能是 'Process' 或实际字符）。
   // 组字中连 Esc 都不放行——那一下是取消组字，不是关面板。这是两道守卫里的
   // 第一道，第二道是下面的 inField；isComposing 在个别输入法/浏览器组合下
   // 不可靠，两道都要才顶得住。
-  if (e.isComposing) return null;
-  // 第三道、老办法：keyCode 229 是输入法正在吃这个键的信号，跟 isComposing
-  // 时序不同——不依赖 compositionstart 有没有来得及派发，覆盖的正是
-  // isComposing 在组字第一个 keydown 上必然是 false 的那一刻。
-  if (e.keyCode === 229) return null;
+  if (isComposingKey(e)) return null;
 
   // Ctrl/Cmd+K：唯一带修饰键、且输入框里也认的分支——带修饰键天然不跟打字冲突。
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
@@ -169,7 +169,7 @@ export function toKeyLike(e: KeyboardEvent): KeyLike {
 export type FormKey = 'submit' | 'cancel';
 
 export function formKey(e: KeyLike, opts: { plainEnter?: boolean } = {}): FormKey | null {
-  if (e.isComposing || e.keyCode === 229) return null;
+  if (isComposingKey(e)) return null;
   if (e.key === 'Escape') return 'cancel';
   if (e.key !== 'Enter') return null;
   if (e.ctrlKey || e.metaKey) return 'submit';

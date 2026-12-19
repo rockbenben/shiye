@@ -7,6 +7,7 @@
 export interface SelState {
   ids: Set<string>;
   anchor: string | null;
+  showCheckboxes?: boolean;
 }
 
 /** 渲染顺序里从 a 到 b 的一段（含两端）。任一端不在列表里就返回空。 */

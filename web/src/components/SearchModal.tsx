@@ -1,8 +1,9 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Modal } from 'antd';
 import type { InboxItem, List, Task } from '../types.js';
 import { dueChip } from '../lib/dueChip.js';
 import { listLabel } from '../lib/listIcon.js';
+import { isComposingKey } from '../lib/keymap.js';
 import { STATUS_LABEL } from '../lib/taskView.js';
 import { NavIcon } from './NavIcon.js';
 
@@ -51,11 +52,15 @@ const MAX = 8;
  */
 export function SearchModal({ open, onClose, query, onQuery, hits, recordHits = [], onOpenRecord, onSeeRecords, hasAnyTask, now, lists, onOpen, onSeeAll }: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const [openedTask, setOpenedTask] = useState(false);
 
   // 打开就把光标放进去——这个弹层唯一的用途就是打字。`open` 从假变真那一刻
   // 才聚焦；antd 的 Modal 是下一帧才挂出 DOM，所以要等一拍。
   useEffect(() => {
-    if (open) requestAnimationFrame(() => inputRef.current?.focus());
+    if (!open) return;
+    setOpenedTask(false);
+    const frame = requestAnimationFrame(() => inputRef.current?.focus());
+    return () => cancelAnimationFrame(frame);
   }, [open]);
 
   const shown = hits.slice(0, MAX);
@@ -64,6 +69,7 @@ export function SearchModal({ open, onClose, query, onQuery, hits, recordHits = 
     <Modal
       open={open}
       onCancel={onClose}
+      focusable={{ focusTriggerAfterClose: !openedTask }}
       footer={null}
       // 不要标题栏：一个搜索框本身就说清楚了它是什么，再加一行「搜索」是废话。
       // closable=false 同理——Esc 和点外面都关得掉（antd 自带），而右上角那个
@@ -95,7 +101,11 @@ export function SearchModal({ open, onClose, query, onQuery, hits, recordHits = 
           onKeyDown={(e) => {
             // 回车 = 「看全部结果」。一条都没打就回车什么也不做——跳去一个空
             // 搜索结果页是白跑一趟。
-            if (e.key === 'Enter' && query.trim()) { if (recordHits.length && !hits.length) onSeeRecords?.(); else onSeeAll(); onClose(); }
+            if (e.key !== 'Enter' || !query.trim() || isComposingKey(e.nativeEvent)) return;
+            e.preventDefault();
+            if (recordHits.length && !hits.length) onSeeRecords?.();
+            else onSeeAll();
+            onClose();
           }}
         />
       </div>
@@ -144,7 +154,11 @@ export function SearchModal({ open, onClose, query, onQuery, hits, recordHits = 
                     // 那条注释）——里面再挂一个，等于在整颗按钮上挖一块悬停
                     // 读不到标题的死区。
                     title={t.title}
-                    onClick={() => { onOpen(t.id); onClose(); }}
+                    onClick={() => {
+                      setOpenedTask(true);
+                      onOpen(t.id);
+                      onClose();
+                    }}
                   >
                     <span className="ink-searchmodal-title">{t.title}</span>
                     {/* **不是「待办」就说出来。** 搜索是这个应用里唯一一个

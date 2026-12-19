@@ -1301,6 +1301,24 @@ describe('设置', () => {
     expect(seen).toContainEqual({ file: 'settings' });
   });
 
+  it('PATCH 只更新请求中的设置，并广播设置更新', async () => {
+    const bus = new Bus();
+    const seen: unknown[] = [];
+    bus.subscribe((event, data) => { if (event === 'data-changed') seen.push(data); });
+    const withBus = createApp(bus);
+    const save = (method: string, changes: object) => withBus.request('/api/settings', {
+      method,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(changes),
+    });
+    await save('PUT', { focusMinutes: 45, webhookUrl: 'https://x.test' });
+    seen.length = 0;
+    const updated = await save('PATCH', { showLunar: false });
+    expect(updated.status).toBe(200);
+    expect(await updated.json()).toMatchObject({ focusMinutes: 45, webhookUrl: 'https://x.test', showLunar: false });
+    expect(seen).toContainEqual({ file: 'settings' });
+  });
+
   describe('autoExpandDelaySec 校验：夹在 [10, 3600]，不是拒绝', () => {
     const putDelay = (v: unknown) => app.request('/api/settings', {
       method: 'PUT',
@@ -2540,7 +2558,7 @@ describe('POST /api/push', () => {
 
     expect(readTasks().map((x) => x.id)).toEqual([t.id]);
     expect(readTrash(), '不能同时活在两边').toEqual([]);
-    await del('/api/trash');                  // 清空垃圾箱
+    await post('/api/trash/purge', []);        // 清空垃圾箱
     expect(resolveAttachment(t.id, 'a.txt'), '活着的任务的附件不能被清空垃圾箱删掉').not.toBeNull();
   });
 
@@ -3225,11 +3243,18 @@ describe('GET /api/broken：读不出来的文件报得出来', () => {
 });
 
 /**
- * `DELETE /api/trash`（清空垃圾箱，仿滴答清单）。补的是一个只能一条条点的
+ * `POST /api/trash/purge`（清空确认过的垃圾箱条目）。补的是一个只能一条条点的
  * 坑：垃圾箱**从来不会自己清**，删得越多它越长，清掉两百条要点四百下。
  */
-describe('DELETE /api/trash：清空', () => {
+describe('POST /api/trash/purge：清空确认过的条目', () => {
   const app = createApp();
+
+  const purge = (confirmed = readTrash().map(({ id, deletedAt }) => ({ id, deletedAt }))) =>
+    app.request('/api/trash/purge', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(confirmed),
+    });
 
   const trashTwo = async () => {
     writeTasks([newTask({ title: '甲' }), newTask({ title: '乙' })]);
@@ -3239,21 +3264,43 @@ describe('DELETE /api/trash：清空', () => {
 
   it('全清掉，回执报清了几条', async () => {
     await trashTwo();
-    const res = await app.request('/api/trash', { method: 'DELETE' });
+    const res = await purge();
     expect(await res.json()).toEqual({ purged: 2 });
     expect(readTrash()).toEqual([]);
   });
 
+  it('保留确认后新移入和还原后再次移入的任务', async () => {
+    await trashTwo();
+    const [reDeleted, confirmed] = readTrash();
+    const reviewed = [reDeleted, confirmed].map(({ id, deletedAt }) => ({ id, deletedAt }));
+    const newcomer = newTask({ title: '刚移入的任务' });
+    writeTasks([newcomer]);
+    await app.request('/api/tasks/' + newcomer.id, { method: 'DELETE' });
+    const newDeletedAt = new Date(Date.parse(reDeleted.deletedAt) + 60_000).toISOString();
+    writeTrash(readTrash().map((entry) => entry.id === reDeleted.id ? { ...entry, deletedAt: newDeletedAt } : entry));
+
+    expect(await (await purge(reviewed)).json()).toEqual({ purged: 1 });
+    expect(readTrash().map((entry) => entry.id).sort()).toEqual([reDeleted.id, newcomer.id].sort());
+    expect(await (await purge(reviewed)).json()).toEqual({ purged: 0 });
+  });
+
+  it('旧清空请求和无效名单都不删除数据', async () => {
+    await trashTwo();
+    expect((await app.request('/api/trash', { method: 'DELETE' })).status).toBe(409);
+    expect((await purge([{ id: readTrash()[0].id, deletedAt: '无效日期' }])).status).toBe(400);
+    expect(readTrash()).toHaveLength(2);
+  });
+
   it('本来就空：回 0，不报错', async () => {
     writeTrash([]);
-    expect(await (await app.request('/api/trash', { method: 'DELETE' })).json()).toEqual({ purged: 0 });
+    expect(await (await purge()).json()).toEqual({ purged: 0 });
   });
 
   it('**没在垃圾箱里的任务不受影响**——清的是垃圾箱，不是任务表', async () => {
     await trashTwo();
     writeTasks([newTask({ title: '还活着' })]);
 
-    await app.request('/api/trash', { method: 'DELETE' });
+    await purge();
 
     expect(readTasks().map((t) => t.title)).toEqual(['还活着']);
   });
@@ -3269,7 +3316,7 @@ describe('DELETE /api/trash：清空', () => {
     expect(listAttachments(t.id)).toEqual(['a.txt']);
 
     await app.request(`/api/tasks/${t.id}`, { method: 'DELETE' });
-    await app.request('/api/trash', { method: 'DELETE' });
+    await purge();
 
     expect(listAttachments(t.id)).toEqual([]);
   });

@@ -28,6 +28,21 @@ export function NoMotion({ children }: PropsWithChildren) {
   return <ConfigProvider theme={{ token: { motion: false } }}>{children}</ConfigProvider>;
 }
 
+export async function openTaskSubmenu(label: string | RegExp) {
+  const title = await waitFor(() => {
+    const found = [...document.querySelectorAll('.ant-dropdown-menu-submenu-title')]
+      .find((element) => typeof label === 'string' ? element.textContent?.trim() === label : label.test(element.textContent ?? ''));
+    if (!found) throw new Error('菜单里没有「' + label + '」');
+    return found;
+  });
+  fireEvent.click(title);
+  return waitFor(() => {
+    const items = [...document.querySelectorAll('.ant-dropdown-menu-submenu-popup:not(.ant-dropdown-menu-submenu-hidden) .ant-dropdown-menu-item')];
+    if (!items.length) throw new Error('子菜单未打开');
+    return items;
+  });
+}
+
 /**
  * 任务卡上「编辑」「删除」收进了一颗 ⋯ 里（见 TaskCard），点它们要先开菜单。
  * 这一步在好几个测试文件里重复，抽出来——菜单的 DOM 形状是 antd 的实现细节，
@@ -51,6 +66,8 @@ export async function pickCardMenu(label: '编辑' | '删除' | '今天' | '明�
   const triggers = [...scope.querySelectorAll('button')].filter((b) => b.textContent === '⋯');
   if (!triggers[nth]) throw new Error(`范围内只有 ${triggers.length} 颗 ⋯，取不到第 ${nth + 1} 颗`);
   fireEvent.click(triggers[nth]);
+  if (label === '今天' || label === '明天' || label === '下周') await openTaskSubmenu(/改期（.*提醒）/);
+  if (label === '搁置' || label === '放弃') await openTaskSubmenu('改状态');
   // 菜单挂在 body 末尾的浮层里，不在 scope 里面，所以从 document 找。
   // **两边都去空白再比**：DOM 那边是因为 antd 会给按钮插空格，`label` 那边是
   // 因为标签本身可能带空格（「让 AI 拆细」里就有两个）——只去掉一边的话，

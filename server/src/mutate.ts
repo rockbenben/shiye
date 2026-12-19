@@ -1,6 +1,6 @@
 import type { InboxItem, Proposal, Task, TrashItem, Subtask } from './store.js';
 import { nextInstance } from './repeat.js';
-import { isSettled } from './task.js';
+import { isSettled, type TaskMutationPatch } from './task.js';
 import { canBeHabit } from './model.js';
 
 /**
@@ -32,29 +32,21 @@ import { canBeHabit } from './model.js';
  * `now` 由调用方传入（服务端传 `nowIso()`）——**必填，没有默认值**：跟
  * `nextInstance(done, at)` 同一个规矩，纯函数不读系统时钟，调用方没传就该是
  * 类型错误，不是悄悄落回 `new Date()`——那样这个函数就不再是「调什么时间进去
- * 就吐什么时间出来」，测试也没法再冻结时钟去断言它。`server/src/app.ts` 顶部
- * 那个同名的 `export function applyTaskPatch(prev, patch, now = nowIso())`
- * 是唯一的例外，纯粹是为了 `applyTaskPatch.test.ts`（2 个参数调用）不用改。
- *
- * 抽出来不是为了少写几行，是因为下面这两条规则**必须两条路都走到**。
- * 「接受提议」如果自己重写一遍应用逻辑，最容易漏掉的就是第一条——漏了之后
- * 「接受一条改期建议」等于悄悄取消那个提醒，永远不会响，而界面上没有任何
- * 东西会告诉你。
+ * 就吐什么时间出来」，测试也没法再冻结时钟去断言它。`server/src/app.ts` 的测试兼容包装提供默认时间。
  */
-export function applyTaskPatch(prev: Task, patch: Partial<Task>, now: string): Task {
-  // 提醒时间变了就把「已提醒」的章清掉。不清的话改期等于取消提醒——
-  // 而界面上没有任何东西会告诉你这件事。
-  //
-  // reminders 把「时刻」和「章」绑在同一个字段里，所以不能像以前那样靠
-  // 「patch 里有没有 remindedAt」来判断意图——客户端发上来的一定是整个数组。
-  // 改成按时刻逐条比对：这个时刻在旧数组里出现过就沿用它原来的章，是个新
-  // 时刻就从「还没提醒过」算起。语义跟旧的那条完全一样，只是判断方式换了。
-  const reminders = patch.reminders
-    ? patch.reminders.map((r) => ({
-        at: r.at,
-        firedAt: prev.reminders.find((p) => p.at === r.at)?.firedAt ?? null,
-      }))
-    : undefined;
+export function applyTaskPatch(prev: Task, input: TaskMutationPatch, now: string): Task {
+  const { reminderShiftMs, ...patch } = input;
+  // 只有整组提醒确实按同一位移平移，才按旧提醒的身份判断是否已经发送。
+  // 改到现在或更早的已发提醒沿用服务端盖的章，移到未来的重新排程。
+  const moved = reminderShiftMs !== undefined
+    && patch.reminders?.length === prev.reminders.length
+    && patch.reminders.every((r, i) => Date.parse(r.at) === Date.parse(prev.reminders[i].at) + reminderShiftMs);
+  const reminders = patch.reminders?.map((r, i) => ({
+    at: r.at,
+    firedAt: moved
+      ? (Date.parse(r.at) <= Date.parse(now) ? prev.reminders[i].firedAt : null)
+      : prev.reminders.find((old) => old.at === r.at)?.firedAt ?? null,
+  }));
 
   // 从「搁置」恢复待办、从「已完成」重开——这两条都是「今天」成员资格
   // 之外的状态回到之内。恢复之前的 order 是几天前排过的一个老数字，

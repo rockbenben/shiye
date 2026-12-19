@@ -20,6 +20,7 @@ import { FIRST_RUN_HINT, isFirstRun } from '../lib/firstRun.js';
 import { TaskCard } from './TaskCard.js';
 import type { ProposalWiring } from './ProposalNote.js';
 import { clickToSelection, type SelState } from '../lib/selection.js';
+import { useVisibleSelection } from '../lib/useVisibleSelection.js';
 
 /** 卡片之间的间距。「今天」那边是 .ink-card-grid 的 gap，值要一致；
  *  Masonry 只吃数字，没法读 CSS 变量。 */
@@ -185,7 +186,7 @@ function GroupSection({ group, now, onPatch, onEditTask, onDelete, onEditingChan
                 // 「选中了至少一张之后，勾选框才出现」——判据跟 TaskGrid 一样，
                 // 看的是**整个**选中集合，不是这一组里选了几张：跨组选中之后
                 // 别的组也该露出勾选框，不然那几组看着像不能选。
-                showCheckbox: selection.ids.size > 0,
+                showCheckbox: Boolean(selection.showCheckboxes || selection.ids.size > 0),
                 onClick: () => onSelectionChange(
                   clickToSelection(selection, ids, t.id, { shift: false, ctrlOrMeta: true }),
                 ),
@@ -273,6 +274,7 @@ export function TaskBoard({ tasks, preRead, inbox, now, onPatch, onEditTask, onD
       return { ...g, tasks: g.source ? bubbleOverdue(visible, now) : sortByUrgency(visible, now) };
     })
     .filter((g) => g.tasks.length > 0);
+  useVisibleSelection(selection, onSelectionChange, groups.flatMap((group) => group.tasks.map((t) => t.id)));
 
   // 「空的」只留给真的一条任务都没有的时候。tasks.length > 0 但 groups 被
   // 筛没了，说明是筛选把它们全挡住了——这是两件不一样的事：前者没什么好做的，

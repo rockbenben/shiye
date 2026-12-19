@@ -605,6 +605,59 @@ describe('parseSmartInput：周末 / 月底', () => {
 });
 
 /**
+ * 日期/时刻后面那个「截止」助词（前 / 之前 / 以前）。
+ *
+ * 修之前只有「月底」「周末」两条认它，理由写在源码里：「『明天前』『下周三前』
+ * 没人这么说」。**实测那句话是错的**：「周五前把预算表发给李老师」回车之后，
+ * 建出来的任务叫「前把预算表发给李老师」；「18:30 前发钉钉」叫「前发钉钉」。
+ * 这一组把每一类日期/时刻各自的写法都钉一遍，外加两条防误吃的上限。
+ */
+describe('parseSmartInput：日期/时刻后面的截止助词（前 / 之前 / 以前）', () => {
+  // 2026-08-24 是周一。
+  const MON = local(2026, 8, 24, 10);
+
+  it.each([
+    ['周五前把预算表发给李老师', '把预算表发给李老师', iso(2026, 8, 28, 23, 59)],
+    ['周五之前交房租', '交房租', iso(2026, 8, 28, 23, 59)],
+    ['周三以前回邮件', '回邮件', iso(2026, 8, 26, 23, 59)],
+    ['明天前交作业', '交作业', iso(2026, 8, 25, 23, 59)],
+    ['12月18日前把表交了', '把表交了', iso(2026, 12, 18, 23, 59)],
+  ])('%s → 「%s」', (input, title, due) => {
+    const r = parseSmartInput(input, MON);
+    expect(r.title).toBe(title);
+    expect(r.due).toBe(due);
+  });
+
+  it('时刻后面也一样：18:30 前 / 下午三点前，due 和提醒都落在那个时刻', () => {
+    const a = parseSmartInput('今天 18:30 前发钉钉给老板', MON);
+    expect(a.title).toBe('发钉钉给老板');
+    expect(a.due).toBe(iso(2026, 8, 24, 18, 30));
+    expect(a.remindAt).toBe(iso(2026, 8, 24, 18, 30));
+    const b = parseSmartInput('下午三点前回电话', MON);
+    expect(b.title).toBe('回电话');
+    expect(b.due).toBe(iso(2026, 8, 24, 15, 0));
+  });
+
+  it('「月底以前」「周末之前」这一档跟着一起认，不只「之前」两个字', () => {
+    expect(parseSmartInput('月底以前交表', MON).title).toBe('交表');
+    expect(parseSmartInput('周末之前收拾好', MON).title).toBe('收拾好');
+  });
+
+  it('**不认错**：前 + 别的字组词时那半句原样留在标题里（前往 / 前门）', () => {
+    const a = parseSmartInput('明天前往上海出差', MON);
+    expect(a.title).toBe('前往上海出差');
+    expect(a.due).toBe(iso(2026, 8, 25, 23, 59));
+    const b = parseSmartInput('周五前门集合', MON);
+    expect(b.title).toBe('前门集合');
+    expect(b.due).toBe(iso(2026, 8, 28, 23, 59));
+  });
+
+  it('「提前 N 提醒」里的那个「前」不动：它在「提」后面，规则各认各的', () => {
+    expect(parseSmartInput('明天开会提前半小时提醒我', MON).title).toBe('开会提前半小时提醒我');
+  });
+});
+
+/**
  * 「每周一到周五」「每周三和周五」——比连写的「每周一三五」常见得多，而在这
  * 之前它们会各错两样：只收到第一个星期几，剩下那个被**日期**那一步当成一个
  * 具体日期吃掉（凭空多出一个截止日），分隔符留在标题里。

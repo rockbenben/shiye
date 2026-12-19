@@ -71,7 +71,7 @@ export function workloadLabel(tasks: Task[]): string {
  * 口径复用 `countStale`（`isTaskOverdue`），跟卡片上那个红标签、跟「可以让 AI
  * 回顾一遍」那句提示是同一条判据，不新造一个「算不算过期」。
  */
-export function todayMetaLabel(tasks: Task[], now: Date): string {
+export function todayMetaLabel(tasks: Task[], now: Date, hideCountOnly = false): string {
   const n = tasks.length;
   const doing = tasks.filter((t) => isMultiDayToday(t, now));
   const clear = tasks.filter((t) => !isMultiDayToday(t, now));
@@ -84,5 +84,6 @@ export function todayMetaLabel(tasks: Task[], now: Date): string {
       ? `${n} 条，都在做着`
       : `${n} 条（今天要清 ${clear.length} 条${stale ? `，${stale} 条已过期` : ''}），另 ${doing.length} 条在做着`;
   const load = workloadLabel(clear);
+  if (hideCountOnly && !load && !stale && doing.length === 0) return '';
   return load ? `${head} · ${load}` : head;
 }

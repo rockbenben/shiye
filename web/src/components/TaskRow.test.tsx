@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { TaskRow } from './TaskRow.js';
 import type { DragHandleProps, MoveControls } from './TaskCard.js';
-import { pressTab, task } from '../test-utils.js';
+import { openTaskSubmenu, pressTab, task } from '../test-utils.js';
 import { App as AntApp } from 'antd';
 import type { List, Task } from '../types.js';
 
@@ -501,62 +501,10 @@ describe('TaskRow：优先级旗——走 --pri-*，不是群青（规格正面�
   });
 });
 
-describe('TaskRow：悬停才出现「更多」，且没占位（上限）', () => {
-  it('没悬停：⋯ 整个不在 DOM 里', () => {
-    const { container } = setup();
-    expect(screen.queryByRole('button', { name: /更多操作/ })).toBeNull();
-    expect(container.querySelector('.ink-trow-more')).toBeNull();
-  });
-
-  it('悬停之后：⋯ 出现；移开之后：⋯ 又消失', () => {
-    const { container } = setup();
-    const row = container.querySelector('.ink-trow')!;
-    fireEvent.mouseEnter(row);
-    expect(screen.getByRole('button', { name: /更多操作/ })).toBeTruthy();
-    fireEvent.mouseLeave(row);
-    expect(screen.queryByRole('button', { name: /更多操作/ })).toBeNull();
-  });
-
-  // 修复轮 1 · M-1：同上，这颗按钮现在压根没有 onClick——「更多」还没接
-  // 任何动作（是后面 Task 的事），这条盯的是「它不会顺带触发 onOpen」这个
-  // 行为事实，不是某个已经删掉的 stopPropagation 调用。
-  it('点「更多」不会顺带触发 onOpen——它自己没有 onClick，也没有祖先监听器可冒泡', () => {
-    const { container, onOpen } = setup();
-    const row = container.querySelector('.ink-trow')!;
-    fireEvent.mouseEnter(row);
-    fireEvent.click(screen.getByRole('button', { name: /更多操作/ }));
-    expect(onOpen).not.toHaveBeenCalled();
-  });
-});
-
-describe('TaskRow：键盘可达性——聚焦也能让「更多」出现，不只是鼠标悬停（Task 1 复审 M-9，task-5 补上）', () => {
-  // React 的 onFocus/onBlur 挂在容器上收的是原生 focusin/focusout（这两个
-  // 会冒泡，focus/blur 本身不会）——`fireEvent.focus`/`.blur` 派发的是不
-  // 冒泡的那一版，够不到挂在祖先节点上的处理器，得用 `.focusIn`/`.focusOut`。
-  it('聚焦行内的标题按钮：⋯ 出现', () => {
-    setup();
-    const titleBtn = screen.getByRole('button', { name: '写周报' });
-    fireEvent.focusIn(titleBtn);
-    expect(screen.getByRole('button', { name: /更多操作/ })).toBeTruthy();
-  });
-
-  it('焦点真的离开整行（relatedTarget 在行外）：⋯ 收起', () => {
-    setup();
-    const titleBtn = screen.getByRole('button', { name: '写周报' });
-    fireEvent.focusIn(titleBtn);
-    expect(screen.getByRole('button', { name: /更多操作/ })).toBeTruthy();
-    fireEvent.focusOut(titleBtn, { relatedTarget: document.body });
-    expect(screen.queryByRole('button', { name: /更多操作/ })).toBeNull();
-  });
-
-  it('焦点在行内部转移（比如从标题切到「更多」自己）：relatedTarget 还在行内，⋯ 不收起', () => {
-    setup();
-    const titleBtn = screen.getByRole('button', { name: '写周报' });
-    fireEvent.focusIn(titleBtn);
-    const more = screen.getByRole('button', { name: /更多操作/ });
-    fireEvent.focusOut(titleBtn, { relatedTarget: more });
-    expect(screen.getByRole('button', { name: /更多操作/ })).toBeTruthy();
-  });
+it('只读任务行没有多余的操作按钮', () => {
+  const { container } = setup();
+  fireEvent.mouseEnter(container.querySelector('.ink-trow')!);
+  expect(screen.queryByRole('button', { name: /更多操作/ })).toBeNull();
 });
 
 describe('TaskRow：排序抓手——只有传了 drag 才出现，只有它自己是拖拽激活节点', () => {
@@ -723,7 +671,7 @@ describe('TaskRow：排序抓手——只有传了 drag 才出现，只有它自
  * 一层的上限断言在 TodayView.test.tsx 里（那边才有真实的 order/onReorder
  * 可以断言，TaskRow 自己不知道整份列表长什么样）。
  */
-describe('TaskRow：上/下移收进「更多」的菜单——task-5 唯一的硬约束', () => {
+describe('TaskRow：上/下移从「调整顺序」展开的菜单——task-5 唯一的硬约束', () => {
   const moveStub = (over: Partial<MoveControls> = {}): MoveControls => ({
     onUp: vi.fn(),
     onDown: vi.fn(),
@@ -743,20 +691,14 @@ describe('TaskRow：上/下移收进「更多」的菜单——task-5 唯一的�
     return { ...utils, row };
   }
 
-  it('没传 move：点「更多」什么都不发生——没有菜单，也没有 onClick（跟其余五个视图今天的行为一致）', () => {
-    const { container, onOpen } = setup();
-    const row = container.querySelector('.ink-trow')!;
-    fireEvent.mouseEnter(row);
-    const more = screen.getByRole('button', { name: /更多操作/ });
-    expect(more.getAttribute('aria-expanded')).toBeNull();
-    fireEvent.click(more);
-    expect(screen.queryByRole('button', { name: '上移' })).toBeNull();
-    expect(onOpen).not.toHaveBeenCalled();
+  it('没有手动排序时不显示排序入口', () => {
+    setup();
+    expect(screen.queryByRole('button', { name: '调整顺序' })).toBeNull();
   });
 
-  it('传了 move：点一次「更多」展开菜单（上移/下移都在），再点一次收起', () => {
+  it('传了 move：点一次「调整顺序」展开菜单（上移/下移都在），再点一次收起', () => {
     setupWithMove(moveStub());
-    const more = screen.getByRole('button', { name: /更多操作/ });
+    const more = screen.getByRole('button', { name: '调整顺序' });
     expect(more.getAttribute('aria-expanded')).toBe('false');
 
     fireEvent.click(more);
@@ -772,7 +714,7 @@ describe('TaskRow：上/下移收进「更多」的菜单——task-5 唯一的�
   it('点「上移」/「下移」调用对应回调，不是互相调反了', () => {
     const move = moveStub();
     setupWithMove(move);
-    fireEvent.click(screen.getByRole('button', { name: /更多操作/ }));
+    fireEvent.click(screen.getByRole('button', { name: '调整顺序' }));
 
     fireEvent.click(screen.getByRole('button', { name: '上移' }));
     expect(move.onUp).toHaveBeenCalledTimes(1);
@@ -785,33 +727,33 @@ describe('TaskRow：上/下移收进「更多」的菜单——task-5 唯一的�
 
   it('canMoveUp: false → 上移禁用；canMoveDown: false → 下移禁用（边界处，不是靠隐藏）', () => {
     setupWithMove(moveStub({ canMoveUp: false, canMoveDown: false }));
-    fireEvent.click(screen.getByRole('button', { name: /更多操作/ }));
+    fireEvent.click(screen.getByRole('button', { name: '调整顺序' }));
     expect((screen.getByRole('button', { name: '上移' }) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByRole('button', { name: '下移' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('busy: true → 两颗都禁用，不管 canMoveUp/canMoveDown 各自是什么——全局忙碌状态优先', () => {
     setupWithMove(moveStub({ canMoveUp: true, canMoveDown: true, busy: true }));
-    fireEvent.click(screen.getByRole('button', { name: /更多操作/ }));
+    fireEvent.click(screen.getByRole('button', { name: '调整顺序' }));
     expect((screen.getByRole('button', { name: '上移' }) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByRole('button', { name: '下移' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it('鼠标移出整行：菜单跟着「更多」一起收起，不是残留在 DOM 里', () => {
+  it('鼠标移出整行：收起排序菜单，按钮仍可访问', () => {
     const { row } = setupWithMove(moveStub());
-    fireEvent.click(screen.getByRole('button', { name: /更多操作/ }));
+    fireEvent.click(screen.getByRole('button', { name: '调整顺序' }));
     expect(screen.getByRole('button', { name: '上移' })).toBeTruthy();
 
     fireEvent.mouseLeave(row);
     expect(screen.queryByRole('button', { name: '上移' })).toBeNull();
-    expect(screen.queryByRole('button', { name: /更多操作/ })).toBeNull();
+    expect(screen.getByRole('button', { name: '调整顺序' }).getAttribute('aria-expanded')).toBe('false');
   });
 
-  // 修复轮 1 · M-3：aria-controls 指向菜单面板的 id——菜单是「更多」的
+  // 修复轮 1 · M-3：aria-controls 指向菜单面板的 id——菜单是「调整顺序」的
   // 兄弟节点，没有这一行读屏软件只听得到「已展开」，找不到展开了什么。
-  it('「更多」的 aria-controls 指向展开出来那个面板的 id', () => {
+  it('「调整顺序」的 aria-controls 指向展开出来那个面板的 id', () => {
     setupWithMove(moveStub());
-    const more = screen.getByRole('button', { name: /更多操作/ });
+    const more = screen.getByRole('button', { name: '调整顺序' });
     fireEvent.click(more);
     const controlsId = more.getAttribute('aria-controls');
     expect(controlsId).toBeTruthy();
@@ -820,12 +762,6 @@ describe('TaskRow：上/下移收进「更多」的菜单——task-5 唯一的�
     expect(panel!.getAttribute('role')).toBe('group');
   });
 
-  it('没传 move：aria-controls 不出现——没有菜单可控制，跟其余五个视图行为一致', () => {
-    const { container } = setup();
-    fireEvent.mouseEnter(container.querySelector('.ink-trow')!);
-    const more = screen.getByRole('button', { name: /更多操作/ });
-    expect(more.getAttribute('aria-controls')).toBeNull();
-  });
 
   /**
    * 修复轮 1 · C-1：点上/下移会让那颗按钮变成 `disabled`（busy）——**真实
@@ -848,7 +784,7 @@ describe('TaskRow：上/下移收进「更多」的菜单——task-5 唯一的�
     const move = moveStub({ busy: false });
     const { container, rerender } = render(<TaskRow t={t} now={NOW} onPatch={vi.fn()} onOpen={vi.fn()} move={move} />);
     fireEvent.mouseEnter(container.querySelector('.ink-trow')!);
-    fireEvent.click(screen.getByRole('button', { name: /更多操作/ }));
+    fireEvent.click(screen.getByRole('button', { name: '调整顺序' }));
     const down = screen.getByRole('button', { name: '下移' }) as HTMLButtonElement;
     down.focus();
     expect(document.activeElement).toBe(down);
@@ -865,9 +801,9 @@ describe('TaskRow：上/下移收进「更多」的菜单——task-5 唯一的�
     // relatedTarget 显式给 null，跟真实信号完全一致。
     fireEvent.focusOut(down, { relatedTarget: null });
 
-    // 菜单、「更多」都还在——没有被 busy 期间这次「离开」信号误伤。
+    // 菜单、「调整顺序」都还在——没有被 busy 期间这次「离开」信号误伤。
     expect(screen.queryByRole('button', { name: '下移' })).not.toBeNull();
-    expect(screen.queryByRole('button', { name: /更多操作/ })).not.toBeNull();
+    expect(screen.queryByRole('button', { name: '调整顺序' })).not.toBeNull();
   });
 
   // 对照组：不是靠「onBlur 整个不再收起任何东西」这种更懒但错的写法蒙混
@@ -875,14 +811,14 @@ describe('TaskRow：上/下移收进「更多」的菜单——task-5 唯一的�
   // 收。上一条测试如果是靠删掉整个 onBlur 折叠逻辑通过的，这一条会红。
   it('对照组：不 busy 时同样的「离开」信号是真的离开，菜单正常收起', () => {
     setupWithMove(moveStub({ busy: false }));
-    fireEvent.click(screen.getByRole('button', { name: /更多操作/ }));
+    fireEvent.click(screen.getByRole('button', { name: '调整顺序' }));
     const down = screen.getByRole('button', { name: '下移' }) as HTMLButtonElement;
     down.focus();
 
     fireEvent.focusOut(down, { relatedTarget: null });
 
     expect(screen.queryByRole('button', { name: '下移' })).toBeNull();
-    expect(screen.queryByRole('button', { name: /更多操作/ })).toBeNull();
+    expect(screen.getByRole('button', { name: '调整顺序' }).getAttribute('aria-expanded')).toBe('false');
   });
 });
 
@@ -893,7 +829,7 @@ describe('TaskRow：不用 antd，一个 ant-* 的 class 都不该出现', () =>
   });
 
   // 修复轮 1 · M-4：上面那条只测了默认态（不悬停、不传 drag/move）——
-  // 这个 Task 新增的三个 surface（抓手、「更多」展开态、菜单本身）全在
+  // 这个 Task 新增的三个 surface（抓手、「调整顺序」展开态、菜单本身）全在
   // 覆盖之外，这次巧合都是原生元素才没露馅，但守卫得跟上，不能靠巧合。
   it('悬停 + 传了 drag/move + 展开菜单之后，抓手/更多/菜单里也没有任何 ant-* 的 class', () => {
     const t = task({ id: 'row-9c2', status: 'done', priority: 2, tags: ['x'], subtasks: [{ text: 'a', done: false }] });
@@ -903,7 +839,7 @@ describe('TaskRow：不用 antd，一个 ant-* 的 class 都不该出现', () =>
     };
     const { container } = render(<TaskRow t={t} now={NOW} onPatch={vi.fn()} onOpen={vi.fn()} drag={drag} move={move} />);
     fireEvent.mouseEnter(container.querySelector('.ink-trow')!);
-    fireEvent.click(screen.getByRole('button', { name: /更多操作/ }));
+    fireEvent.click(screen.getByRole('button', { name: '调整顺序' }));
     expect(container.querySelector('.ink-trow-handle')).not.toBeNull();
     expect(container.querySelector('.ink-trow-menu')).not.toBeNull();
     expect(container.querySelector('[class*="ant-"]')).toBeNull();
@@ -1133,9 +1069,7 @@ describe('TaskRow：更多操作', () => {
     return { onPatch, onEdit, onDelete, t };
   };
 
-  /** ⋯ 只在悬停时出现，跟原来一样。 */
   const openMenu = async () => {
-    fireEvent.mouseEnter(document.querySelector('.ink-trow') as HTMLElement);
     fireEvent.click(screen.getByRole('button', { name: /的更多操作$/ }));
     return await waitFor(() => {
       const xs = [...document.querySelectorAll('.ant-dropdown-menu-item')];
@@ -1147,13 +1081,15 @@ describe('TaskRow：更多操作', () => {
   it('菜单里有卡片上那几样，不再是一颗点了没反应的按钮', async () => {
     withMenu();
     const labels = (await openMenu()).map((e) => e.textContent);
-    expect(labels).toEqual(expect.arrayContaining(['编辑', '置顶', '今天', '明天', '删除']));
+    expect(labels.slice(0, 2)).toEqual(['编辑', '删除']);
+    expect(screen.getByText('整条改期（含提醒）')).toBeTruthy();
   });
 
   it('点「明天」发的是保留原钟点的那份 patch，跟卡片一模一样', async () => {
     // NOW 是 2026-08-18 中午，原来的截止是 8/11 18:00 → 明天 = 8/19，钟点不变。
     const { onPatch, t } = withMenu({ due: at(2026, 8, 11, 18) });
-    const items = await openMenu();
+    await openMenu();
+    const items = await openTaskSubmenu('整条改期（含提醒）');
     fireEvent.click(items.find((e) => e.textContent === '明天')!);
     expect(onPatch).toHaveBeenCalledWith(t.id, expect.objectContaining({ due: at(2026, 8, 19, 18) }));
   });
@@ -1175,12 +1111,19 @@ describe('TaskRow：更多操作', () => {
     expect(onDelete).not.toHaveBeenCalled();
   });
 
-  it('**「今天」视图（给了 move）继续走上下移那条老路**——那两颗按钮挂着键盘拖拽要用的 ref，塞进菜单里会把那条焦点契约弄断', async () => {
+  it('「今天」的行尾和右键打开同一份菜单，排序有独立入口', async () => {
     withMenu({}, { move: move() });
-    fireEvent.mouseEnter(document.querySelector('.ink-trow') as HTMLElement);
-    fireEvent.click(screen.getByRole('button', { name: /的更多操作$/ }));
+    fireEvent.click(screen.getByRole('button', { name: '调整顺序' }));
     expect(screen.getByRole('button', { name: '上移' })).toBeTruthy();
-    expect(document.querySelectorAll('.ant-dropdown-menu-item')).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: '调整顺序' }));
+    const labels = (await openMenu()).map((item) => item.textContent);
+    expect(labels.slice(0, 2)).toEqual(['编辑', '删除']);
+    fireEvent.click(screen.getByRole('button', { name: /的更多操作$/ }));
+    fireEvent.contextMenu(document.querySelector('.ink-trow')!);
+    await waitFor(() => {
+      const open = [...document.querySelectorAll('.ant-dropdown:not(.ant-dropdown-hidden)')].at(-1);
+      expect([...open?.querySelectorAll('.ant-dropdown-menu-item') ?? []].map((item) => item.textContent)).toEqual(labels);
+    });
   });
 
   it('不给 onEdit/onDelete 的调用点还是老样子，不崩', () => {
@@ -1234,8 +1177,7 @@ describe('TaskRow：双击改它、右键弹菜单', () => {
     const { row } = full();
     const antClasses = row.className.split(/\s+/).filter((c) => c.startsWith('ant-'));
     expect(antClasses).toEqual(['ant-dropdown-trigger']);
-    // 行内部照旧一个 antd 组件都没有。
-    expect(row.querySelector('[class*="ant-"]')).toBeNull();
+    expect([...row.querySelectorAll('[class*="ant-"]')].map((node) => node.tagName)).toEqual(['BUTTON']);
   });
 });
 

@@ -23,13 +23,11 @@ interface Props {
    * `null` = 这台服务的设置**一次都没成功读到过**（离线，或者在线时
    * `GET /api/settings` 出错）——不是「读到的是一份默认值」。见 App.tsx 里
    * `settings` state 的注释：`Settings` 这个类型本身分不出「真的读到」和
-   * 「编出来的」，而 `onSave` PUT 的是整份，一份编出来的值被 PUT 回去就是
-   * 桌面上真实配置的数据丢失（整分支审查 I1）。这里收 `null` 就是把那个
-   * 状态摊到类型上，下面据此**那几页都不渲染表单**。
+   * 「编出来的」。这里收 `null`，据此决定是否渲染设置表单。
    */
   value: Settings | null;
   onClose: () => void;
-  onSave: (s: Settings) => Promise<void>;
+  onSave: (changes: Partial<Settings>) => Promise<void>;
   /**
    * 导航上有哪些去处、哪些能选「有内容时显示」。**不是 `ViewDef[]`**——那个
    * 类型带着 `render`（一个闭包着 App 全部 state 的函数），这个面板只需要
@@ -65,7 +63,7 @@ interface Section {
 
 export const SETTING_SECTIONS: Section[] = [
   { key: 'modules', label: '功能模块', needsDraft: false },
-  { key: 'lists', label: '智能清单', needsDraft: false },
+  { key: 'lists', label: '任务侧栏', needsDraft: false },
   { key: 'notify', label: '提醒与通知', needsDraft: true },
   { key: 'datetime', label: '日期与时间', needsDraft: true },
   { key: 'defaults', label: '任务默认值', needsDraft: true },
@@ -157,12 +155,34 @@ function downloadJson(payload: unknown, label: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+type SettingValue = Settings[keyof Settings];
+type SettingEdit = { original: SettingValue; current: SettingValue };
+
+const sameSetting = (a: SettingValue, b: SettingValue) =>
+  a === b || JSON.stringify(a) === JSON.stringify(b);
+
 export function SettingsModal({ open, value, onClose, onSave, navOptions, navModes, onNavModes, lists, initialSection = null }: Props) {
   const { message, modal } = AntApp.useApp();
-  // 草稿跟着 value 可空——**没读到设置就没有草稿**，也就没有任何东西可以被
-  // 保存。这不是「渲染出表单再拦住保存」（那样 `draft` 里仍然躺着一份编出来
-  // 的值，下一处疏忽就能把它送出去），是这个状态下压根不存在可 PUT 的对象。
-  const [draft, setDraft] = useState(value);
+  // 草稿只记录用户实际改过的字段。其余字段始终跟随服务端刷新。
+  const [edits, setEdits] = useState(() => new Map<keyof Settings, SettingEdit>());
+  const pending = [...edits].filter(([key, edit]) => value && !sameSetting(edit.current, value[key]));
+  const changes: Partial<Settings> = Object.fromEntries(pending.map(([key, edit]) => [key, edit.current]));
+  const draft = value && { ...value, ...changes };
+  const setDraft = (next: Settings) => {
+    if (!value || !draft) return;
+    setEdits((prev) => {
+      const updated = new Map(prev);
+      for (const key of Object.keys(next) as Array<keyof Settings>) {
+        if (sameSetting(next[key], draft[key])) continue;
+        if (sameSetting(next[key], value[key])) updated.delete(key);
+        else {
+          const earlier = prev.get(key);
+          updated.set(key, { original: earlier ? earlier.original : value[key], current: next[key] });
+        }
+      }
+      return updated;
+    });
+  };
   const [busy, setBusy] = useState(false);
   const [exporting, setExporting] = useState(false);
   // 「导入数据」：importing 是发请求那一截的按钮态；importPreview 是确认框的
@@ -186,10 +206,14 @@ export function SettingsModal({ open, value, onClose, onSave, navOptions, navMod
     status: LoginItemStatus | null;
   }>({ loading: false, saving: false, status: null });
 
-  // 每次打开都从当前设置重新起草：弹层关掉时组件不卸载，
-  // 不同步的话上次改了没保存的草稿会一直留着。
   useEffect(() => {
-    if (open) setDraft(value);
+    setEdits((prev) => {
+      if (!prev.size) return prev;
+      if (!open) return new Map();
+      // 服务端已经保存成草稿里的值，该字段的改动已完成。
+      const remaining = new Map([...prev].filter(([key, edit]) => !value || !sameSetting(edit.current, value[key])));
+      return remaining.size === prev.size ? prev : remaining;
+    });
   }, [open, value]);
 
   // 打开「数据与服务」页时向桌面端主进程读取开机启动状态，并订阅托盘菜单联动。
@@ -233,7 +257,7 @@ export function SettingsModal({ open, value, onClose, onSave, navOptions, navMod
     if (!draft) return;
     setBusy(true);
     try {
-      await onSave(draft);
+      await onSave(changes);
       // 存过才记：清单里该是「真跑过拆解会用到的那个地址」。PUT 失败那次多半正是
       // 地址填错，进了清单就是把它推荐一遍。`cli` 模式下这条记录是残留值，同样不记。
       if (draft.aiMode === 'api') setUrlHistory(pushAiBaseUrl(draft.aiEndpoints[draft.aiEndpointId]?.baseUrl ?? ''));
@@ -751,16 +775,38 @@ export function SettingsModal({ open, value, onClose, onSave, navOptions, navMod
   };
 
   const current = SETTING_SECTIONS.find((s) => s.key === section);
-  // 保存那颗只在「这一页真有服务端设置可存」的时候出现。导航显示存
-  // localStorage、服务地址自己管自己的保存（而且保存后会整页刷新），
-  // 摆一颗对它们没用的按钮只会让人以为没点它就没生效。
-  const showSave = !!current?.needsDraft && !!draft;
+  // 服务端设置共用一份草稿，切到即时生效的分区也可以保存待提交的改动。
+  const dirty = pending.length > 0;
+  const hasConflict = pending.some(([key, edit]) => value && !sameSetting(edit.original, value[key]));
+  const saveSettings = () => {
+    if (!hasConflict) { void save(); return; }
+    modal.confirm({
+      title: '同一项设置已在别处更新',
+      content: '你的草稿仍在。保存会用草稿中的值替换这些设置。',
+      okText: '保存我的改动',
+      cancelText: '返回设置',
+      onOk: save,
+    });
+  };
+  const showSave = Boolean(draft && (current?.needsDraft || dirty));
+  const closeSettings = () => {
+    if (busy) return;
+    if (!dirty) { onClose(); return; }
+    modal.confirm({
+      title: '放弃未保存的设置？',
+      content: '返回设置可以继续修改或保存。',
+      okText: '放弃改动',
+      cancelText: '返回设置',
+      okButtonProps: { danger: true },
+      onOk: onClose,
+    });
+  };
 
 
   return (
     <Modal
       open={open}
-      onCancel={onClose}
+      onCancel={closeSettings}
       footer={null}
       // **760 → 920**（2026-10-16）：左边导航固定 132px（`.ink-set-nav` 的
       // `flex: 0 0 132px`），760 减掉导航、`.ink-set-pane` 的 20px 左内边距
@@ -843,18 +889,16 @@ export function SettingsModal({ open, value, onClose, onSave, navOptions, navMod
         </div>
         {showSave && (
         <div className="ink-set-foot">
+          {dirty && <span className="ink-set-unsaved" role="status">
+            {hasConflict ? '有未保存的设置，其中部分已在别处更新' : '有未保存的设置'}
+          </span>}
           {/* color="default"：全站约定，你自己按的按钮一律不用 type="primary"
               ——primary 会拿 colorPrimary 也就是群青，那是 AI 的颜色。
               variant 才表示分量：这颗是这个面板里唯一的确认动作，用 solid。
 
-              **一颗按钮存整份设置**，不是只存当前这一页：`draft` 里躺的本来
-              就是完整的一份，PUT 的也是完整的一份。分页只是屏幕上的事。
-
-              **这里必须用 JSX 注释，不能用双斜杠那种**：包一层 div 之后这里
-              就成了 JSX 的孩子，双斜杠开头的那几行会被原样当成文字印在按钮
-              上面——实测过一次，整段注释出现在了设置弹层里。 */}
-          <Button color="default" variant="solid" loading={busy} onClick={() => void save()}>
-            保存
+              一次提交所有分区改过的字段。 */}
+          <Button color="default" variant="solid" loading={busy} onClick={saveSettings}>
+            {current?.needsDraft ? '保存' : '保存设置'}
           </Button>
         </div>
         )}

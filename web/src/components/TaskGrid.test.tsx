@@ -821,6 +821,29 @@ describe('TaskGrid', () => {
       expect(container.querySelector('.ink-task-card-selected')).not.toBeNull();
     });
 
+    it('折叠时取消组选中，Shift 连选跳过折叠组', () => {
+      const sections = () => [
+        { key: 'A', title: '组A', tasks: [task({ id: 'a', title: '甲' })] },
+        { key: 'B', title: '组B', tasks: [task({ id: 'b', title: '乙' })] },
+        { key: 'C', title: '组C', tasks: [task({ id: 'c', title: '丙' })] },
+      ];
+      render(<SelectableGrid sections={sections} />);
+      const fold = screen.getByRole('button', { name: /组B/ });
+      fireEvent.click(cardFor('甲'), { ctrlKey: true });
+      fireEvent.click(cardFor('乙'), { ctrlKey: true });
+      fireEvent.click(fold);
+      fireEvent.click(fold);
+      expect(screen.getByLabelText('选中「乙」')).toHaveProperty('checked', false);
+
+      fireEvent.click(fold);
+      fireEvent.click(cardFor('甲'), { ctrlKey: true });
+      fireEvent.click(cardFor('丙'), { shiftKey: true });
+      fireEvent.click(fold);
+      expect(screen.getByLabelText('选中「甲」')).toHaveProperty('checked', true);
+      expect(screen.getByLabelText('选中「丙」')).toHaveProperty('checked', true);
+      expect(screen.getByLabelText('选中「乙」')).toHaveProperty('checked', false);
+    });
+
     it('选中之后每张卡都出现勾选框，之前没有——上限', () => {
       const { container } = render(<SelectableGrid sections={twoGroups} />);
       expect(container.querySelectorAll('.ink-sel-check').length).toBe(0);

@@ -68,11 +68,6 @@ interface Props {
    * 换位置**，上移到顶不会跳进上一个文件夹，那是「移到文件夹」干的事。
    */
   onReorder?: (what: 'list' | 'folder', patches: OrderPatch[]) => void;
-  /**
-   * 改一份智能清单的筛选条件（仿滴答清单：智能清单建完还能编辑）。
-   * **只对智能清单出现**——普通清单没有筛选条件可编辑。
-   */
-  onEditListFilter?: (l: List) => void;
   /** 底部那一行随手记。由 App 注入——它要发请求，绑在 App 的 state 上。 */
   composer: ReactNode;
   // 搜索的那两个 prop（query/onQuery）删了——搜索框搬去了竖栏上的弹层，
@@ -119,7 +114,6 @@ export function Sidebar({
   viewDefs, current, onSelect, tasks, insights, trash, inbox, now, lists, onAddList, onRenameTag, onDeleteTag,
   onRenameList, onArchiveList, onDeleteList, onRecolorList, onReviewList,
   folders = [], onAddFolder, onRenameFolder, onDeleteFolder, onMoveListToFolder, onReorder,
-  onEditListFilter,
   composer,
 }: Props) {
   // 「新建清单」那个小表单展不展开、草稿打了几个字——纯本地状态，不用提到
@@ -382,10 +376,6 @@ export function Sidebar({
    *  空的——渲染和判断用同一份，不是两处各列一遍。 */
   const listMenu = (l: List) => [
     ...(onRenameList ? [{ key: 'rename', label: '改名' }] : []),
-    // 编辑筛选条件（仿滴答清单）。**只有智能清单有这一项**：一份智能清单
-    // 就是它那条筛选，而 `filter` 以前建出来就冻住——想改一个档位只能删了
-    // 重建，名字、颜色、在侧栏里的位置全部重来。
-    ...(onEditListFilter && l.filter ? [{ key: 'editfilter', label: '编辑筛选条件' }] : []),
     // 让 AI 只回顾这一份（`POST /api/review` 带上 listId）。**条件跟上一项正好
     // 相反**：智能清单是一条查询，没有任何任务的 `listId` 等于它的 id，发过去
     // 只会让 AI 对着一份空任务列表跑一趟、烧掉一次额度。
@@ -519,7 +509,6 @@ export function Sidebar({
               items: listMenu(l),
               onClick: ({ key }) => {
                 if (key === 'rename') startRename(`list:${l.id}`, l.name);
-                if (key === 'editfilter') onEditListFilter?.(l);
                 if (key === 'up') onReorder?.('list', movePatches(siblingsOf(l), l.id, -1));
                 if (key === 'down') onReorder?.('list', movePatches(siblingsOf(l), l.id, 1));
                 if (key === 'review') onReviewList?.(l);

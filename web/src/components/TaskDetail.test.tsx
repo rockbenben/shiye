@@ -3,7 +3,7 @@ import type { ComponentProps } from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { App as AntApp } from 'antd';
 import { TaskDetail } from './TaskDetail.js';
-import { btnIn, task } from '../test-utils.js';
+import { btnIn, confirmDialog, task } from '../test-utils.js';
 import type { Task } from '../types.js';
 
 // 跟 TaskCard.test.tsx 同一份 mock：面板里渲染的就是 TaskCard，它的
@@ -117,7 +117,7 @@ describe('TaskDetail', () => {
 
 /**
  * 详情面板那张形（仿滴答清单第三栏）：顶上勾选圈 + 日期，下面大标题，再下面
- * 一整块正文，最底下一条清单。**这一族测试盯的是「点一下就地改」这件事**——
+ * 一整块正文。**这一族测试盯的是「点一下就地改」这件事**——
  * 面板上最常做的三件事（做没做完、什么时候、写了什么）不该还要先进整张卡的
  * 编辑态。
  */
@@ -291,7 +291,7 @@ describe('TaskDetail：滴答那张形', () => {
     const panelEl = document.querySelector('.ink-detail')!;
     const order = (sel: string) => [...panelEl.querySelectorAll('*')].indexOf(panelEl.querySelector(sel)!);
     expect(order('.ink-dt-title')).toBeLessThan(order('.ink-dt-notes'));
-    expect(order('.ink-dt-notes')).toBeLessThan(order('.ink-tag-chip'));
+    expect(order('.ink-dt-notes')).toBeLessThan(order('.ink-dt-classification'));
   });
 
   it('优先级旗在顶上那一行，不单独占一行——竖排的 Space 会把它摊成孤零零的一行', () => {
@@ -302,7 +302,7 @@ describe('TaskDetail：滴答那张形', () => {
   it('这一栏里不再套一层卡片外壳——一栏之内两层边框', () => {
     panel(task({}));
     expect(document.querySelector('.ink-task-card-plain')).toBeTruthy();
-    // 清单色竖条也不画：它是卡片外壳的一部分，清单在页脚说
+    // 清单色竖条也不画，清单归属由详情字段显示。
     expect(document.querySelector('.ink-list-bar')).toBeNull();
   });
 
@@ -319,16 +319,31 @@ describe('TaskDetail：滴答那张形', () => {
     expect(saveBtn).toBeUndefined();
   });
 
-  it('清单在页脚，卡片里那个小标签不再画一份', () => {
-    panel(task({ listId: 'l1' }), { lists: [{ id: 'l1', name: '家', color: '#8A6F4E', folderId: null, order: 0, archived: false, filter: null }] });
-    const foot = document.querySelector('.ink-detail-foot');
-    expect(foot?.textContent).toContain('家');
-    // 整栏里「家」只出现这一次
-    expect(screen.getAllByText('家').length).toBe(1);
+  it('清单字段直接修改归属，且能移回未归类', () => {
+    const { onPatch } = panel(task({ id: 'x', listId: 'l1' }), { lists: [{ id: 'l1', name: '家', color: '#8A6F4E', folderId: null, order: 0, archived: false, filter: null }] });
+    const list = screen.getByRole<HTMLSelectElement>('combobox', { name: '清单' });
+    expect(list.value).toBe('l1');
+    fireEvent.change(list, { target: { value: '' } });
+    expect(onPatch).toHaveBeenCalledWith('x', { listId: null });
+    expect(screen.getAllByText('家')).toHaveLength(1);
   });
 
-  it('没归到任何清单也照样画那条页脚——空着的页脚会让人以为它坏了', () => {
+  it('没归到任何清单也能找到清单和标签字段', () => {
     panel(task({ listId: null }));
-    expect(document.querySelector('.ink-detail-foot')?.textContent).toContain('不属于任何清单');
+    expect(screen.getByRole<HTMLSelectElement>('combobox', { name: '清单' }).selectedOptions[0]?.text).toBe('未归类');
+    expect(screen.getByRole('combobox', { name: '标签' })).toBeTruthy();
+  });
+
+  it('编辑和删除无需打开更多菜单，删除仍先确认', async () => {
+    const onDelete = vi.fn();
+    panel(task({ id: 'x' }), { onDelete });
+    fireEvent.click(btnIn(document.body, '编辑'));
+    expect(btnIn(document.body, '保存')).toBeTruthy();
+    fireEvent.click(btnIn(document.body, '取消'));
+    fireEvent.click(btnIn(document.body, '删除'));
+    const dialog = await confirmDialog();
+    expect(onDelete).not.toHaveBeenCalled();
+    fireEvent.click(btnIn(dialog, '删除'));
+    expect(onDelete).toHaveBeenCalledWith('x');
   });
 });

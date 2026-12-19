@@ -28,6 +28,26 @@ describe('applyTaskPatch：既有规则（表征）', () => {
     ]);
   });
 
+  it('整条改期保留仍在过去的已发送记录，重新排程未来提醒', () => {
+    const prev = task({ reminders: [
+      { at: '2026-08-15T08:00:00.000Z', firedAt: '2026-08-15T08:00:01.000Z' },
+      { at: '2026-08-15T09:00:00.000Z', firedAt: '2026-08-15T09:00:01.000Z' },
+    ] });
+    const updated = applyTaskPatch(prev, {
+      reminderShiftMs: 3_600_000,
+      reminders: [
+        { at: '2026-08-15T09:00:00.000Z', firedAt: null },
+        { at: '2026-08-15T10:00:00.000Z', firedAt: prev.reminders[1].firedAt },
+      ],
+    }, '2026-08-15T09:30:00.000Z');
+
+    expect(updated.reminders).toEqual([
+      { at: '2026-08-15T09:00:00.000Z', firedAt: prev.reminders[0].firedAt },
+      { at: '2026-08-15T10:00:00.000Z', firedAt: null },
+    ]);
+    expect(updated).not.toHaveProperty('reminderShiftMs');
+  });
+
   it('从 later/done 回到 todo 要清 order；doing→todo 不清', () => {
     expect(applyTaskPatch(task({ status: 'later', order: 3 }), { status: 'todo' }).order).toBeNull();
     expect(applyTaskPatch(task({ status: 'done', order: 3 }), { status: 'todo' }).order).toBeNull();

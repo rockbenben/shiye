@@ -5,7 +5,7 @@ import type { List, Task } from '../types.js';
 import { FOCUS_ABANDON_TAIL, SWIPE, TaskCard, type DragHandleProps } from './TaskCard.js';
 import { STATUS_MOVES } from '../lib/taskView.js';
 import { readFileSync } from 'node:fs';
-import { addField, btnIn, deleteCard, pickCardMenu } from '../test-utils.js';
+import { addField, btnIn, deleteCard, openTaskSubmenu, pickCardMenu } from '../test-utils.js';
 import { ink, theme as appTheme } from '../theme.js';
 import { POSTPONE_MIN } from '../lib/suggest.js';
 import { whenText } from '../lib/dueChip.js';
@@ -71,6 +71,7 @@ const showCard = setup;
  *  字符串，套不进去——这里另开一个只给「打标签」那组用的小工具。 */
 async function pickMenuLabel(label: string) {
   fireEvent.click(screen.getAllByRole('button').find((b) => b.textContent === '⋯')!);
+  await openTaskSubmenu('打标签');
   // 两边都去空白再比——理由跟 `test-utils.tsx` 的 `pickCardMenu` 一字不差：
   // 标签自己可能带空格，只去掉 DOM 那边的话，带空格的标签永远比不中，
   // 而报出来的错是「菜单里没有『…』」，看着像菜单没渲染出来。
@@ -232,19 +233,21 @@ describe('TaskCard：优先级 / 推迟收在 ⋯ 里', () => {
     fireEvent.click(screen.getAllByRole('button').find((b) => b.textContent === '⋯')!);
     return await waitFor(() => {
       const items = [...document.querySelectorAll('.ant-dropdown-menu-item')].map((e) => e.textContent);
-      if (items.length < 5) throw new Error('菜单还没展开');
+      if (!items.length) throw new Error('菜单还没展开');
       return items;
     });
   };
   const click = async (label: string) => {
     await openMenu();
+    await openTaskSubmenu("优先级");
     fireEvent.click([...document.querySelectorAll('.ant-dropdown-menu-item')]
       .find((e) => e.textContent === label)!);
   };
 
   it('四档都在，高在前、「无」在最后', async () => {
     setup();
-    const labels = (await openMenu()).filter((x) => ['高', '中', '低', '无'].includes(x ?? ''));
+    await openMenu();
+    const labels = (await openTaskSubmenu('优先级')).map((element) => element.textContent);
     expect(labels).toEqual(['高', '中', '低', '无']);
   });
 
@@ -263,6 +266,7 @@ describe('TaskCard：优先级 / 推迟收在 ⋯ 里', () => {
   it('当前那一档禁用着——藏起来看不出「少的那项正是它现在的档」', async () => {
     setup({ priority: 2 });
     await openMenu();
+    await openTaskSubmenu('优先级');
     const row = [...document.querySelectorAll('.ant-dropdown-menu-item')].find((e) => e.textContent === '中')!;
     expect(row.className).toContain('disabled');
   });
@@ -301,7 +305,7 @@ describe('TaskCard：移动到清单', () => {
     fireEvent.click(screen.getAllByRole('button').find((b) => b.textContent === '⋯')!);
     return await waitFor(() => {
       const items = [...document.querySelectorAll('.ant-dropdown-menu-item')].map((e) => e.textContent);
-      if (items.length < 5) throw new Error('菜单还没展开');
+      if (!items.length) throw new Error('菜单还没展开');
       return items;
     });
   };
@@ -310,19 +314,22 @@ describe('TaskCard：移动到清单', () => {
    *  见 test-utils.tsx 里那段说明。 */
   const pickList = async (name: string) => {
     await openMenu();
+    await openTaskSubmenu("移动到");
     fireEvent.click([...document.querySelectorAll('.ant-dropdown-menu-item')]
       .find((e) => e.textContent === name)!);
   };
 
-  it('一个清单都没有时整组不出现——只剩「不属于任何清单」一项的「移动到」什么都没说', async () => {
+  it('一个清单都没有时整组不出现——只剩「未归类」一项的「移动到」什么都没说', async () => {
     setup();
-    expect(await openMenu()).not.toContain('不属于任何清单');
+    await openMenu();
+    expect(screen.queryByText('移动到')).toBeNull();
   });
 
-  it('列出所有能归的清单，外加「不属于任何清单」', async () => {
+  it('列出所有能归的清单，外加「未归类」', async () => {
     setup({}, { lists: LISTS });
-    const labels = await openMenu();
-    expect(labels).toEqual(expect.arrayContaining(['工作', '生活', '不属于任何清单']));
+    await openMenu();
+    const labels = (await openTaskSubmenu('移动到')).map((element) => element.textContent);
+    expect(labels).toEqual(expect.arrayContaining(['工作', '生活', '未归类']));
   });
 
   it('点一个发 listId——不用为了换个清单开一次编辑表单', async () => {
@@ -331,15 +338,16 @@ describe('TaskCard：移动到清单', () => {
     expect(onPatch).toHaveBeenCalledWith('t1', { listId: 'L2' });
   });
 
-  it('「不属于任何清单」发的是 null，不是空字符串', async () => {
+  it('「未归类」发的是 null，不是空字符串', async () => {
     const { onPatch } = setup({ listId: 'L1' }, { lists: LISTS });
-    await pickList('不属于任何清单');
+    await pickList('未归类');
     expect(onPatch).toHaveBeenCalledWith('t1', { listId: null });
   });
 
   it('**当前所在的那个列出来但禁用**——藏起来的话看不出「少的那项正是它现在待的地方」', async () => {
     setup({ listId: 'L1' }, { lists: LISTS });
     await openMenu();
+    await openTaskSubmenu('移动到');
     const row = [...document.querySelectorAll('.ant-dropdown-menu-item')]
       .find((e) => e.textContent === '工作')!;
     expect(row.className).toContain('disabled');
@@ -348,7 +356,8 @@ describe('TaskCard：移动到清单', () => {
   it('归档的清单不当候选，但任务本来就在里头时留着（禁用）', async () => {
     const archived: List[] = [{ ...LISTS[0], id: 'A', name: '去年', archived: true }, LISTS[1]];
     setup({ listId: 'A' }, { lists: archived });
-    expect(await openMenu()).toEqual(expect.arrayContaining(['去年']));
+    await openMenu();
+    expect((await openTaskSubmenu('移动到')).map((element) => element.textContent)).toContain('去年');
   });
 });
 
@@ -434,7 +443,7 @@ describe('TaskCard：跳过本次', () => {
     fireEvent.click(screen.getAllByRole('button').find((b) => b.textContent === '⋯')!);
     return await waitFor(() => {
       const items = [...document.querySelectorAll('.ant-dropdown-menu-item')].map((e) => e.textContent);
-      if (items.length < 5) throw new Error('菜单还没展开');
+      if (!items.length) throw new Error('菜单还没展开');
       return items;
     });
   };
@@ -502,7 +511,7 @@ describe('TaskCard：让 AI 拆细', () => {
     fireEvent.click(screen.getAllByRole('button').find((b) => b.textContent === '⋯')!);
     const items = await waitFor(() => {
       const l = [...document.querySelectorAll('.ant-dropdown-menu-item')].map((e) => e.textContent);
-      if (l.length < 5) throw new Error('菜单还没展开');
+      if (!l.length) throw new Error('菜单还没展开');
       return l;
     });
     return items.map((s) => s?.replace(/\s/g, ''));
@@ -541,10 +550,12 @@ describe('TaskCard：改期收在 ⋯ 里', () => {
     fireEvent.click(screen.getAllByRole('button').find((b) => b.textContent === '⋯')!);
     const labels = await waitFor(() => {
       const items = [...document.querySelectorAll('.ant-dropdown-menu-item')].map((e) => e.textContent);
-      if (items.length < 5) throw new Error('菜单还没展开');
+      if (!items.length) throw new Error('菜单还没展开');
       return items;
     });
-    expect(labels).toEqual(expect.arrayContaining(['编辑', '今天', '明天', '下周', '去掉截止时间', '删除']));
+    expect(labels).toEqual(expect.arrayContaining(['编辑', '去掉截止时间', '删除']));
+    const dates = await openTaskSubmenu('整条改期（含提醒）');
+    expect(dates.map((item) => item.textContent)).toEqual(['今天', '明天', '下周']);
   });
 
   it('点「明天」发一份把 due 挪到明天、钟点不变的 patch——不用为了推一天开一次编辑表单', async () => {

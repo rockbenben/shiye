@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { CLIENT_API_VERSION } from '../components/ServerSetup.js';
 
 /**
  * node 档（`*.test.ts`），跟 apiBase.test.ts/localStore.test.ts 同一条理由：
@@ -35,7 +36,7 @@ const task = (p: Partial<Task> = {}): Task => ({
 const inboxItem = (p: Partial<InboxItem> = {}): InboxItem =>
   ({ id: 'i1', text: '买菜', createdAt: '2026-08-01T00:00:00.000Z', processed: false, taskIds: [], ...p });
 
-const okHealth = () => new Response(JSON.stringify({ ok: true, version: 1 }), { status: 200 });
+const okHealth = () => new Response(JSON.stringify({ ok: true, version: CLIENT_API_VERSION }), { status: 200 });
 
 beforeEach(() => {
   store.clear();

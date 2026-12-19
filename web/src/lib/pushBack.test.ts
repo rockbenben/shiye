@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { CLIENT_API_VERSION } from '../components/ServerSetup.js';
 
 /**
  * node 档（`*.test.ts`），跟 dataSource.test.ts/localStore.test.ts 同一条理由：
@@ -435,7 +436,7 @@ describe('并发去重和汇总数', () => {
  */
 describe('接到真的 api.pushBack 上（不打替身）', () => {
   const INSTANCE = 'de8049f0-77a5-40eb-9ba7-aa90bc77de5e';
-  const health = (instanceId = INSTANCE) => Response.json({ ok: true, version: 1, instanceId });
+  const health = (instanceId = INSTANCE) => Response.json({ ok: true, version: CLIENT_API_VERSION, instanceId });
 
   it('在线：真的发一次 POST /api/push，请求体是组装出来的条目，回执回来清记号', async () => {
     await setApiBase('', '', INSTANCE);

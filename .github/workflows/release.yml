@@ -6,9 +6,8 @@
 #   job**；mac 配置里已经是 arm64 + x64 两份，分别出 dmg 和 zip。
 # - **build 只上传 Actions Artifacts，不直接发 Release**；publish 是唯一写 Release
 #   的 job。这样任何一个平台失败都不会留下一个缺 Windows latest.yml 的半成品发布。
-# - **publish 需要在仓库 Settings → Environments 里建一个 `release` 环境并加
-#   required reviewers**；没配置时 GitHub 会自动建一个无保护环境，仍然只有单一
-#   publish job 的结构约束。不配置审批就不算真正的人工门禁。
+# - **publish 自动执行**：仓库 Settings → Environments 里的 `release` 环境
+#   用于记录部署，保持 Required reviewers 关闭。
 # - **Electron 二进制**：Electron 42 起没有 postinstall 下载；build job 里显式
 #   跑 `node node_modules/electron/install.js`。electron-builder 仍可使用自己的
 #   Electron 缓存；`ELECTRON_SKIP_BINARY_DOWNLOAD` 已从 Electron 移除，不要再设置。
@@ -217,8 +216,6 @@ jobs:
     needs: [validate, build]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
-    # release environment 已配置 required reviewer（rockbenben，2026-10-25）；
-    # 删掉保护规则等于删掉人工审批点。
     environment: release
     permissions:
       contents: write

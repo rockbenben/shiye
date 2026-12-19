@@ -540,7 +540,7 @@ export function nextInstance(done: Task, at: Date): Task | null {
     // server/src/mutate.ts 那批平台无关纯函数的一环，node **19+**（不是 18——
     // 18 需要 `--experimental-global-webcrypto` 才有全局 crypto，19 起才默认开）
     // 和浏览器都有 globalThis.crypto；这个仓库 package.json 的 engines.node
-    // 是 ">=24.0.0"，所以对这个项目没有实际影响。import 'node:crypto' 会让
+    // 是 ">=26.0.0"，所以对这个项目没有实际影响。import 'node:crypto' 会让
     // 这个模块没法被 web 那边引用。
     id: globalThis.crypto.randomUUID(),
     repeatOf: done.id,

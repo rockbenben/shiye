@@ -1,4 +1,5 @@
 import type { Countdown, Repeat, Task } from './store.js';
+import { isDateString } from './dateOnly.js';
 
 /**
  * 任务 → `.ics`（RFC 5545 的一个很小的子集，手写不引库：只用得上 VEVENT +
@@ -189,8 +190,12 @@ function foldLine(line: string): string {
  * 拿到同一份任务，算出来的 `.ics` 字节一致，冲突自然消失。
  */
 function latestUpdate(tasks: Task[]): Date {
-  const ms = tasks.map((t) => new Date(t.updatedAt).getTime()).filter((n) => !Number.isNaN(n));
-  return new Date(ms.length ? Math.max(...ms) : 0);
+  let latest = -Infinity;
+  for (const t of tasks) {
+    const ms = Date.parse(t.updatedAt);
+    if (ms > latest) latest = ms;
+  }
+  return new Date(Number.isFinite(latest) ? latest : 0);
 }
 
 export function toIcs(tasks: Task[], countdowns: Countdown[] = []): string {
@@ -279,12 +284,12 @@ export function toIcs(tasks: Task[], countdowns: Countdown[] = []): string {
   for (const c of countdowns) {
     // 日期形状不对（手改 `data/countdowns/` 写坏了）的静默跳过，不带走整份日历
     // ——跟上面任务那边 `Number.isNaN` 那一条同一个处理。
-    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(c.date ?? '');
-    if (!m) continue;
+    if (!isDateString(c.date)) continue;
+    const updated = Date.parse(c.updatedAt);
     lines.push('BEGIN:VEVENT');
     lines.push(`UID:cd-${c.id}@${UID_DOMAIN}`);
-    lines.push(`DTSTAMP:${dtstamp}`);
-    lines.push(`DTSTART;VALUE=DATE:${m[1]}${m[2]}${m[3]}`);
+    lines.push(`DTSTAMP:${Number.isFinite(updated) ? formatUtc(new Date(updated)) : dtstamp}`);
+    lines.push(`DTSTART;VALUE=DATE:${c.date.replaceAll('-', '')}`);
     lines.push(`SUMMARY:${escapeText(c.title)}`);
     // **农历的每年不写 RRULE**——跟上面 `rruleFor` 对 `lunar-year` 的处理
     // 一字不差，理由也一样：农历跟公历不是等间隔的（一个农历年在 353 到 385

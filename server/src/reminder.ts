@@ -4,9 +4,9 @@ import { deliverWebhook } from './webhookDelivery.js';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Bus } from './events.js';
-import { dataDir, readInbox, readJson, readSettings, readTasks, writeAtomic, writeSettings, writeTasks, type Reminder, type Task } from './store.js';
+import { dataDir, readInbox, readJson, readSettings, readTasks, writeAtomic, writeSettings, writeTask, type Reminder, type Task } from './store.js';
 import { buildDailyBriefing, buildWeeklyBriefing, readBriefing, recentSuggestions, saveBriefing, weeklyPeriod } from './briefings.js';
-import { localDay, shouldSendSummary, summaryTasks, summaryText } from './dailySummary.js';
+import { isTaskOverdue, localDay, shouldSendSummary, summaryText } from './dailySummary.js';
 import { isSettled } from './task.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -79,6 +79,14 @@ const isDue = (r: Reminder, now: Date): boolean => {
   const at = Date.parse(r.at);
   return !Number.isNaN(at) && at <= now.getTime();
 };
+
+/** 只更新当前任务上需要发送或重响的提醒。 */
+function stampDueReminders(task: Task, now: Date): void {
+  const firedAt = now.toISOString();
+  const reminders = task.reminders.map((r) =>
+    isDue(r, now) || isDueAgain(task, r, now) ? { ...r, firedAt } : r);
+  writeTask({ ...task, reminders });
+}
 
 /**
  * 「错过多久之内还补响」。
@@ -315,11 +323,10 @@ export function batchText(items: ReminderBatchItem[]): { title: string; body: st
  * 见下面那段。
  */
 export async function fireReminders(bus: Bus, now = new Date()): Promise<Task[]> {
-  const tasks = readTasks();
-  const due = dueTasks(tasks, now);
+  const due = dueTasks(readTasks(), now);
   if (due.length === 0) return [];
 
-  // **先把设置读出来，再盖章。** 盖章（`writeTasks` 写 `firedAt`）是不可逆的：
+  // **先把设置读出来，再盖章。** 盖章（写入 `firedAt`）是不可逆的：
   // `isDue` 一看到 `firedAt` 非空就永远返回 false，那条提醒从此不会再响。而
   // `readSettings()` 是会抛的——`device.json` 被外部编辑器/同步盘写坏时
   // `readJson` 明确选择抛出（它自己的注释：「绝不静默回落到 fallback」）。
@@ -332,18 +339,18 @@ export async function fireReminders(bus: Bus, now = new Date()): Promise<Task[]>
   // 同文件的 `fireDailySummary` 本来就是「先读设置、后写盘」，这里跟它对齐。
   const settings = readSettings();
 
-  const stamp = now.toISOString();
-  const fired = new Set(due.map((t) => t.id));
-  // 同一条任务上两个提醒同时到期只通知一次（下面按任务发，一个任务只发一条），
-  // 但两条都要盖章——只盖「这条任务上到期的那几个提醒」，没到期的和已经
-  // 发过的原样保留。
-  writeTasks(tasks.map((t) => (fired.has(t.id)
-    ? { ...t, reminders: t.reminders.map((r) => (isDue(r, now) || isDueAgain(t, r, now) ? { ...r, firedAt: stamp } : r)) }
-    : t)));
-
   // 只有「刚到点」的才真的发。攒了一夜的那些已经盖过章了，它们在「今天」里
   // 红着、每日概览也会报——见 `CATCH_UP_MS`。
-  const fresh = due.filter((t) => isFresh(t, now));
+  const fresh: Task[] = [];
+  for (const t of due) {
+    try {
+      stampDueReminders(t, now);
+    } catch (error) {
+      console.warn(`[提醒] 任务 ${t.id} 的提醒未能登记，下轮重试：`, error);
+      continue;
+    }
+    if (isFresh(t, now)) fresh.push(t);
+  }
   if (fresh.length === 0) return [];
 
   // 桌面端在线时它自己会走 Electron 原生通知（订阅同一个 bus 的 'reminder' 事件）——
@@ -402,20 +409,19 @@ export async function fireDailySummary(bus: Bus, now = new Date()): Promise<{ ti
   if (readBriefing('daily-' + today)) return null;
 
   const tasks = readTasks();
-  const report = buildDailyBriefing(tasks, now, recentSuggestions(now));
+  const { report, mustTasks } = buildDailyBriefing(tasks, now, recentSuggestions(now));
   const [must, priority] = report.sections;
   if (must.items.length || priority.items.length) saveBriefing(report);
   writeSettings({ ...settings, dailySummaryOn: today });
   if (!must.items.length && !priority.items.length) return null;
 
-  const mustIds = new Set(must.items.map((item) => item.taskId));
-  const due = summaryTasks(tasks, now).filter((task) => mustIds.has(task.id));
-  const existing = summaryText(due, now);
-  const title = priority.items.length ? '今日简报' : existing.title;
-  const body = priority.items.length
-    ? [must.items.length ? '必须处理：' + summarizeTitles(must.items) : '',
-      '建议优先做：' + summarizeTitles(priority.items)].filter(Boolean).join('\n')
-    : existing.body;
+  if (!priority.items.length) {
+    return publishBriefing(bus, settings, now, report.id, 'daily-summary', summaryText(mustTasks, now));
+  }
+  const overdue = mustTasks.filter((t) => isTaskOverdue(t, now)).length;
+  const title = overdue ? `今日简报 · ${overdue} 件已过期` : '今日简报';
+  const body = [must.items.length ? '必须处理：' + summarizeTitles(must.items) : '',
+    '建议优先做：' + summarizeTitles(priority.items)].filter(Boolean).join('\n');
   return publishBriefing(bus, settings, now, report.id, 'daily-summary', { title, body });
 }
 
@@ -459,22 +465,17 @@ export function prepareRecoverySummary(cutoff: Date): Briefing | null {
   const previous = new Map((queued?.sections[1]?.items ?? []).map((item) => [item.taskId, item]));
   const important: Briefing['sections'][number]['items'] = [];
   const stamp = cutoff.toISOString();
-  let changed = false;
-  const tasks = readTasks().map((task) => {
-    if (isSettled(task.status)) return task;
+  const due: Task[] = [];
+  for (const task of readTasks()) {
+    if (isSettled(task.status)) continue;
     const missed = task.reminders.some((reminder) => isDue(reminder, cutoff));
+    if (missed || task.reminders.some((r) => isDueAgain(task, r, cutoff))) due.push(task);
     const alreadyQueued = previous.get(task.id);
     if (alreadyQueued) important.push(alreadyQueued);
     else if (missed && (task.priority >= 2 || task.persistentReminder || (task.due && Date.parse(task.due) <= cutoff.getTime()))) {
       important.push({ text: task.title, taskId: task.id });
     }
-    const reminders = task.reminders.map((reminder) => {
-      if (!isDue(reminder, cutoff) && !isDueAgain(task, reminder, cutoff)) return reminder;
-      changed = true;
-      return { ...reminder, firedAt: stamp };
-    });
-    return { ...task, reminders };
-  });
+  }
   const pending = readInbox().filter((item) => !item.processed);
   const day = localDay(cutoff);
   const id = queued?.id ?? 'recovery-' + cutoff.getTime();
@@ -494,7 +495,7 @@ export function prepareRecoverySummary(cutoff: Date): Briefing | null {
   } else if (queued) {
     writeAtomic(pendingRecoveryPath(), null);
   }
-  if (changed) writeTasks(tasks);
+  for (const task of due) stampDueReminders(task, cutoff);
   return report;
 }
 

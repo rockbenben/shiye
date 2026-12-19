@@ -107,6 +107,14 @@ describe('toIcs：一条 VEVENT 的内容', () => {
     expect(s).toContain('DTSTAMP:20260815T100000Z');
   });
 
+  it('历史任务很多时仍能导出当前任务', () => {
+    const history = Array<Task>(200_000).fill(task({ status: 'done' }));
+    history.push(task({ id: 'active', updatedAt: '2026-09-01T10:00:00.000Z' }));
+    const s = toIcs(history);
+    expect(s).toContain('UID:active@');
+    expect(s).toContain('DTSTAMP:20260901T100000Z');
+  });
+
   it('SUMMARY 是标题', () => {
     expect(toIcs([task({ title: '写周报' })])).toContain('SUMMARY:写周报');
   });
@@ -306,6 +314,11 @@ describe('toIcs：纪念日', () => {
   });
   const lines = (cs: Countdown[]) => toIcs([], cs).split('\r\n');
 
+  it('纪念日改期后导出自己的修订时间', () => {
+    expect(lines([cd({ date: '2026-12-02', updatedAt: '2026-11-30T01:02:03Z' })]))
+      .toContain('DTSTAMP:20261130T010203Z');
+  });
+
   it('**恒全天**（VALUE=DATE），不是任务那种时刻点——纪念日的粒度就是「哪一天」', () => {
     expect(lines([cd()])).toContain('DTSTART;VALUE=DATE:20261201');
   });
@@ -325,8 +338,8 @@ describe('toIcs：纪念日', () => {
     expect(lines([cd()]).find((l) => l.startsWith('UID:'))).toMatch(/^UID:cd-c1@/);
   });
 
-  it('日期写坏了（手改文件）静默跳过，不带走整份日历', () => {
-    const s = toIcs([task()], [cd({ date: '下个月' })]);
+  it.each(['下个月', '2026-02-30'])('跳过无效纪念日 %s，保留其他事件', (date) => {
+    const s = toIcs([task()], [cd({ date })]);
     expect(s).toContain('BEGIN:VEVENT');            // 任务那条还在
     expect(s).not.toContain('SUMMARY:生日');
   });

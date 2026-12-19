@@ -38,7 +38,12 @@ function actionable(task: Task, tasks: ReadonlyMap<string, Task>, today: string)
   return !current;
 }
 
-export function buildDailyBriefing(tasks: Task[], now: Date, recent: ReadonlySet<string>): Briefing {
+function dueTime(task: Task): number {
+  const ms = task.due ? Date.parse(task.due) : NaN;
+  return Number.isFinite(ms) ? ms : Infinity;
+}
+
+export function buildDailyBriefing(tasks: Task[], now: Date, recent: ReadonlySet<string>) {
   const today = localDay(now);
   const onToday = summaryTasks(tasks, now);
   const must = onToday.filter((t) => hasArrived(t.due, today) || t.reminders.some((r) => hasArrived(r.at, today)));
@@ -53,16 +58,16 @@ export function buildDailyBriefing(tasks: Task[], now: Date, recent: ReadonlySet
   const staleBefore = dayOffset(now, -14).getTime();
   const isStale = (t: Task) => undated(t) && Date.parse(t.updatedAt) < staleBefore;
   const stale = candidates.filter(isStale)
-    .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))[0];
+    .sort((a, b) => Date.parse(a.updatedAt) - Date.parse(b.updatedAt))[0];
 
-  const soon = (t: Task) => !!t.due && Date.parse(t.due) < deadlineSoon;
+  const soon = (t: Task) => dueTime(t) < deadlineSoon;
   const priority = candidates.filter((t) => !isStale(t)
     && (todayIds.has(t.id) || t.priority > 0 || soon(t) || t.status === 'doing' || undated(t)))
     .sort((a, b) => Number(todayIds.has(b.id)) - Number(todayIds.has(a.id))
       || b.priority - a.priority
-      || (a.due ?? '9999').localeCompare(b.due ?? '9999')
+      || dueTime(a) - dueTime(b)
       || Number(b.status === 'doing') - Number(a.status === 'doing')
-      || b.updatedAt.localeCompare(a.updatedAt))
+      || Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
     .slice(0, stale ? 2 : 3)
     .map((t) => taskItem(t, t.plannedOn === today ? '计划今天做'
       : todayIds.has(t.id) ? '今天开始或处于执行期'
@@ -71,10 +76,11 @@ export function buildDailyBriefing(tasks: Task[], now: Date, recent: ReadonlySet
       : t.status === 'doing' ? '可以继续推进' : '还未安排日期'));
   if (stale) priority.push(taskItem(stale, '长期没有更新，可以重看下一步'));
 
-  return {
+  const report: Briefing = {
     id: 'daily-' + today, kind: 'daily', from: today, through: today, createdAt: now.toISOString(),
     sections: [{ title: '今天必须处理', items: must.map((t) => taskItem(t)) }, { title: '建议优先做', items: priority }],
   };
+  return { report, mustTasks: must };
 }
 
 export function recentSuggestions(now: Date): ReadonlySet<string> {

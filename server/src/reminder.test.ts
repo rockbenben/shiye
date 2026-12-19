@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -96,6 +96,37 @@ describe('fireReminders', () => {
     expect(fired).toHaveLength(1);
     expect(seen).toHaveLength(1);
     expect(readTasks()[0].reminders[0].firedAt).toBe(NOW.toISOString());
+  });
+
+  it.each(['定时扫描', '启动恢复'])('%s只更新到期任务，保留无关旧记录的原始文件', async (mode) => {
+    writeTasks([at(JUST_NOW)]);
+    const legacyFile = join(dir, 'tasks', 'legacy.json');
+    const raw = JSON.stringify({ id: 'legacy', title: '未设置提醒的旧任务', status: 'todo' });
+    writeFileSync(legacyFile, raw);
+
+    if (mode === '定时扫描') await fireReminders(new Bus(), NOW);
+    else prepareRecoverySummary(NOW);
+
+    expect(readTasks().find((t) => t.title === '交房租')?.reminders[0].firedAt).toBe(NOW.toISOString());
+    expect(readFileSync(legacyFile, 'utf8')).toBe(raw);
+  });
+
+  it('单条写入失败时发出其余到期提醒，下一轮只补失败的那条', async () => {
+    writeTasks(['a', 'b', 'c'].map((id) => at(JUST_NOW, { id })));
+    const blocked = join(dir, 'tasks', 'b.json.tmp');
+    mkdirSync(blocked);
+    const bus = new Bus();
+    const events: string[] = [];
+    bus.subscribe((event) => events.push(event));
+
+    expect((await fireReminders(bus, NOW)).map((t) => t.id)).toEqual(['a', 'c']);
+    expect(events).toContain('reminder-batch');
+    expect(readTasks().find((t) => t.id === 'b')?.reminders[0].firedAt).toBeNull();
+
+    rmdirSync(blocked);
+    expect((await fireReminders(bus, NOW)).map((t) => t.id)).toEqual(['b']);
+    expect(events).toContain('reminder');
+    expect(await fireReminders(bus, NOW)).toEqual([]);
   });
 
   // 这个场景是这次改造才出现的：改成 reminders 数组之前，一条任务最多一个
@@ -694,6 +725,43 @@ describe('fireDailySummary', () => {
       .toEqual([['另一个旧任务'], ['早期想整理']]);
     writeTasks([]);
     expect(readBriefings()[1].sections[0].items[0].text).toBe('今天要交');
+  });
+
+  it('同时有建议任务时，通知仍点明已过期的数量', async () => {
+    writeTasks([
+      newTask({ title: '昨天截止', due: new Date(2026, 7, 18, 17).toISOString() }),
+      dueToday('中午截止'),
+      newTask({ title: '计划今天做', plannedOn: '2026-08-19' }),
+    ]);
+    const notice = await fireDailySummary(new Bus(), NOW_LOCAL);
+    expect(notice?.title).toContain('1 件已过期');
+    expect(notice?.body).toContain('必须处理：昨天截止、中午截止');
+    expect(notice?.body).toContain('建议优先做：计划今天做');
+  });
+
+  it('推荐名额按实际截止时刻分给最早三件，支持混用时区偏移', async () => {
+    writeTasks([
+      newTask({ title: '周四一点', due: '2026-08-20T01:00:00+08:00' }),
+      newTask({ title: '周四两点', due: '2026-08-19T18:00:00Z' }),
+      newTask({ title: '周四三点', due: '2026-08-19T19:00:00Z' }),
+      newTask({ title: '周四四点', due: '2026-08-19T20:00:00Z' }),
+    ]);
+    await fireDailySummary(new Bus(), NOW_LOCAL);
+    expect(readBriefings()[0].sections[1].items.map((item) => item.text))
+      .toEqual(['周四一点', '周四两点', '周四三点']);
+  });
+
+  it('无日期任务按最近更新排序，轮换名额留给实际最久未更新的一件', async () => {
+    const updated = (title: string, updatedAt: string) => newTask({ title, updatedAt });
+    writeTasks([
+      updated('最近更新', '2026-08-17T18:00:00Z'),
+      updated('早一小时更新', '2026-08-18T01:00:00+08:00'),
+      updated('最久没动', '2026-07-01T01:00:00+08:00'),
+      updated('后来动过', '2026-06-30T18:00:00Z'),
+    ]);
+    await fireDailySummary(new Bus(), NOW_LOCAL);
+    expect(readBriefings()[0].sections[1].items.map((item) => item.text))
+      .toEqual(['最近更新', '早一小时更新', '最久没动']);
   });
 
   it('周一之前不提前发，错过周一后补跑，只保存并推送一次上周简报', async () => {

@@ -1,10 +1,21 @@
 # 标识
 
-源头是这个目录里的两个 `.svg`，标识类的 PNG 全部由 `render.mjs` 生成——**不要手改 PNG**。
+源头是这个目录里的两个 SVG 和社交卡 HTML。使用 [HTML Shot](https://github.com/rockbenben/aishort-skills/tree/main/skills/html-shot) 在需要更新品牌时重新渲染；构建直接使用已经提交的素材，不依赖该技能。
 
+从仓库根目录运行（`SKILL` 为本机 HTML Shot 目录）：
+
+```bash
+node "$SKILL/render.mjs" brand/mark.svg brand/mark-512.png --width 512 --height 512 --transparent
+node "$SKILL/render.mjs" brand/mark.svg brand/mark-64.png --width 64 --height 64 --transparent
+node "$SKILL/render.mjs" brand/mark.svg brand/mark-32.png --width 32 --height 32 --transparent
+node "$SKILL/render.mjs" brand/logo.svg brand/logo.png --width 896 --height 256 --transparent
+node "$SKILL/render.mjs" brand/social-card.html brand/social-card.png --width 1200 --height 630
+cp brand/mark-512.png desktop/build/icon.png
+cp brand/mark.svg web/public/icon.svg
+cp brand/social-card.png web/public/social-card.png
 ```
-npx electron brand/render.mjs
-```
+
+检查输出尺寸、宋体字形，以及网页和桌面副本是否一致，再提交素材。
 
 | 文件 | 用处 |
 |---|---|
@@ -43,6 +54,6 @@ npx electron brand/render.mjs
 
 ## 一个坑
 
-`logo.svg` 里的字是**活字不是轮廓**（这台机器上有宋体，`render.mjs` 渲出来就是
+`logo.svg` 里的字是**活字不是轮廓**（本机安装宋体时，HTML Shot 渲出来就是
 它该有的样子）。直接把那个 `.svg` 挂到 GitHub 或别人的网页上，会退成对方环境里
 的衬线体——要贴到别处，用 `logo.png`。

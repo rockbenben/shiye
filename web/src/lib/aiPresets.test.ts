@@ -70,3 +70,11 @@ describe('师爷旧设置', () => {
     expect(findSavedPresetEndpoint({ opencodeGo: { ...rec, baseUrl: 'https://opencode.ai/zen/v1' } }, preset)).toBeUndefined();
   });
 });
+
+import { PROVIDER_CATALOG } from '../vendor/providerCatalog.generated.js';
+
+it('uses the selected endpoint credentials rather than the default region', () => {
+  const provider = PROVIDER_CATALOG.find(p => p.protocol === 'openai' && p.endpoints.some(e => e.apiKeyUrl))!;
+  const endpoint = provider.endpoints.find(e => e.apiKeyUrl)!;
+  expect(endpointResourcesFor(endpoint.baseUrl)?.apiKeyUrl).toBe(endpoint.apiKeyUrl);
+});

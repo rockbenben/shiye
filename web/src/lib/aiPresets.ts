@@ -226,7 +226,7 @@ export function endpointResourcesFor(url: string): { docs?: string; apiKeyUrl?: 
   const match = findCatalogEndpointMatch(url, 'openai');
   if (match) {
     const { provider, endpoint } = match;
-    return { docs: endpoint?.docs ?? provider.docs, apiKeyUrl: provider.apiKeyUrl, hasModels: provider.models.length > 0 };
+    return { docs: endpoint?.docs ?? provider.docs, apiKeyUrl: endpoint?.apiKeyUrl ?? provider.apiKeyUrl, hasModels: provider.models.length > 0 };
   }
   // 自建网关不继承厂商策略；目录中的本机快捷项仍保留各自文档。
   const local = findProvider('llm')?.endpoints.find(entry => sameEndpoint(url, entry.url) || sameEndpoint(url, entry.baseUrl));

@@ -300,13 +300,14 @@ jobs:
       - name: 建草稿并上传全部资产
         shell: bash
         run: |
-          if gh release view "$TAG" -R "$REPO" --json isDraft --jq .isDraft 2>/dev/null | grep -q false; then
-            echo "::error::$TAG is already published; bump the version instead of reusing the tag"
-            exit 1
+          set -euo pipefail
+          # Keep the release-notes skill's hand-written GitHub draft body, including on reruns.
+          if is_draft=$(gh release view "$TAG" -R "$REPO" --json isDraft --jq .isDraft 2>/dev/null); then
+            [ "$is_draft" = true ] || { echo "::error::$TAG is already published; bump the version instead"; exit 1; }
+          else
+            gh release create "$TAG" -R "$REPO" --draft --verify-tag --title "$TAG" \
+              --notes '请选择对应系统与架构的安装包。Windows 安装版支持自动更新；便携 ZIP、macOS 和 Linux 需手动更新。可用 SHA256SUMS 校验下载文件。' --generate-notes
           fi
-          gh release view "$TAG" -R "$REPO" >/dev/null 2>&1 \
-            || gh release create "$TAG" -R "$REPO" --draft --verify-tag \
-                 --title "$TAG" --generate-notes
           gh release upload "$TAG" -R "$REPO" dist/* --clobber
 
       - name: Publish the verified draft

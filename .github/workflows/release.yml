@@ -72,7 +72,7 @@ jobs:
       - name: Apply the release version
         env:
           APP_VERSION: ${{ steps.version.outputs.version }}
-        run: node .github/scripts/release-version.mjs apply electron desktop
+        run: node .github/scripts/release-version.mjs apply electron server web desktop
       - run: npm ci
       - name: Verify installed Electron release majors
         shell: bash
@@ -125,7 +125,7 @@ jobs:
       - name: Apply the release version
         env:
           APP_VERSION: ${{ needs.validate.outputs.version }}
-        run: node .github/scripts/release-version.mjs apply electron desktop
+        run: node .github/scripts/release-version.mjs apply electron server web desktop
       - run: npm ci
 
       # Electron 42 起没有 postinstall 下载；显式装一次，让任何读

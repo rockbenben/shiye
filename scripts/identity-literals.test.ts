@@ -395,8 +395,8 @@ it('builder 的 publish 指向的 owner/repo 就是仓库自己', () => {
  * 更新，而且没有任何报错。
  *
  * `release.yml` 那条链现在反过来：`release-version.mjs resolve` 从 tag 取版本，
- * `apply` 在测试和打包前把它写进根/desktop 清单与锁文件——**tag 是版本源**，
- * 仓库里写的那三个数与 tag 不一致并不拦发版，会被覆盖。但这条守的是**仓库状态**：
+ * `apply` 在测试和打包前把它写进根及 server/web/desktop 清单与锁文件——**tag 是版本源**，
+ * 仓库里写的那四个数与 tag 不一致并不拦发版，会被覆盖。但这条守的是**仓库状态**：
  * 四处版本号在提交之间就撞散了的话，标签、Release、产物会互相说谎（上面那段
  * 0.1.7/0.1.6 的事故就是这么来的），所以本地仍要它们四个一致。
  */
@@ -417,31 +417,55 @@ it('应用版本号：根 / server / web / desktop 四个 package.json 写的是
   }
 });
 
-it('injects the tag version into the Electron workspace and its lockfile before packaging', () => {
+it('injects the tag version into all Electron workspaces and their lockfile before packaging', () => {
   const release = read('.github', 'workflows', 'release.yml').replace(/\r\n/g, '\n');
+  const { workspaces } = JSON.parse(read('package.json')) as { workspaces: string[] };
+  const commands: string[][] = [];
   for (const name of ['validate', 'build']) {
     const job = release.split('\n  ' + name + ':\n')[1].split(/\n  \w+:/)[0];
-    const apply = job.indexOf('run: node .github/scripts/release-version.mjs apply electron desktop');
-    expect(apply).toBeGreaterThan(-1);
-    expect(apply).toBeLessThan(job.indexOf('run: npm ci'));
+    const apply = job.match(/run: node \.github\/scripts\/release-version\.mjs (apply electron .+)$/m);
+    expect(apply, name).not.toBeNull();
+    const args = apply![1].trim().split(/\s+/);
+    expect(args.slice(2).sort(), name).toEqual([...workspaces].sort());
+    expect(job.indexOf(apply![0])).toBeLessThan(job.indexOf('run: npm ci'));
+    commands.push(args);
   }
 
   const fixture = mkdtempSync(join(tmpdir(), 'shiye-release-version-'));
   try {
-    mkdirSync(join(fixture, 'desktop'));
-    writeFileSync(join(fixture, 'package.json'), JSON.stringify({name: 'fixture', version: '1.0.0', workspaces: ['desktop']}));
-    writeFileSync(join(fixture, 'desktop', 'package.json'), JSON.stringify({name: 'fixture-desktop', version: '1.0.0'}));
-    writeFileSync(join(fixture, 'package-lock.json'), JSON.stringify({
-      name: 'fixture', version: '1.0.0', lockfileVersion: 3,
-      packages: {'': {version: '1.0.0'}, desktop: {version: '1.0.0'}},
-    }));
-    execFileSync(process.execPath, [join(repoRoot, '.github/scripts/release-version.mjs'), 'apply', 'electron', 'desktop'], {
-      cwd: fixture, env: {...process.env, APP_VERSION: '9.8.7'},
+    const releaseScript = join(repoRoot, '.github/scripts/release-version.mjs');
+    const output = join(fixture, 'github-output');
+    const commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repoRoot, encoding: 'utf8' }).trim();
+    // Simulate the tag event without creating or modifying a Git tag.
+    execFileSync(process.execPath, [releaseScript, 'resolve', 'electron'], {
+      cwd: repoRoot, env: { ...process.env, TAG: 'v9.8.7', GITHUB_REF_TYPE: 'tag', GITHUB_SHA: commit, GITHUB_OUTPUT: output },
     });
-    const pkg = JSON.parse(readFileSync(join(fixture, 'desktop/package.json'), 'utf8'));
-    const lock = JSON.parse(readFileSync(join(fixture, 'package-lock.json'), 'utf8'));
-    expect(pkg.version).toBe('9.8.7');
-    expect(lock.packages.desktop.version).toBe(pkg.version);
+    const result = readFileSync(output, 'utf8');
+    expect(result).toBe('version=9.8.7\ncommit=' + commit + '\n');
+    const version = result.match(/^version=(.+)$/m)![1];
+
+    writeFileSync(join(fixture, 'package.json'), JSON.stringify({name: 'fixture', version: '1.0.0', workspaces}));
+    const packages: Record<string, {version: string}> = {'': {version: '1.0.0'}};
+    for (const workspace of workspaces) {
+      mkdirSync(join(fixture, workspace), {recursive: true});
+      writeFileSync(join(fixture, workspace, 'package.json'), JSON.stringify({name: 'fixture-' + workspace, version: '1.0.0'}));
+      packages[workspace] = {version: '1.0.0'};
+    }
+    writeFileSync(join(fixture, 'package-lock.json'), JSON.stringify({
+      name: 'fixture', version: '1.0.0', lockfileVersion: 3, packages,
+    }));
+    for (const args of commands) {
+      execFileSync(process.execPath, [releaseScript, ...args], {
+        cwd: fixture, env: {...process.env, APP_VERSION: version},
+      });
+      const lock = JSON.parse(readFileSync(join(fixture, 'package-lock.json'), 'utf8'));
+      expect(lock.version).toBe(version);
+      for (const workspace of ['', ...workspaces]) {
+        const pkg = JSON.parse(readFileSync(join(fixture, workspace, 'package.json'), 'utf8'));
+        expect(pkg.version, workspace || 'root').toBe(version);
+        expect(lock.packages[workspace].version, workspace || 'root lock').toBe(version);
+      }
+    }
   } finally {
     rmSync(fixture, {recursive: true, force: true});
   }

@@ -330,6 +330,8 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
   // 同一份 `data/`、同一批 outbox 文件，各锁各的等于没锁。
   let child: { kind: AgentKind; stop: () => void | Promise<void> } | null = null;
   let onSettled: ((transient?: boolean) => void) | undefined;
+  let disposed = false;
+  let disposing: Promise<void> | undefined;
   // 这次（或最近一次）运行是三件事里的哪一件。runner 自己的每条状态都经
   // `emit()` 发出、自动带上它；mergeOutbox 拿不到 runner 闭包，走的是另一条
   // 路：它在文件监听器里触发时 `bus.lastStatus` 还是这条运行的 running（带着
@@ -413,6 +415,7 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
   // 任何清单/单条任务）。默认 undefined 就是老行为：扫全部任务。
   // 拆细那条路上 `scope` 是**必须**的——没有它就没有要拆的对象，路由保证一定带上。
   function start(kind: Exclude<AgentKind, 'ideas' | 'redo'> = 'expand', scope?: AgentScope, inboxIds?: ReadonlySet<string>): { ok: true } | { ok: false; error: string } {
+    if (disposed) return { ok: false, error: '服务正在退出' };
     if (child) {
       return { ok: false, error: `上一次${WORD[child.kind]}还在跑，等它跑完或者超时（最多 10 分钟）再试一次` };
     }
@@ -536,22 +539,26 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
       return { ok: false, error: message };
     }
 
-    child = { kind, stop: () => stopCliTree(proc, spawnFn === crossSpawn) };
     let settled = false;
-
-    const timer = setTimeout(() => {
-      if (settled) return;
+    let stopping: Promise<void> | undefined;
+    const stop = (timeout: boolean): void | Promise<void> => {
+      if (stopping || settled) return stopping;
       settled = true;
+      clearTimeout(timer);
       const finish = () => {
         cleanStaging();
         child = null;
-        emit({ state: 'failed', message: `${WORD[kind]}超过 10 分钟没结束，已经中止` });
-        onSettled?.(true);
+        if (timeout) {
+          emit({ state: 'failed', message: `${WORD[kind]}超过 10 分钟没结束，已经中止` });
+          onSettled?.(true);
+        }
       };
       const stopped = stopCliTree(proc, spawnFn === crossSpawn);
-      if (stopped) void stopped.then(finish);
-      else finish();
-    }, timeoutMs);
+      if (stopped) return stopping = stopped.then(finish);
+      finish();
+    };
+    child = { kind, stop: () => stop(false) };
+    const timer = setTimeout(() => { void stop(true); }, timeoutMs);
     timer.unref?.();
 
     // spawn 本身失败（比如 cli 工具不在 PATH）走 'error' 事件，不是同步抛异常——
@@ -643,6 +650,7 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
   function startJsonJob(
     kind: 'ideas' | 'redo', data: unknown, prompt: string, save: (value: unknown) => Pick<AgentStatus, 'message' | 'actionCount'>,
   ): { ok: true } | { ok: false; error: string } {
+    if (disposed) return { ok: false, error: '服务正在退出' };
     if (child) return { ok: false, error: 'AI 正在运行，请稍后再试' };
     activeKind = kind;
     const settings = readSettings();
@@ -653,6 +661,7 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
     let temp: string | undefined;
     let settled = false;
     let timingOut = false;
+    let stopping: Promise<void> | undefined;
     const finish = (result: () => void, timedOut = false) => {
       if (settled || (timingOut && !timedOut)) return;
       settled = true;
@@ -672,19 +681,24 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
     const complete = (raw: string) => {
       emit({ state: 'ok', ...save(extractJson(raw)) });
     };
-    const timer = setTimeout(() => {
+    const stop = (terminate: () => void | Promise<void>, timeout: boolean): void | Promise<void> => {
+      if (stopping || settled) return stopping;
       timingOut = true;
-      const stopped = child?.stop();
-      const completeTimeout = () =>
-        finish(() => emit({ state: 'failed', message: `${WORD[kind]}超过 10 分钟，已经中止` }), true);
-      if (stopped) void stopped.then(completeTimeout);
-      else completeTimeout();
-    }, timeoutMs);
+      clearTimeout(timer);
+      const completeStop = () => finish(() => {
+        if (timeout) emit({ state: 'failed', message: `${WORD[kind]}超过 10 分钟，已经中止` });
+      }, true);
+      const stopped = terminate();
+      if (stopped) return stopping = stopped.then(completeStop);
+      completeStop();
+    };
+    let terminate: () => void | Promise<void> = () => ac.abort();
+    const timer = setTimeout(() => { void stop(terminate, true); }, timeoutMs);
     timer.unref?.();
     emit({ state: 'running' });
 
     if (settings.aiMode === 'api') {
-      child = { kind, stop: () => ac.abort() };
+      child = { kind, stop: () => stop(terminate, false) };
       void chat(cfg, [
         { role: 'system', content: prompt },
         { role: 'user', content: JSON.stringify(data) },
@@ -698,7 +712,8 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
         const invocation = resolveCliInvocation(settings,
           `${prompt} 读取当前目录的 records.json，把 JSON 数组写到当前目录的 review.json。`);
         const proc = spawnStaged(spawnFn, invocation, temp, settings.aiCli);
-        child = { kind, stop: () => stopCliTree(proc, spawnFn === crossSpawn) };
+        terminate = () => stopCliTree(proc, spawnFn === crossSpawn);
+        child = { kind, stop: () => stop(terminate, false) };
         const report = join(temp, 'review.json');
         proc.once('error', (e) => finish(() => { throw e; }));
         proc.once('exit', (code) => finish(() => {
@@ -715,6 +730,7 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
   }
 
   function startIdeas(weekly = false) {
+    if (disposed) return { ok: false as const, error: '服务正在退出' };
     if (child) return { ok: false as const, error: 'AI 正在运行，请稍后再试' };
     const input = ideaReviewInput(weekly);
     if (!input) return weekly ? { ok: true as const } : { ok: false as const, error: '没有新增或修改的记录' };
@@ -746,6 +762,13 @@ export function createAgentRunner(bus?: Bus, spawnFn: Spawner = crossSpawn as Sp
     start,
     startIdeas,
     startRedo,
+    dispose: () => {
+      if (disposing) return disposing;
+      disposed = true;
+      onSettled = undefined;
+      disposing = Promise.resolve(child?.stop()).then(() => {});
+      return disposing;
+    },
     isRunning: () => child !== null,
     /** autoExpand.ts 用来在「这次运行彻底结束」（正常退出/非零退出/spawn 报错/
      * 超时被杀，四种情况都算）时重新评估要不要排下一次——见上面 'exit' 里的

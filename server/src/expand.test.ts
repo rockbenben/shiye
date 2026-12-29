@@ -172,6 +172,18 @@ describe('CLI 指定清单回顾交付', () => {
 });
 
 describe('createAgentRunner：单飞', () => {
+  it('退出时停止由本 runner 发起的 CLI，且不得启动新任务', async () => {
+    const proc = fakeProc();
+    const runner = createAgentRunner(undefined, () => proc);
+    expect(runner.start()).toEqual({ ok: true });
+    const done = runner.dispose();
+    expect(runner.dispose()).toBe(done);
+    expect(proc.kill).toHaveBeenCalledTimes(1);
+    expect(runner.start()).toEqual({ ok: false, error: '服务正在退出' });
+    proc.emitExit(1);
+    await done;
+    expect(runner.isRunning()).toBe(false);
+  });
   it('跑着的时候再 start 一次，回不 ok，不再 spawn 第二个进程', () => {
     const proc = fakeProc();
     const spawnFn: Spawner = vi.fn(() => proc);
@@ -869,7 +881,8 @@ describe('createAgentRunner：拆细', () => {
     expect(seen.at(-1)).toMatchObject({ state: 'failed', message: expect.stringContaining('范围登记') });
   });
 
-  it.skipIf(process.platform !== 'win32')('Windows CMD 超时后终止子进程树，再清理工作目录和登记', async () => {
+  it.skipIf(process.platform !== 'win32').each(['timeout', 'shutdown'] as const)(
+    'Windows CMD %s 时终止子进程树，再清理工作目录和登记', async (mode) => {
     const actualAgentCwd = agentCwd();
     mkdirSync(join(dir, 'workflows'));
     copyFileSync(join(actualAgentCwd, 'AGENTS.md'), join(dir, 'AGENTS.md'));
@@ -887,7 +900,7 @@ describe('createAgentRunner：拆细', () => {
     writeSettings({ ...DEFAULT_SETTINGS, aiMode: 'cli', aiCli: 'custom', aiCliPath: shim, aiCliCustomArgs: '{prompt}' });
     writeTasks([newTask({ id: 't1', title: '装修' })]);
     const bus = new Bus();
-    const runner = createAgentRunner(bus, undefined, 2300);
+    const runner = createAgentRunner(bus, undefined, mode === 'timeout' ? 2300 : 30000);
     let descendant: { pid: number; cwd: string } | undefined;
     try {
       expect(runner.start('breakdown', { taskId: 't1', taskTitle: '装修' })).toEqual({ ok: true });
@@ -895,7 +908,8 @@ describe('createAgentRunner：拆细', () => {
         descendant = JSON.parse(readFileSync(marker, 'utf8'));
       }, { timeout: 2200 });
       expect(runner.isRunning()).toBe(true);
-      await vi.waitFor(() => expect(bus.lastStatus).toMatchObject({
+      if (mode === 'shutdown') await runner.dispose();
+      else await vi.waitFor(() => expect(bus.lastStatus).toMatchObject({
         state: 'failed', message: expect.stringContaining('已经中止'),
       }), { timeout: 7000 });
       expect(() => process.kill(descendant!.pid, 0)).toThrow();

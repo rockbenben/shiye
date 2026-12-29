@@ -30,6 +30,7 @@
   "release": "validate (tests) -> build matrix (--publish never) -> single publish job; the `release` environment has required reviewer rockbenben (configured 2026-10-25)",
   "actionPins": "major tags; no Dependabot",
   "immutableReleases": "not enabled yet",
+  "csp": "Production SPA responses send Content-Security-Policy via server/src/webShell.ts: scripts restricted to self, inline styles for Ant Design, HTTP(S) API and image sources plus blob/data previews, object and frame loading disabled. Development Vite is separate.",
   "deviations": [
     {
       "rule": "windows-unsigned",
@@ -68,11 +69,6 @@
       "rule": "renderer-credential-storage",
       "reason": "The web UI stores the server address, pairing credential and instance id through @capacitor/preferences (localStorage on desktop) so the same code works on web/Android/desktop. Moving the credential to Electron safeStorage needs a main-process IPC boundary plus Android parity, which is a cross-shell change; the token only grants LAN access to this user's own tasks on the same machine profile today.",
       "revisitWhen": "before wider/public distribution, or when a rotation flow for device tokens is added"
-    },
-    {
-      "rule": "strict-csp",
-      "reason": "No Content-Security-Policy is served yet. The renderer needs inline styles from antd, blob/data attachment previews and arbitrary remote images from Markdown notes; a strict policy must be measured against those real paths (and the SSE/API origins) instead of copied from a template.",
-      "revisitWhen": "Markdown images, attachment previews and style injection paths are audited and a CSP is verified on the packaged app"
     }
   ],
   "notes": "audit.mjs reads `platforms` and `deviations[]`. A deviation with reason + revisitWhen is treated as accepted; unknown rule names are documentation only. Keep this file in sync with desktop/electron-builder.yml and .github/workflows/release.yml. The release validate job runs `.github/scripts/delivery-checks.mjs` so the NSIS English-only installer config is checked in the build environment."

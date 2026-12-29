@@ -105,11 +105,11 @@ describe('startServer：起一个新的', () => {
   // 没人排空的管道里写，
   // 十分钟后被超时杀掉。ChildHandle 不暴露 child，调用方压根读不到这条管道，
   // 唯一安全的选择是 'inherit'（跟 expand.ts 同一个先例）。
-  it("stdio 是 'inherit'，不是默认的 'pipe'——没人读的管道会把服务写阻塞、十分钟后超时", async () => {
+  it("继承 stdout/stderr 并单设 IPC，避免阻塞且能优雅退出", async () => {
     const spawnFn = spawn();
     await startServer({ paths, port: 30035, spawnFn: spawnFn as never, fetchFn: notOurs });
-    const opts = spawnFn.mock.calls[0]![2] as { stdio: string };
-    expect(opts.stdio).toBe('inherit');
+    const opts = spawnFn.mock.calls[0]![2] as { stdio: string[] };
+    expect(opts.stdio).toEqual(['inherit', 'inherit', 'inherit', 'ipc']);
   });
 
   it('其余环境变量原样继承——用户可能在 .env 或系统里设了 CLAUDE_CLI', async () => {
@@ -136,6 +136,26 @@ describe('startServer：起一个新的', () => {
 });
 
 describe('startServer：停', () => {
+  it('有 IPC 时先等待服务清理，重复退出只发送一次，不直接杀父进程', async () => {
+    const child = Object.assign(fakeChild(), { connected: true, send: vi.fn() });
+    const h = await startServer({ paths, port: 30035, spawnFn: (() => child) as never, fetchFn: notOurs });
+    const done = h!.stop();
+    expect(h!.stop()).toBe(done);
+    expect(child.send).toHaveBeenCalledTimes(1);
+    expect(child.send).toHaveBeenCalledWith('shutdown', expect.any(Function));
+    expect(child.kill).not.toHaveBeenCalled();
+    child.emit('exit', 0, null);
+    await done;
+    expect(child.kill).not.toHaveBeenCalled();
+  });
+
+  it('服务已退出，不再发送结束信号（避免误杀复用 PID）', async () => {
+    const child = fakeChild();
+    const h = await startServer({ paths, port: 30035, spawnFn: (() => child) as never, fetchFn: notOurs });
+    child.emit('exit', 0, null);
+    await h!.stop();
+    expect(child.kill).not.toHaveBeenCalled();
+  });
   it('stop() 真的 kill 了它', async () => {
     const child = fakeChild();
     const h = await startServer({ paths, port: 30035, spawnFn: (() => child) as never, fetchFn: notOurs });

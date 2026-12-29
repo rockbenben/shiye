@@ -67,16 +67,14 @@ export interface ReminderLike {
  * 跨包引 `web/src` 会顶到 `rootDir` 上；跟 `SNOOZE_MINUTES` 那个常量不共用是
  * 同一类取舍，代价也一样——漂了的后果是两个壳各自自洽地推了不同的东西。
  *
- * `existing` 不给（`null`/`undefined`，取任务失败时）就退回原来那条老路：
- * 发一条、覆盖掉。取不到就宁可少留几条提醒，也不能不响——那颗按钮点了必须有事
- * 发生。
+ * 推迟必须拿到原数组。读取失败不能解释成「没有提醒」：这会覆盖其他正常提醒。
  */
 export function patchForAction(
   action: ProtocolAction, now: Date, existing?: ReminderLike[] | null,
 ): Record<string, unknown> {
   if (action === 'complete') return { status: 'done' };
   const at = new Date(now.getTime() + SNOOZE_MINUTES * 60_000).toISOString();
-  if (!Array.isArray(existing)) return { reminders: [{ at, firedAt: null }] };
+  if (!Array.isArray(existing)) throw new Error('推迟前必须读取现有提醒');
 
   let best = -1;
   for (let i = 0; i < existing.length; i++) {

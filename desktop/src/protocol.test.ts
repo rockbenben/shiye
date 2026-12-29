@@ -58,13 +58,13 @@ describe('patchForAction：now 是参数，不读全局时钟', () => {
     // 同时错也测不出来（比如都手滑写成 + 分钟 - 1）；写死期望值等于用
     // 一个独立算出来的答案去对账，跟 SNOOZE_MINUTES 改了值这条测试就会
     // 主动报错提醒来更新，而不是悄悄跟着错误的算法一起漂移。
-    expect(patchForAction('snooze', now)).toEqual({
+    expect(patchForAction('snooze', now, [])).toEqual({
       reminders: [{ at: '2026-08-19T10:10:00.000Z', firedAt: null }],
     });
   });
 
   it('两次调用传相同的 now，结果字节相同——不会在函数内部偷偷再读一次时钟', () => {
-    expect(patchForAction('snooze', now)).toEqual(patchForAction('snooze', now));
+    expect(patchForAction('snooze', now, [])).toEqual(patchForAction('snooze', now, []));
   });
 });
 
@@ -101,9 +101,10 @@ describe('patchForAction：推迟不吃掉别的提醒', () => {
     });
   });
 
-  it('**取任务失败（null）退回老路**：发一条、覆盖掉——取不到时宁可少留几条，也不能让那颗按钮点了没反应', () => {
-    expect(patchForAction('snooze', now, null)).toEqual({ reminders: [{ at: TEN, firedAt: null }] });
-    expect(patchForAction('snooze', now)).toEqual({ reminders: [{ at: TEN, firedAt: null }] });
+  it('区分原数组为空和读取失败；失败不生成覆盖请求', () => {
+    expect(patchForAction('snooze', now, [])).toEqual({ reminders: [{ at: TEN, firedAt: null }] });
+    expect(() => patchForAction('snooze', now, null)).toThrow();
+    expect(() => patchForAction('snooze', now)).toThrow();
   });
 
   it('「完成」不受影响——它跟别的字段无关，调用方那边也不会为它多跑一次取任务', () => {

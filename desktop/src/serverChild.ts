@@ -1,4 +1,4 @@
-import { spawn as spawnNode } from 'node:child_process';
+import { spawn as spawnNode, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import type { ResolvedPaths } from './paths.js';
@@ -45,7 +45,7 @@ export function describeLaunchFailure(e: LaunchError): string {
 }
 
 export interface ChildHandle {
-  stop(): void;
+  stop(): Promise<void>;
   /**
    * 子进程自己退出时回调：退出码、是不是我们杀的、**起不来时的原因**。
    * 第三个参数平时是 `null`——「起来了又退了」看退出码就够，「压根没起来」
@@ -157,7 +157,8 @@ export async function startServer(o: StartOptions): Promise<ChildHandle | null> 
     // 直接进了这条没人排空的管道，十分钟后被超时杀掉。'inherit' 跟 expand.ts
     // 用同一个先例：打包后 GUI 进程没有控制台，写到无效句柄不阻塞；开发模式下
     // 还能在终端看到服务自己的输出。
-    stdio: 'inherit',
+    stdio: ['inherit', 'inherit', 'inherit', 'ipc'],
+    windowsHide: true,
   });
 
   // 闭包里的布尔量：stop() 先置位再 kill()，'exit'/'error' 回调靠它分清「崩了」
@@ -169,6 +170,9 @@ export async function startServer(o: StartOptions): Promise<ChildHandle | null> 
   let exited: number | null | undefined;
   // 「起不来」的原因：只有 'error' 那条路会填（进程压根没创建出来）。
   let launchError: LaunchError | null = null;
+  let resolveExit!: () => void;
+  const exit = new Promise<void>((resolve) => { resolveExit = resolve; });
+  let stopping: Promise<void> | undefined;
 
   // 'exit' 和 'error' 都要在 spawn 之后立刻挂，不能等 onExit() 被调用才挂：
   // EventEmitter 不重放，晚挂的监听器会错过这中间已经发生的事件——调用方
@@ -178,6 +182,7 @@ export async function startServer(o: StartOptions): Promise<ChildHandle | null> 
     if (exited !== undefined) return; // 只处理一次：'error' 之后 Node 可能接着发 'exit'
     exited = code;
     launchError = err ? { code: err.code, syscall: err.syscall, message: err.message } : null;
+    resolveExit();
     cb?.(code, killedByUs, launchError);
   };
   // **'exit' 的第二个参数是 signal（字符串），不是错误**——所以这里只接第一个
@@ -191,9 +196,32 @@ export async function startServer(o: StartOptions): Promise<ChildHandle | null> 
 
   return {
     stop() {
-      if (killedByUs) return; // 幂等：调两次不抛，也不重复 kill
+      if (stopping) return stopping;
+      if (exited !== undefined) return Promise.resolve();
       killedByUs = true;
-      child.kill();
+      stopping = (async () => {
+        // 先让服务停自动任务、取消接口请求、清理自己的 CLI 进程组和快照。
+        // Windows 的 child.kill() 只终止父进程；直接 kill 会把正在运行的 AI 留成孤儿。
+        if (child.connected) {
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          const timeout = new Promise<void>((resolve) => { timer = setTimeout(resolve, 8000); });
+          const sendFailed = new Promise<void>((resolve) => {
+            try { child.send('shutdown', (error) => { if (error) resolve(); }); }
+            catch { resolve(); }
+          });
+          await Promise.race([exit, timeout, sendFailed]);
+          clearTimeout(timer);
+        }
+        if (exited !== undefined || child.exitCode != null || child.signalCode != null) return;
+        // IPC 不响应时，也只清理由本实例启动、仍存活的进程树；不碰复用的独立服务。
+        if (process.platform === 'win32' && child.pid && !child.killed) {
+          const result = spawnSync('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'],
+            { stdio: 'ignore', windowsHide: true, timeout: 5000 });
+          if (result.status === 0) return;
+        }
+        child.kill();
+      })();
+      return stopping;
     },
     onExit(f) {
       cb = f;

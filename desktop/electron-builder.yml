@@ -324,7 +324,7 @@ protocols:
 # `xattr -d com.apple.quarantine /Applications/办事师爷.app`。README 的 SmartScreen
 # 那段在 mac 上不成立，得单写一句。
 #
-# 图标：`desktop/build/icon.png` 现在是 512×512（`brand/render.mjs` 里改的），
+# 图标：`desktop/build/icon.png` 现在是 512×512（更新方式见 brand/README.md），
 # electron-builder 从它生成 .icns——**小于 512 直接报错打不出包**，那是只出
 # Windows 的时候一直没暴露的一条。
 # **两个架构都要出。** 只写 `- dmg` 的话 electron-builder 按**打包那台机器**的

@@ -359,12 +359,14 @@ function applyTasksPush(entries: PushEntry[], now: string): PushKindResult {
  * `fetchFn` 只为「调接口」那条路可测：叫 AI 和「测试连接」都从这一个口子出去，
  * 测试注入一个假的就能把两条都盖住，不用各自 mock 全局 `fetch`。
  */
-export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch, access?: ApiAccessOptions): Hono {
+export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch, access?: ApiAccessOptions): Hono & { stopBackgroundTasks(): Promise<void> } {
   const app = new Hono();
   app.use('*', corsForAllowedOrigins);
   if (access) app.use('/api/*', apiAccess(access));
   const agentRunner = createAgentRunner(bus, spawnFn, undefined, fetchFn);
   const autoExpand = createAutoExpand(bus, agentRunner);
+  let ideaReviewTick: ReturnType<typeof setInterval> | undefined;
+  let stopping = false;
   if (bus) {
     let nextIdeaReviewCheck = 0;
     const tick = setInterval(() => {
@@ -378,6 +380,7 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
       }
     }, 60_000);
     tick.unref?.();
+    ideaReviewTick = tick;
   }
   app.get('/api/briefings', (c) => c.json(readBriefings()));
   app.get('/api/idea-review', (c) => c.json(readIdeaReviews()));
@@ -1855,5 +1858,14 @@ export function createApp(bus?: Bus, spawnFn?: Spawner, fetchFn: Fetcher = fetch
   // 原样吐给前端不再是局域网风险。
   app.onError((e, c) => c.json({ error: e.message }, 500));
 
-  return app;
+  return Object.assign(app, {
+    async stopBackgroundTasks() {
+      if (!stopping) {
+        stopping = true;
+        if (ideaReviewTick) clearInterval(ideaReviewTick);
+        autoExpand.dispose();
+      }
+      await agentRunner.dispose();
+    },
+  });
 }

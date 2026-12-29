@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { Context } from 'hono';
+import { mountWebShell } from './webShell.js';
 import { createApp } from './app.js';
 import { runWorklogSchedule } from './worklog.js';
 import { Bus, watchData } from './events.js';
@@ -165,20 +165,7 @@ app.get(
 );
 
 if (existsSync(webDist)) {
-  // SPA 外壳绝不能被缓存：它里面写死了带哈希的资源文件名，浏览器缓存了旧的一份之后，
-  // 重新构建拿到的仍是旧 HTML → 指向已经不存在的资源。资源本身带哈希，缓存多久都无所谓。
-  const shell = (c: Context) =>
-    c.html(readFileSync(join(webDist, 'index.html'), 'utf8'), 200, {
-      'Cache-Control': 'no-store, must-revalidate',
-    });
-
-  // `/` 必须抢在 serveStatic 前面：静态中间件会把目录请求直接映射到 index.html
-  // 并原样返回，那条路径上加不了响应头——最常用的入口恰恰会是唯一被缓存的那个。
-  app.get('/', shell);
-  app.use('/*', serveStatic({ root: webDist }));
-  // SPA fallback：/word/x 这类深链接直接输网址也要能打开。/api/* 到不了这儿——
-  // createApp() 末尾那条 `app.all('/api/*')` 注册在前，未知的 API 路径在那里就回了 JSON 404。
-  app.get('*', shell);
+  mountWebShell(app, webDist);
 }
 
 /**
@@ -233,13 +220,30 @@ function runRollover(): void {
   }
 }
 
+let stopWatching: (() => void) | undefined;
+let reminders: ReturnType<typeof setInterval> | undefined;
+let stopping = false;
+async function shutdown(): Promise<void> {
+  if (stopping) return;
+  stopping = true;
+  stopWatching?.();
+  if (reminders) clearInterval(reminders);
+  // 断开长连接并停止所有本服务的 AI 后再退出；控制消息仅经父子 IPC，
+  // 与独立启动脚本的已鉴权控制口共享同一条收尾路径。
+  server.close();
+  if ('closeAllConnections' in server) server.closeAllConnections();
+  try { await app.stopBackgroundTasks(); }
+  catch (error) { console.warn('[停止服务]', (error as Error).message); }
+  process.exit(0);
+}
+
 const server = serve({ fetch: app.fetch, port, hostname }, () => {
   console.log(`办事师爷 ${url}`);
   console.log('这个窗口开着，网页才能用；用完关掉它就是停止，也可以按 Ctrl+C');
   console.log(`数据在 ${dataDir()}，AI 只写 outbox-*.json，服务负责合并进 tasks/inbox 并刷新网页`);
   logLanWarningIfNeeded(hostname);
 
-  const stopWatching = watchData(bus, dataDir(), 200, process.env.OUTBOX_POLL === '1');
+  stopWatching = watchData(bus, dataDir(), 200, process.env.OUTBOX_POLL === '1');
 
   // 补一次启动时的合并：outbox-*.json 完全可能是上次服务没开着的时候 AI 留下的——
   // 文件监听器只对「之后」的变化起反应，看不到它启动前就已经在那儿的文件。
@@ -283,7 +287,7 @@ const server = serve({ fetch: app.fetch, port, hostname }, () => {
     void runWorklogSchedule().catch((e: Error) => console.warn('[工作回溯] 这一轮出错：', e.message));
   };
   checkWorklog();
-  const reminders = setInterval(() => {
+  reminders = setInterval(() => {
     if (recovery === undefined) collectRecovery();
     if (recovery === undefined) return;
     if (recovery && !recoverySent) {
@@ -315,12 +319,7 @@ const server = serve({ fetch: app.fetch, port, hostname }, () => {
   // 手动起的实例没有这个文件，停止脚本只会提示「无法确认本仓库启动的服务」，
   // 让人回服务窗口按 Ctrl+C。
   if (process.env.SHIYE_SOURCE_LAUNCH === '1') {
-    registerLauncher(join(here, '.launcher.json'), () => {
-      stopWatching();
-      clearInterval(reminders);
-      server.close(() => process.exit(0));
-      setTimeout(() => process.exit(0), 2000).unref();
-    });
+    registerLauncher(join(here, '.launcher.json'), () => { void shutdown(); });
   }
 
   if (!process.env.NO_OPEN) {
@@ -328,6 +327,13 @@ const server = serve({ fetch: app.fetch, port, hostname }, () => {
     exec(`${cmd} ${url}`, () => {});   // 开不起来无所谓，网址已经打印出来了
   }
 });
+
+if (process.send) {
+  process.on('message', (message) => { if (message === 'shutdown') void shutdown(); });
+  process.once('disconnect', () => { void shutdown(); });
+}
+process.once('SIGINT', () => { void shutdown(); });
+process.once('SIGTERM', () => { void shutdown(); });
 
 server.on('error', (e: NodeJS.ErrnoException) => {
   if (e.code !== 'EADDRINUSE') throw e;

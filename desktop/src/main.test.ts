@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { app } from 'electron';
+import { waitUntilHealthy } from './serverChild.js';
 
 // main.ts 引 `electron`——`require('electron')`/`import 'electron'` 在纯
 // Node 环境下（不是真的 Electron 运行时）拿到的是可执行文件路径字符串，
@@ -128,6 +129,7 @@ const state = vi.hoisted(() => {
     /** `startServer` 要不要返回一个子进程句柄：false = 端口上已经有健康的自己
      *  （main.ts 走 null 那一支，不注册 onExit），true = 返回一个假句柄。 */
     startServerReturnsChild: false,
+    childStop: vi.fn<() => Promise<void>>(async () => {}),
     hasNsisInstallation: false,
     /** 假 `app.isPackaged` 由它供值：main.ts 的接线路由是 async 的，取值时刻
      *  晚于用例里翻标志的那一刻，所以必须是 getter（见下面 electron mock）。 */
@@ -298,7 +300,7 @@ vi.mock('./serverChild.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./serverChild.js')>()),
   startServer: vi.fn(async () =>
     state.startServerReturnsChild
-      ? { stop: () => {}, onExit: (cb: typeof state.childExit) => { state.childExit = cb; } }
+      ? { stop: state.childStop, onExit: (cb: typeof state.childExit) => { state.childExit = cb; } }
       : null, // null = 端口上已经有健康的自己，不用起子进程
   ),
   waitUntilHealthy: vi.fn(async () => true),
@@ -517,12 +519,28 @@ describe('main.ts 真行为：应用已经在跑时收到的 second-instance', (
     sendReminderOn('linux');
     const n = state.notifications[0];
     vi.mocked(fetch).mockClear();
+    vi.mocked(fetch).mockResolvedValueOnce({
+      ok: true, json: async () => [{ id: 't1', reminders: [] }],
+    } as Response);
     n.handlers['action']({ actionIndex: 1 });
     // 推迟那条先拉一次**整份**任务列表（服务端没有 `GET /api/tasks/:id` 这条
     // 路由，见 main.ts 的 fetchReminders），再 PATCH 那一条。
     await vi.waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([u, i]) =>
       String(u).includes('/api/tasks/t1') && (i as RequestInit)?.method === 'PATCH',
     )).toBe(true));
+  });
+
+  it('暂时读不到任务时，推迟只告知失败，不发会覆盖其他提醒的 PATCH', async () => {
+    state.notifications.length = 0;
+    sendReminderOn('linux');
+    const n = state.notifications[0];
+    vi.mocked(fetch).mockClear();
+    vi.mocked(fetch).mockResolvedValueOnce({ ok: false, status: 503 } as Response);
+    n.handlers['action']({ actionIndex: 1 });
+    await vi.waitFor(() => expect(state.notifications.some(
+      ({ options }) => options.title === '没有推迟提醒',
+    )).toBe(true));
+    expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === 'PATCH')).toBe(false);
   });
 });
 
@@ -568,6 +586,22 @@ describe('main.ts 真行为：后台服务起不来（spawn 失败）', () => {
     expect(body).toContain('退出码 7');
     expect(body).not.toContain('起不来');
   });
+
+  it('连续退出时仍等本实例后台清理，再真正退出', async () => {
+    let finish!: () => void;
+    state.childStop.mockReturnValueOnce(new Promise<void>((resolve) => { finish = resolve; }));
+    const preventDefault = vi.fn();
+    state.handlers['before-quit']({ preventDefault });
+    state.handlers['before-quit']({ preventDefault });
+    expect(preventDefault).toHaveBeenCalledTimes(2);
+    expect(state.childStop).toHaveBeenCalledTimes(1);
+    expect(app.quit).not.toHaveBeenCalled();
+    finish();
+    await vi.waitFor(() => expect(app.quit).toHaveBeenCalledTimes(1));
+    preventDefault.mockClear();
+    state.handlers['before-quit']({ preventDefault });
+    expect(preventDefault).not.toHaveBeenCalled();
+  });
 });
 
 describe('main.ts 真行为：冷启动（应用没在跑，托盘退出过/机器重启过）', () => {
@@ -586,7 +620,10 @@ describe('main.ts 真行为：冷启动（应用没在跑，托盘退出过/机�
     vi.resetModules();
     state.handlers = {};
     state.lastWindow = null;
-    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({}) })));
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => ({
+      ok: true,
+      json: async () => url.endsWith('/api/tasks') ? [{ id: 'cold', reminders: [] }] : {},
+    })));
     process.argv = ['C:\\app.exe', 'todo-desktop://snooze?id=cold'];
 
     await import('./main.js');
@@ -1002,6 +1039,27 @@ describe('main.ts 真行为：Windows 开机那一次（argv 带 --hidden）', (
     await import('./main.js');
     await vi.waitFor(() => expect(state.lastWindow).not.toBeNull());
   }
+
+  it('登录自启尚在探活时手动打开 → 窗口创建后显示并聚焦', async () => {
+    restore = usePackagedWindows();
+    state.isPackaged = true;
+    process.argv = ['C:\\app.exe', '--hidden'];
+    let replyToHealthProbe!: (healthy: boolean) => void;
+    const health = new Promise<boolean>((resolve) => { replyToHealthProbe = resolve; });
+    vi.mocked(waitUntilHealthy).mockClear();
+    vi.mocked(waitUntilHealthy).mockReturnValueOnce(health);
+    const boot = bootAgain();
+    try {
+      await vi.waitFor(() => expect(waitUntilHealthy).toHaveBeenCalled());
+      expect(state.lastWindow).toBeNull();
+      state.handlers['second-instance']({}, ['C:\\app.exe']);
+    } finally {
+      replyToHealthProbe(true);
+      await boot;
+    }
+    expect(state.lastWindowOptions!.show).toBe(true);
+    expect(state.lastWindow!.focus).toHaveBeenCalledOnce();
+  });
 
   it('--hidden 在 argv 里 → 窗口以 show:false 建（服务、托盘、SSE 照旧接好）', async () => {
     restore = usePackagedWindows();

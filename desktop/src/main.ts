@@ -149,6 +149,7 @@ app.setPath('userData', USER_DATA_DIR);
 // 真要补的话：冻结字面量 + copy/unlink + 搬完在界面上说一声，别再默默进行。
 
 let mainWindow: BrowserWindow | null = null;
+let pendingWindowActivation = false;
 let tray: Tray | null = null;
 let child: ChildHandle | null = null;
 // null = 这台机器不接更新（未打包 / 非 Windows），托盘菜单和调度都绕开它。
@@ -238,17 +239,22 @@ async function applyProtocolAction(uri: string): Promise<void> {
   if (!serverReady) return;
   const parsed = parseProtocolUri(uri);
   if (!parsed) return;
-  // 「推迟」要先把这条任务取回来：不取的话只能整个替换掉 reminders 数组，
-  // 这条任务上别的提醒会被一起吃掉（见 protocol.ts 里 patchForAction 那段）。
-  // 「完成」不用取，它跟别的字段无关。取失败就传 null，那边退回老路——多一次
-  // 本机往返换的是「不删他的数据」，而取不到时宁可少留几条也不能不响。
-  const existing = parsed.kind === 'snooze' ? await fetchReminders(parsed.id) : null;
-  return patchTask(parsed.id, patchForAction(parsed.kind, new Date(), existing));
+  if (parsed.kind === 'complete') return patchTask(parsed.id, patchForAction('complete', new Date()));
+  // 推迟要替换整个提醒数组。没有读回原数组就停止，不能拿空数组覆盖其他提醒。
+  const existing = await fetchReminders(parsed.id);
+  if (existing === null) {
+    showNotification({
+      title: '没有推迟提醒',
+      body: '没能读取原来的提醒，未保存任何改动。可打开办事师爷后重试。',
+      icon: ICON_PATH,
+    });
+    return;
+  }
+  return patchTask(parsed.id, patchForAction('snooze', new Date(), existing));
 }
 
 /**
- * 取这条任务当下的提醒数组。取不到（服务没起来、这条任务已经被删了、字段
- * 形状不对）一律返回 null——跟 patchTask 同一个「背景动作，失败就算了」的态度。
+ * 取这条任务当下的提醒数组；用 null 表示读取失败，和确认没有提醒的 [] 区分。
  *
  * **拉的是整份 `/api/tasks` 再自己找**：服务端没有 `GET /api/tasks/:id`
  * 这条路由（只有 PATCH 和 DELETE 挂在这个路径上）。为一次背景 PATCH 去开一条
@@ -616,7 +622,11 @@ async function bootstrap(): Promise<void> {
     const openedAtLogin =
       supportsNativeLoginItem(process.platform, app.isPackaged) &&
       app.getLoginItemSettings(loginItemReadOptions(process.platform)).wasOpenedAtLogin;
-    createWindow(healthy, shouldOpenHidden(process.argv, openedAtLogin));
+    createWindow(healthy, shouldOpenHidden(process.argv, openedAtLogin) && !pendingWindowActivation);
+    if (pendingWindowActivation) {
+      pendingWindowActivation = false;
+      openWindow();
+    }
     createTray();
 
     // 自动更新只在「装了 NSIS 的 Windows」上点亮：zip 免安装版没有可覆盖的
@@ -706,8 +716,11 @@ if (!app.requestSingleInstanceLock()) {
     if (route.kind === 'protocol') {
       if (serverReady) void applyProtocolAction(route.uri);
       else pendingUris.push(route.uri);
-    } else {
+    } else if (mainWindow) {
       openWindow();
+    } else {
+      // 手动启动可能撞在开机自启探活期间，窗口还没创建，稍后应显示并聚焦。
+      pendingWindowActivation = true;
     }
   });
 
@@ -732,9 +745,13 @@ if (!app.requestSingleInstanceLock()) {
 
   // 7. 退出：先置 quitting，'close' 处理器（见 createWindow）看到这个标志
   // 才会放行真正关闭窗口；再让子进程真的停下来，不留一个孤儿 node 进程。
-  app.on('before-quit', () => {
+  let readyToQuit = false;
+  app.on('before-quit', (event) => {
+    if (readyToQuit || !child) { quitting = true; return; }
+    event.preventDefault();
+    if (quitting) return; // 第二次退出请求也必须等自己的后台收尾。
     quitting = true;
-    child?.stop();
+    void child.stop().finally(() => { readyToQuit = true; app.quit(); });
   });
 
   void app.whenReady().then(bootstrap);
